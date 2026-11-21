@@ -190,6 +190,82 @@ QML 属性双向绑定到 mpv 属性、UI 定时轮询 `status()`。
 
 ---
 
+## ADR-013 · Windows 视频改为原生窗口 + HDR 直通
+
+**背景**
+v0.1 原计划使用 libmpv render API → Qt FBO（SDR）。实际验证发现：
+FBO 是 8bit sRGB，无法输出 HDR；而 HDR 是产品的硬需求。
+
+**决策**
+Windows 主路径改为 **`--wid` 子窗口**：
+- `MpvNativeVideoItem` 创建 `WS_CHILD | WS_EX_TRANSPARENT` 子窗口；
+- mpv 用 `gpu-next + d3d11` 自建 10bit 交换链；
+- `target-colorspace-hint=yes` 输出 PQ/BT.2020；
+- 鼠标事件穿透给 Qt，输入/菜单/侧栏不受影响。
+
+FBO 路径保留给非 Windows 与回退场景。
+
+**后果**
+- 实测 `VO: d3d11[p010]`、`vo colorspace: pq|bt.2020`、`outHdr hdr10`；
+- 视频不再属于 Qt 场景，截图工具需抓屏；
+- 全屏时控制条显示会压缩视频区域（避免子窗口遮挡）。
+
+**被否**
+- 继续 FBO：无法 HDR；
+- 自绘 HDR 合成器：工作量过大；
+- Qt 10bit 交换链：Qt 6.8 不提供。
+
+---
+
+## ADR-014 · 现代深色 MPC-HC 界面
+
+**背景**
+经典浅色皮肤与目标用户预期不符；参考图为现代深色 MPC-HC：
+无顶部菜单栏、无底部状态栏、细进度条 + 图标工具栏、右侧面板。
+
+**决策**
+- 深色主题（`#141414 / #1E1E1E / #E8E8E8 / #4DA3FF`）；
+- 移除菜单栏与状态栏；命令进右键菜单与工具栏；
+- 自绘单色 SVG 图标（`qrc:/icons`）；
+- 增加 `SidePanel` 容器（可扩展）；
+- 保留 Qt Quick Controls Basic 作为控件底座，**不引入第三方 UI 库**。
+
+**后果**
+- 界面更接近现代播放器；
+- 菜单/弹窗必须用 `Popup.Window` 才能覆盖原生视频；
+- 左键单击播放/暂停、双击全屏（单击延迟 300ms 区分）。
+
+**被否**
+- 第三方 UI 库（Qaterial/FluentUI）：增加依赖，且原生视频窗口的 z-order 仍需自行处理；
+- 保留菜单栏：与参考设计冲突。
+
+---
+
+## ADR-015 · 画面滤镜走 libplacebo
+
+**背景**
+需要 madVR 类画质选项（锐化、去色带、缩放算法、色调映射等）。
+
+**决策**
+直接映射到 mpv / libplacebo 属性：
+`scale`、`dscale`、`cscale`、`scale-antiring`、`sharpen`、`deband`、
+`correct-downscaling`、`sigmoid-upscaling`、`tone-mapping`、`dither`、
+`interpolation`、`gamma/contrast/brightness/saturation`。
+
+通过 `IPlayerBackend::setVideoOption` 统一应用：
+初始化前用 `mpv_set_option_string`，运行时用 `mpv_set_property_string`。
+
+**后果**
+- 设置页与右键菜单可即时调整；
+- 无神经网络类算法（不是 madVR 的逐算法复刻）；
+- 参数持久化到 QSettings。
+
+**被否**
+- 接入 VapourSynth 滤镜链：依赖重、跨平台难；
+- 自写 shader：维护成本高。
+
+---
+
 ## ADR-009 · 纯 QML，不使用 QWidget
 
 **背景**

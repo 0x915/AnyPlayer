@@ -6,15 +6,15 @@ Menu {
     id: root
 
     delegate: MpcMenuItem {}
-    implicitWidth: 220
-    padding: 2
-    topPadding: 2
-    bottomPadding: 2
+    implicitWidth: 240
+    padding: 4
     font.pixelSize: Mpc.fontPx
+    popupType: Popup.Window
 
     background: Rectangle {
-        implicitWidth: 220
+        implicitWidth: 240
         color: Mpc.menuBg
+        radius: 6
         border.width: 1
         border.color: Mpc.border
     }

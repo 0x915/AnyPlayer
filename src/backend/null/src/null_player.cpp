@@ -168,6 +168,10 @@ void NullPlayer::setSubtitleFontSize(int) {
     // 演示后端无字幕渲染
 }
 
+void NullPlayer::setVideoOption(std::string_view, std::string_view) {
+    // 演示后端无视频处理
+}
+
 PlayerStatus NullPlayer::status() const {
     return status_;
 }

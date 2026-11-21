@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // libmpv 后端：效果面的实现之一（允许平台相关，业务层不可见）。
+//
+// 初始化是延迟的：
+//   - Windows 走原生窗口（--wid），由 MpvNativeVideoItem 提供 HWND 后初始化，
+//     这样 mpv 可以自建 D3D11 交换链并输出 HDR；
+//   - 其他平台走 libmpv render API，由渲染器请求初始化。
 #pragma once
 
 #include "cpap/core/player_backend.h"
@@ -21,6 +26,14 @@ public:
 
     void setStatusSink(IStatusSink* sink) override;
 
+    /// 原生窗口模式：必须在 loadfile 之前调用。
+    void initializeNative(quintptr windowId);
+    /// 渲染 API 模式（OpenGL FBO）。
+    void initializeRenderApi();
+
+    bool isInitialized() const { return initialized_; }
+    bool isReady() const { return mpv_ != nullptr; }
+
     bool open(std::string_view url, std::string* error) override;
     void close() override;
     void setPaused(bool paused) override;
@@ -35,19 +48,18 @@ public:
     void selectSubtitleTrack(int id) override;
     void setSubtitleVisible(bool visible) override;
     void setSubtitleFontSize(int points) override;
+    void setVideoOption(std::string_view name, std::string_view value) override;
     PlayerStatus status() const override;
 
-    /// 仅供 MpvVideoItem 的渲染上下文使用。
+    /// 仅供 MpvRenderer 的渲染上下文使用。
     mpv_handle* handle() const { return mpv_; }
-    bool isReady() const { return mpv_ != nullptr; }
-
-    /// 渲染上下文创建/销毁时由 MpvRenderer 通知；用于延迟 loadfile。
     void setRenderContextReady(bool ready);
 
 signals:
     void wakeup();
 
 private:
+    bool finishInit(bool flushPending);
     bool loadFile(std::string_view url, std::string* error);
     void processEvents();
     void publish();
@@ -56,10 +68,25 @@ private:
     mpv_handle* mpv_ = nullptr;
     IStatusSink* sink_ = nullptr;
     PlayerStatus status_{};
+
+    bool initialized_ = false;
+    bool nativeMode_ = false;
     bool pendingOpen_ = false;
     bool renderReady_ = false;
     std::string pendingUrl_;
     QTimer positionTimer_;
+
+    // 初始化前收到的命令
+    bool pendingPaused_ = false;
+    bool hasPendingSeek_ = false;
+    int64_t pendingSeekMs_ = 0;
+    float pendingVolume_ = 100.0f;
+    bool pendingMuted_ = false;
+    double pendingSpeed_ = 1.0;
+    bool pendingSubVisible_ = true;
+    int pendingSubFontSize_ = 55;
+    int pendingAudioTrack_ = -1000;
+    int pendingSubTrack_ = -1000;
 };
 
 } // namespace cpap

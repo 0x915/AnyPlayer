@@ -70,6 +70,7 @@ AppController::AppController(PlayerService* player, InputRouter* router, QObject
         player_->setMuted(lastMuted_);
         player_->setSubtitleFontSize(settings_->get(QStringLiteral("subtitles/fontSize"), 55).toInt());
         player_->setSubtitleVisible(settings_->get(QStringLiteral("subtitles/visible"), true).toBool());
+        applyVideoSettings();
     }
 
     QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
@@ -78,6 +79,12 @@ AppController::AppController(PlayerService* player, InputRouter* router, QObject
         // 先让 mpv 释放 vo，避免 GL 上下文销毁时与渲染上下文互相等待
         if (player_) player_->stop();
     });
+
+    if (router_) {
+        router_->contexts().push(ContextId::Player);
+        router_->contexts().push(controlsVisible_ ? ContextId::PlayerControlsVisible
+                                                  : ContextId::PlayerControlsHidden);
+    }
 
     refreshProfile();
 }
@@ -127,14 +134,18 @@ bool AppController::reduceMotion() const {
     return false;
 }
 
-bool AppController::statusBarVisible() const {
-    return settings_->get(QStringLiteral("ui/statusBar"), true).toBool();
+bool AppController::sidePanelVisible() const {
+    return settings_->get(QStringLiteral("ui/sidePanel"), true).toBool();
 }
 
-void AppController::setStatusBarVisible(bool visible) {
-    if (statusBarVisible() == visible) return;
-    settings_->set(QStringLiteral("ui/statusBar"), visible);
-    emit statusBarVisibleChanged();
+void AppController::setSidePanelVisible(bool visible) {
+    if (sidePanelVisible() == visible) return;
+    settings_->set(QStringLiteral("ui/sidePanel"), visible);
+    emit sidePanelVisibleChanged();
+}
+
+bool AppController::nativeVideo() const {
+    return presenter_ && presenter_->nativeWindow();
 }
 
 int AppController::autohideMs() const {
@@ -167,7 +178,6 @@ void AppController::openUrl(const QUrl& url) {
     qInfo() << "[cpap] open" << url.toString() << "backend=" << player_->backendName()
             << "resume=" << pendingResumeMs_;
     player_->open(url);
-    setScreen(QStringLiteral("player"));
     showControls();
 }
 
@@ -197,6 +207,111 @@ void AppController::applySubtitleStyle(int fontSize, bool visible) {
     }
     settings_->set(QStringLiteral("subtitles/fontSize"), fontSize);
     settings_->set(QStringLiteral("subtitles/visible"), visible);
+    settings_->sync();
+}
+
+void AppController::setVideoOption(const QString& name, const QString& value) {
+    if (player_) player_->setVideoOption(name, value);
+}
+
+QVariantList AppController::actionCatalog() const {
+    struct Entry {
+        ActionId id;
+        const char* group;
+        const char* name;
+        const char* keys;
+    };
+    static const Entry table[] = {
+        {ActionId::AppOpen, "应用", "打开文件", "Ctrl+O"},
+        {ActionId::AppSettings, "应用", "选项", "Ctrl+,"},
+        {ActionId::AppFullscreen, "应用", "全屏", "F11 / F / Alt+Enter / 双击画面"},
+        {ActionId::AppQuit, "应用", "退出", "Ctrl+Q / Alt+F4"},
+
+        {ActionId::PlaybackToggle, "播放", "播放 / 暂停", "Space / K / 左键单击"},
+        {ActionId::PlaybackStop, "播放", "停止", ""},
+        {ActionId::PlaybackSeekBackSmall, "播放", "后退 5 秒", "Left"},
+        {ActionId::PlaybackSeekFwdSmall, "播放", "前进 5 秒", "Right"},
+        {ActionId::PlaybackSeekBackLarge, "播放", "后退 30 秒", "Ctrl+Left"},
+        {ActionId::PlaybackSeekFwdLarge, "播放", "前进 30 秒", "Ctrl+Right"},
+        {ActionId::PlaybackVolumeUp, "播放", "音量 +5%", "Up / WheelUp"},
+        {ActionId::PlaybackVolumeDown, "播放", "音量 −5%", "Down / WheelDown"},
+        {ActionId::PlaybackMute, "播放", "静音", "M"},
+        {ActionId::PlaybackSpeedUp, "播放", "加快 0.25x", "]"},
+        {ActionId::PlaybackSpeedDown, "播放", "减慢 0.25x", "["},
+
+        {ActionId::TrackNextAudio, "轨道", "下一音频轨道", "B"},
+        {ActionId::TrackNextSubtitle, "轨道", "下一字幕轨道", "V"},
+        {ActionId::TrackToggleSubtitle, "轨道", "显示 / 隐藏字幕", "C"},
+
+        {ActionId::UiContextMenu, "界面", "上下文菜单", "右键 / Shift+F10 / 触摸长按 / 手柄 Y"},
+        {ActionId::UiToggleControls, "界面", "显示 / 隐藏控制条", "手柄 West"},
+        {ActionId::UiBack, "界面", "返回", "Esc / 手柄 B"},
+        {ActionId::UiConfirm, "界面", "确认", "Enter / 手柄 A"},
+        {ActionId::UiFocusNext, "界面", "焦点下一个", "Tab / 手柄十字键"},
+        {ActionId::UiFocusPrev, "界面", "焦点上一个", "Shift+Tab / 手柄十字键"},
+    };
+
+    QVariantList result;
+    for (const auto& e : table) {
+        QVariantMap item;
+        item.insert(QStringLiteral("id"), static_cast<int>(e.id));
+        item.insert(QStringLiteral("action"), QString::fromLatin1(toString(e.id)));
+        item.insert(QStringLiteral("group"), QString::fromUtf8(e.group));
+        item.insert(QStringLiteral("name"), QString::fromUtf8(e.name));
+        item.insert(QStringLiteral("keys"), QString::fromUtf8(e.keys));
+        result.append(item);
+    }
+    return result;
+}
+
+void AppController::applyVideoSettings() {
+    if (!player_) return;
+
+    auto str = [this](const char* key, const char* fallback) {
+        return settings_->get(QString::fromLatin1(key), QString::fromLatin1(fallback)).toString();
+    };
+    auto num = [this](const char* key, double fallback) {
+        return settings_->get(QString::fromLatin1(key), fallback).toDouble();
+    };
+    auto flag = [this](const char* key, bool fallback) {
+        return settings_->get(QString::fromLatin1(key), fallback).toBool();
+    };
+
+    player_->setVideoOption(QStringLiteral("scale"), str("video/scale", "ewa_lanczossharp"));
+    player_->setVideoOption(QStringLiteral("dscale"), str("video/dscale", "hermite"));
+    player_->setVideoOption(QStringLiteral("cscale"), str("video/cscale", "bilinear"));
+    player_->setVideoOption(QStringLiteral("scale-antiring"),
+                            QString::number(num("video/antiring", 0.6), 'f', 2));
+    player_->setVideoOption(QStringLiteral("cscale-antiring"),
+                            QString::number(num("video/antiring", 0.6), 'f', 2));
+    player_->setVideoOption(QStringLiteral("correct-downscaling"),
+                            flag("video/correctDownscaling", true) ? "yes" : "no");
+    player_->setVideoOption(QStringLiteral("linear-downscaling"),
+                            flag("video/linearDownscaling", true) ? "yes" : "no");
+    player_->setVideoOption(QStringLiteral("sigmoid-upscaling"),
+                            flag("video/sigmoidUpscaling", true) ? "yes" : "no");
+    player_->setVideoOption(QStringLiteral("sharpen"),
+                            QString::number(num("video/sharpen", 0.2), 'f', 2));
+    player_->setVideoOption(QStringLiteral("deband"),
+                            flag("video/deband", true) ? "yes" : "no");
+    player_->setVideoOption(QStringLiteral("deband-iterations"),
+                            QString::number(static_cast<int>(num("video/debandIterations", 2))));
+    player_->setVideoOption(QStringLiteral("gamma"),
+                            QString::number(num("video/gamma", 0.0), 'f', 1));
+    player_->setVideoOption(QStringLiteral("contrast"),
+                            QString::number(num("video/contrast", 0.0), 'f', 1));
+    player_->setVideoOption(QStringLiteral("brightness"),
+                            QString::number(num("video/brightness", 0.0), 'f', 1));
+    player_->setVideoOption(QStringLiteral("saturation"),
+                            QString::number(num("video/saturation", 0.0), 'f', 1));
+    player_->setVideoOption(QStringLiteral("tone-mapping"), str("video/toneMapping", "bt.2390"));
+    player_->setVideoOption(QStringLiteral("dither"), str("video/dither", "fruit"));
+    const bool interpolation = flag("video/interpolation", false);
+    player_->setVideoOption(QStringLiteral("interpolation"), interpolation ? "yes" : "no");
+    player_->setVideoOption(QStringLiteral("tscale"),
+                            interpolation ? "oversample" : "oversample");
+    player_->setVideoOption(QStringLiteral("deinterlace"),
+                            flag("video/deinterlace", true) ? "auto" : "no");
     settings_->sync();
 }
 
@@ -339,10 +454,6 @@ void AppController::back() {
     }
     if (fullscreen_) {
         exitFullscreen();
-        return;
-    }
-    if (screen_ != QStringLiteral("home")) {
-        setScreen(QStringLiteral("home"));
     }
 }
 
@@ -376,7 +487,6 @@ void AppController::handleAction(ActionId action) {
         saveResumePosition();
         player_->stop();
         currentUrl_.clear();
-        setScreen(QStringLiteral("home"));
         break;
     case ActionId::PlaybackSeekBackSmall:
         player_->seekBy(-5000);

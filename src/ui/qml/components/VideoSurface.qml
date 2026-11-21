@@ -1,9 +1,13 @@
 import QtQuick
-import Cpap 1.0
 
 Item {
-    VideoItem {
+    id: root
+
+    Loader {
         anchors.fill: parent
-        source: app.videoSource
+        active: app.videoAvailable
+        source: app.nativeVideo
+                ? Qt.resolvedUrl("VideoSurfaceNative.qml")
+                : Qt.resolvedUrl("VideoSurfaceFbo.qml")
     }
 }

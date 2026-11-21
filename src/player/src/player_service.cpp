@@ -71,7 +71,9 @@ void PlayerService::pushStatus(const PlayerStatus& next) {
         && next.positionMs / 1000 != previous.positionMs / 1000) {
         qInfo() << "[cpap] pos" << next.positionMs << "ms"
                 << "hwdec" << next.hwdecActive
-                << "video" << next.media.width << "x" << next.media.height;
+                << "video" << next.media.width << "x" << next.media.height
+                << "srcHdr" << toString(next.media.sourceHdr)
+                << "outHdr" << toString(next.outputHdr);
     }
 
     if (stateDidChange && (next.state == PlaybackState::Opening
@@ -191,6 +193,14 @@ void PlayerService::setSubtitleVisible(bool visible) {
 
 void PlayerService::setSubtitleFontSize(int points) {
     if (backend_) backend_->setSubtitleFontSize(points);
+}
+
+void PlayerService::setVideoOption(const QString& name, const QString& value) {
+    if (!backend_) return;
+    const QByteArray n = name.toUtf8();
+    const QByteArray v = value.toUtf8();
+    backend_->setVideoOption(std::string_view(n.constData(), static_cast<size_t>(n.size())),
+                             std::string_view(v.constData(), static_cast<size_t>(v.size())));
 }
 
 QString PlayerService::stateText() const {

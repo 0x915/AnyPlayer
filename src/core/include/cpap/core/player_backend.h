@@ -47,6 +47,9 @@ public:
     virtual void setSubtitleVisible(bool visible) = 0;
     virtual void setSubtitleFontSize(int points) = 0;
 
+    /// 通用视频选项（mpv 属性名，如 scale / dscale / sharpen / gamma）。
+    virtual void setVideoOption(std::string_view name, std::string_view value) = 0;
+
     // ---- 只读状态 ----
     virtual PlayerStatus status() const = 0;
 };

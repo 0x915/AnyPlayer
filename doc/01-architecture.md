@@ -123,10 +123,11 @@ cpAnyPlayer/
 │  │  ├─ app_controller.h
 │  │  └─ main.cpp
 │  └─ ui/                       L4（QML，资源编译进可执行文件）
+│     ├─ icons/                 单色 SVG 图标
 │     └─ qml/
 │        ├─ Main.qml
-│        ├─ screens/
 │        ├─ components/
+│        ├─ dialogs/
 │        └─ theme/
 └─ tests/
    ├─ test_input.cpp

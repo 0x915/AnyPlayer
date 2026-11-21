@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
-import "screens"
 import "components"
 import "dialogs"
 import "theme/MpcTheme.js" as Mpc
@@ -11,190 +10,145 @@ ApplicationWindow {
     id: window
 
     visible: true
-    width: 1000
-    height: 640
-    minimumWidth: 560
-    minimumHeight: 360
-    color: Mpc.face
+    width: 1200
+    height: 720
+    minimumWidth: 640
+    minimumHeight: 400
+    color: Mpc.bg
     title: app.player.hasMedia ? (app.player.title + " - cpAnyPlayer") : "cpAnyPlayer"
 
-    property var activeScreenItem: loader.item
-
-    // ---------- 菜单栏 ----------
-    menuBar: MenuBar {
-        id: menuBar
-        visible: !app.fullscreen
-
-        palette.window: Mpc.face
-        palette.windowText: Mpc.text
-        palette.buttonText: Mpc.text
-        palette.mid: "#CCE4F7"
-        palette.highlight: Mpc.highlight
-        palette.highlightedText: Mpc.highlightText
-
-        background: Rectangle {
-            color: Mpc.face
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 1
-                color: Mpc.border
-            }
-        }
-
-        MpcMenu {
-            title: qsTr("文件")
-            MpcMenuItem { text: qsTr("打开文件…"); onTriggered: app.requestOpenFile() }
-            MpcMenuItem { text: qsTr("打开地址…"); onTriggered: app.requestOpenUrl() }
-            MpcMenuSeparator {}
-            MpcMenuItem { text: qsTr("退出"); onTriggered: app.quit() }
-        }
-
-        MpcMenu {
-            title: qsTr("查看")
-            onAboutToShow: {
-                viewControls.checked = app.controlsVisible
-                viewStatus.checked = app.statusBarVisible
-            }
-            MpcMenuItem {
-                text: app.fullscreen ? qsTr("退出全屏") : qsTr("全屏")
-                onTriggered: app.toggleFullscreen()
-            }
-            MpcMenuSeparator {}
-            MpcMenuItem {
-                id: viewControls
-                text: qsTr("控制条")
-                checkable: true
-                onTriggered: app.toggleControls()
-            }
-            MpcMenuItem {
-                id: viewStatus
-                text: qsTr("状态栏")
-                checkable: true
-                onTriggered: app.statusBarVisible = !app.statusBarVisible
-            }
-            MpcMenuSeparator {}
-            MpcMenuItem { text: qsTr("选项…"); onTriggered: app.requestOptions() }
-        }
-
-        MpcMenu {
-            title: qsTr("播放")
-            MpcMenuItem {
-                text: app.player.playing ? qsTr("暂停") : qsTr("播放")
-                onTriggered: app.player.togglePause()
-            }
-            MpcMenuItem { text: qsTr("停止"); onTriggered: app.player.stop() }
-            MpcMenuSeparator {}
-            MpcMenuItem { text: qsTr("后退 5 秒"); onTriggered: app.player.seekBy(-5000) }
-            MpcMenuItem { text: qsTr("前进 5 秒"); onTriggered: app.player.seekBy(5000) }
-            MpcMenuItem { text: qsTr("后退 30 秒"); onTriggered: app.player.seekBy(-30000) }
-            MpcMenuItem { text: qsTr("前进 30 秒"); onTriggered: app.player.seekBy(30000) }
-            MpcMenuSeparator {}
-            MpcMenu {
-                title: qsTr("逐帧")
-                MpcMenuItem { text: qsTr("上一帧"); onTriggered: app.player.stepFrame(-1) }
-                MpcMenuItem { text: qsTr("下一帧"); onTriggered: app.player.stepFrame(1) }
-            }
-            MpcMenu {
-                title: qsTr("播放速度")
-                MpcMenuItem { text: qsTr("加快 0.25x"); onTriggered: app.player.setSpeed(Math.min(4.0, app.player.speed + 0.25)) }
-                MpcMenuItem { text: qsTr("减慢 0.25x"); onTriggered: app.player.setSpeed(Math.max(0.25, app.player.speed - 0.25)) }
-                MpcMenuItem { text: qsTr("正常速度"); onTriggered: app.player.setSpeed(1.0) }
-            }
-        }
-
-        MpcMenu {
-            title: qsTr("导航")
-            MpcMenuItem { text: qsTr("跳转到开始"); onTriggered: app.player.seekTo(0) }
-            MpcMenuItem { text: qsTr("跳转到结尾"); onTriggered: app.player.seekTo(app.player.durationMs) }
-            MpcMenuSeparator {}
-            MpcMenuItem { text: qsTr("后退 10%"); onTriggered: app.player.seekBy(-app.player.durationMs / 10) }
-            MpcMenuItem { text: qsTr("前进 10%"); onTriggered: app.player.seekBy(app.player.durationMs / 10) }
-        }
-
-        MpcMenu {
-            title: qsTr("音频")
-            MpcMenuItem {
-                text: app.player.muted ? qsTr("取消静音") : qsTr("静音")
-                onTriggered: app.player.setMuted(!app.player.muted)
-            }
-            MpcMenuItem { text: qsTr("音量 +5%"); onTriggered: app.player.setVolume(Math.min(100, app.player.volume + 5)) }
-            MpcMenuItem { text: qsTr("音量 −5%"); onTriggered: app.player.setVolume(Math.max(0, app.player.volume - 5)) }
-            MpcMenuSeparator {}
-            MpcMenuItem { text: qsTr("下一音频轨道"); onTriggered: app.player.cycleAudioTrack() }
-        }
-
-        MpcMenu {
-            title: qsTr("字幕")
-            onAboutToShow: subsCheck.checked = app.player.subtitleVisible
-            MpcMenuItem {
-                id: subsCheck
-                text: qsTr("显示字幕")
-                checkable: true
-                onTriggered: app.player.toggleSubtitle()
-            }
-            MpcMenuItem { text: qsTr("下一字幕轨道"); onTriggered: app.player.cycleSubtitleTrack() }
-            MpcMenuSeparator {}
-            MpcMenuItem { text: qsTr("字幕选项…"); onTriggered: app.requestOptionsAt(3) }
-        }
-
-        MpcMenu {
-            title: qsTr("帮助")
-            MpcMenuItem { text: qsTr("关于 cpAnyPlayer"); onTriggered: aboutDialog.open() }
-        }
-    }
-
-    // ---------- 内容 + 底部 ----------
-    Item {
-        id: contentRoot
+    // ---------- 布局 ----------
+    ColumnLayout {
         anchors.fill: parent
+        spacing: 0
 
-        readonly property int reservedBars: app.fullscreen
-            ? 0
-            : ((controlBar.visible ? controlBar.height : 0)
-               + (statusBar.visible ? statusBar.height : 0))
-
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.bottomMargin: contentRoot.reservedBars
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
             spacing: 0
 
-            Loader {
-                id: loader
+            // 视频区域（原生视频窗口由 VideoSurface 创建）
+            Item {
+                id: videoArea
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                sourceComponent: app.screen === "player" ? playerComponent : homeComponent
-                onLoaded: {
-                    if (app.screen === "player" && app.controlsVisible)
-                        controlBar.focusFirst()
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: Mpc.videoBg
+                }
+
+                VideoSurface {
+                    anchors.fill: parent
+                }
+
+                // 无媒体时的提示（原生窗口此时隐藏）
+                Column {
+                    visible: !app.player.hasMedia
+                    anchors.centerIn: parent
+                    spacing: 12
+
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: "cpAnyPlayer"
+                        color: "#D8D8D8"
+                        font.pixelSize: 32
+                        font.bold: true
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("将文件拖放到此处，或点击打开文件")
+                        color: Mpc.textDim
+                        font.pixelSize: Mpc.fontPx
+                    }
+                    MpcButton {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("打开文件…")
+                        onClicked: app.requestOpenFile()
+                    }
+                    Text {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        text: qsTr("右键查看更多命令")
+                        color: "#6E6E6E"
+                        font.pixelSize: Mpc.fontSmallPx
+                    }
+                }
+
+                MpcContextMenu {
+                    id: contextMenu
+                }
+
+                DropArea {
+                    anchors.fill: parent
+                    onDropped: function (drop) {
+                        if (drop.hasUrls && drop.urls.length > 0)
+                            app.openUrl(drop.urls[0])
+                    }
+                }
+
+                function syncVideoRect() {
+                    const p = mapToItem(null, 0, 0)
+                    app.updateVideoGeometry(p.x, p.y, width, height)
+                }
+
+                onWidthChanged: syncVideoRect()
+                onHeightChanged: syncVideoRect()
+                Component.onCompleted: syncVideoRect()
+            }
+
+            // 右侧面板（容器）
+            SidePanel {
+                id: sidePanel
+                Layout.preferredWidth: 320
+                Layout.fillHeight: true
+                visible: app.sidePanelVisible && !app.fullscreen
+                onCloseRequested: app.sidePanelVisible = false
+
+                Column {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 8
+
+                    Text {
+                        text: qsTr("播放列表为空")
+                        color: Mpc.text
+                        font.pixelSize: 13
+                    }
+                    Text {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        text: qsTr("把文件拖到左侧画面即可播放。\n这里是一个可扩展容器，后续可以放播放列表、媒体信息、章节等。")
+                        color: Mpc.textDim
+                        font.pixelSize: Mpc.fontSmallPx
+                    }
                 }
             }
         }
 
-        // 全屏时叠加在视频上；窗口模式时占据底部空间
-        Column {
-            id: bars
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
+        // 细进度条
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 18
+            color: Mpc.face
+            visible: app.fullscreen ? app.controlsVisible : true
 
-            MpcControlBar {
-                id: controlBar
-                width: parent.width
-                visible: app.fullscreen ? app.controlsVisible : true
+            MpcSeekBar {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
             }
-            MpcStatusBar {
-                id: statusBar
-                width: parent.width
-                visible: app.statusBarVisible && (app.fullscreen ? app.controlsVisible : true)
-            }
+        }
+
+        // 工具栏
+        MpcControlBar {
+            id: controlBar
+            Layout.fillWidth: true
+            Layout.preferredHeight: 44
+            visible: app.fullscreen ? app.controlsVisible : true
         }
     }
 
-    Component { id: playerComponent; PlayerScreen {} }
-    Component { id: homeComponent; HomeScreen {} }
-
+    // ---------- 全屏 / 自动隐藏 ----------
     Timer {
         id: hideTimer
         interval: app.autohideMs
@@ -207,6 +161,7 @@ ApplicationWindow {
 
     Connections {
         target: app
+
         function onUserActivity() {
             if (app.fullscreen) {
                 app.showControls()
@@ -225,11 +180,10 @@ ApplicationWindow {
                 hideTimer.stop()
         }
         function onControlsVisibleChanged() {
-            if (app.controlsVisible && app.fullscreen) {
+            if (app.controlsVisible) {
                 controlBar.focusFirst()
-                hideTimer.restart()
-            } else if (app.controlsVisible) {
-                controlBar.focusFirst()
+                if (app.fullscreen && app.player.playing)
+                    hideTimer.restart()
             }
         }
         function onOpenFileRequested() { fileDialog.open() }
@@ -248,17 +202,15 @@ ApplicationWindow {
         }
         function onConfirmRequested() {
             const item = window.activeFocusItem
-            if (item && item.clicked) {
+            if (item && item.clicked)
                 item.clicked()
-            } else if (app.screen === "player") {
+            else
                 app.player.togglePause()
-            }
         }
         function onFocusMoveRequested(direction) {
             const item = window.activeFocusItem
             if (!item) {
-                if (loader.item)
-                    loader.item.forceActiveFocus()
+                controlBar.focusFirst()
                 return
             }
             const next = item.nextItemInFocusChain(direction > 0)
@@ -280,15 +232,17 @@ ApplicationWindow {
     Dialog {
         id: openUrlDialog
         modal: true
+        popupType: Popup.Window
         title: qsTr("打开地址")
         anchors.centerIn: Overlay.overlay
-        width: 460
-        padding: 12
+        width: 480
+        padding: 16
         closePolicy: Popup.CloseOnEscape
         background: Rectangle {
-            color: Mpc.face
+            color: Mpc.menuBg
+            radius: 8
             border.width: 1
-            border.color: "#7A7A7A"
+            border.color: Mpc.border
         }
         onOpened: {
             app.setDialogOpen(true)
@@ -297,7 +251,7 @@ ApplicationWindow {
         onClosed: app.setDialogOpen(false)
 
         contentItem: ColumnLayout {
-            spacing: 10
+            spacing: 12
 
             Text {
                 text: qsTr("请输入文件路径或网络地址：")
@@ -311,7 +265,7 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                spacing: 6
+                spacing: 8
                 MpcButton {
                     text: qsTr("确定")
                     onClicked: openUrlDialog.acceptUrl()
@@ -335,44 +289,49 @@ ApplicationWindow {
     Dialog {
         id: aboutDialog
         modal: true
+        popupType: Popup.Window
         title: qsTr("关于 cpAnyPlayer")
         anchors.centerIn: Overlay.overlay
-        width: 420
-        padding: 16
+        width: 460
+        padding: 20
         closePolicy: Popup.CloseOnEscape
         background: Rectangle {
-            color: Mpc.face
+            color: Mpc.menuBg
+            radius: 8
             border.width: 1
-            border.color: "#7A7A7A"
+            border.color: Mpc.border
         }
         onOpened: app.setDialogOpen(true)
         onClosed: app.setDialogOpen(false)
 
         contentItem: ColumnLayout {
-            spacing: 10
+            spacing: 12
             Text {
                 text: "cpAnyPlayer " + Qt.application.version
                 color: Mpc.text
-                font.pixelSize: 16
+                font.pixelSize: 18
                 font.bold: true
             }
             Text {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: qsTr("交互面：Qt 6 / QML。效果面：libmpv。\n渲染后端：%1").arg(app.backendName)
+                text: qsTr("交互面：Qt 6 / QML。效果面：libmpv（gpu-next）。\n渲染后端：%1").arg(app.backendName)
                 color: Mpc.textDim
                 font.pixelSize: Mpc.fontPx
             }
             Text {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: qsTr("本程序以 LGPL-2.1-or-later 发布。Qt 以 LGPLv3 动态链接，libmpv 以 LGPL-2.1+ 动态链接。")
+                text: qsTr("许可：LGPL-2.1-or-later。Qt 以 LGPLv3 动态链接，libmpv 以 LGPL-2.1+ 动态链接。")
                 color: Mpc.textDim
                 font.pixelSize: Mpc.fontSmallPx
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
-                MpcButton { text: qsTr("确定"); onClicked: aboutDialog.close() }
+                MpcButton {
+                    text: qsTr("确定")
+                    onClicked: aboutDialog.close()
+                }
             }
         }
     }
@@ -389,12 +348,13 @@ ApplicationWindow {
         Behavior on opacity { NumberAnimation { duration: 120 } }
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 90
-        width: toastText.implicitWidth + 24
-        height: toastText.implicitHeight + 12
-        color: "#FFFFE1"
+        anchors.bottomMargin: 84
+        width: toastText.implicitWidth + 28
+        height: toastText.implicitHeight + 16
+        radius: 6
+        color: "#E6202020"
         border.width: 1
-        border.color: "#7A7A7A"
+        border.color: Mpc.border
         Text {
             id: toastText
             anchors.centerIn: parent

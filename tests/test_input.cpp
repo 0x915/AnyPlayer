@@ -130,6 +130,13 @@ void testWheelAndPointer() {
     doubleTap.button = PointerButton::Primary;
     doubleTap.tapCount = 2;
     CHECK(map.match(doubleTap, ctx) == ActionId::AppFullscreen);
+
+    InputEvent singleTap;
+    singleTap.device = DeviceClass::Mouse;
+    singleTap.phase = InputPhase::Press;
+    singleTap.button = PointerButton::Primary;
+    singleTap.tapCount = 1;
+    CHECK(map.match(singleTap, ctx) == ActionId::PlaybackToggle);
 }
 
 void testLongPressSynthesis() {
@@ -207,11 +214,58 @@ void testDoubleTap() {
     tap(1000);
     tap(1200);
 
-    CHECK(emitted.size() == 2);
-    if (emitted.size() == 2) {
-        CHECK(emitted[0].tapCount == 1);
-        CHECK(emitted[1].tapCount == 2);
+    CHECK(emitted.size() == 1);
+    if (!emitted.empty()) {
+        CHECK(emitted[0].tapCount == 2);
     }
+}
+
+void testSingleTapDelayed() {
+    std::vector<InputEvent> emitted;
+    GestureRecognizer recognizer;
+    recognizer.setEmit([&](const InputEvent& e) { emitted.push_back(e); });
+
+    InputEvent press;
+    press.device = DeviceClass::Mouse;
+    press.phase = InputPhase::Press;
+    press.button = PointerButton::Primary;
+    press.x = 20;
+    press.y = 20;
+    press.timeMs = 1000;
+    recognizer.feed(press);
+
+    InputEvent release = press;
+    release.phase = InputPhase::Release;
+    release.timeMs = 1050;
+    recognizer.feed(release);
+
+    recognizer.poll(1100);
+    CHECK(emitted.empty());
+
+    recognizer.poll(1400);
+    CHECK(emitted.size() == 1);
+    if (!emitted.empty()) {
+        CHECK(emitted[0].tapCount == 1);
+        CHECK(emitted[0].button == PointerButton::Primary);
+    }
+}
+
+void testMouseLongPressDoesNotOpenMenu() {
+    std::vector<InputEvent> emitted;
+    GestureRecognizer recognizer;
+    recognizer.setEmit([&](const InputEvent& e) { emitted.push_back(e); });
+
+    InputEvent press;
+    press.device = DeviceClass::Mouse;
+    press.phase = InputPhase::Press;
+    press.button = PointerButton::Primary;
+    press.x = 10;
+    press.y = 10;
+    press.timeMs = 0;
+    recognizer.feed(press);
+
+    recognizer.poll(700);
+    CHECK(emitted.empty());
 }
 
 void testClamps() {
@@ -244,6 +298,8 @@ int main() {
     testLongPressSynthesis();
     testLongPressCancelledByMove();
     testDoubleTap();
+    testSingleTapDelayed();
+    testMouseLongPressDoesNotOpenMenu();
     testClamps();
     testStateEquality();
 

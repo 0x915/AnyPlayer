@@ -12,25 +12,26 @@ Slider {
         x: root.leftPadding
         y: root.topPadding + root.availableHeight / 2 - height / 2
         width: root.availableWidth
-        height: 5
-        color: Mpc.faceSunken
-        border.width: 1
-        border.color: Mpc.border
+        height: 4
+        radius: 2
+        color: "#3A3A3A"
 
         Rectangle {
             width: root.visualPosition * parent.width
             height: parent.height
-            color: "#8CB4E8"
+            radius: 2
+            color: Mpc.accent
         }
     }
 
     handle: Rectangle {
         x: root.leftPadding + root.visualPosition * (root.availableWidth - width)
         y: root.topPadding + root.availableHeight / 2 - height / 2
-        width: 9
-        height: 15
-        color: Mpc.face
-        border.width: 1
-        border.color: Mpc.borderDark
+        width: 12
+        height: 12
+        radius: 6
+        color: root.pressed ? Mpc.accent : "#E8E8E8"
+        border.width: (root.visualFocus && app.focusVisible) ? 2 : 0
+        border.color: Mpc.accent
     }
 }

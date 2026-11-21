@@ -7,6 +7,8 @@
 namespace cpap {
 
 QQuickItem* MpvVideoPresenter::createItem(QQuickItem* parent) {
+    // FBO 路径：先初始化 mpv（render API 模式），渲染上下文就绪后再 loadfile
+    if (player_) player_->initializeRenderApi();
     auto* item = new MpvVideoItem(parent);
     item->setSource(player_);
     return item;

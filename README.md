@@ -14,9 +14,12 @@
 
 | 能力 | 状态 |
 |---|---|
-| 本地文件播放（libmpv） | ✅ |
+| 本地文件播放（libmpv gpu-next） | ✅ |
 | 硬解（D3D11VA） | ✅ 自动 |
-| **MPC-HC 风格界面**（菜单栏 / 右键菜单 / 选项窗口） | ✅ |
+| **现代 MPC-HC 深色界面**（无菜单栏/状态栏、图标工具栏） | ✅ |
+| 右侧可扩展面板（播放列表容器） | ✅ |
+| 画面滤镜（上/下采样、锐化、去色带、色调映射…） | ✅ |
+| **HDR10 直通**（Windows 原生 D3D11 窗口） | ✅ 实测 `pq\|bt.2020` |
 | 播放/暂停/进度/音量/静音/倍速 | ✅ |
 | 记忆每个文件的播放位置 | ✅ |
 | 键盘快捷键 + ActionMap + 上下文栈 | ✅ |
@@ -25,7 +28,6 @@
 | 文本输入（IME） | ✅ 使用 Qt 控件 |
 | 拖放文件播放 | ✅ |
 | 无 libmpv 时启动（Null 后端） | ✅ |
-| HDR 直通 | ❌ v1.0（见 ADR-007） |
 
 ## 快速开始
 
@@ -64,19 +66,18 @@ ctest --test-dir build --output-on-failure
 
 | 操作 | 键盘 | 鼠标 / 触摸 | 手柄 |
 |---|---|---|---|
-| 播放/暂停 | Space / K | 点按钮 | A |
+| 播放/暂停 | Space / K | **左键单击** | A |
 | 快进/快退 5s | ← / → | 拖进度条 | 十字键 |
 | 快进/快退 30s | Ctrl+← / → | — | LB / RB |
-| 音量 | ↑ / ↓ | 滚轮 / 右侧滑动* | 十字↑↓ |
-| 静音 | M | 「静音」按钮 | — |
-| 全屏 | F11 / F / Alt+Enter | 双击画面 | Start |
-| 上下文菜单 | Shift+F10 | 右键 / **长按** | Y |
-| 返回 | Esc | 返回手势* | B |
-| 打开文件 | Ctrl+O | 「打开文件」 | — |
-| 设置 | Ctrl+, | 「设置」 | — |
+| 音量 | ↑ / ↓ | 滚轮 / 音量滑块 | 十字↑↓ |
+| 静音 | M | 音量图标 | — |
+| 全屏 | F11 / F / Alt+Enter | **左键双击** | Start |
+| 上下文菜单 | Shift+F10 | **右键 / 触摸长按** | Y |
+| 返回 | Esc | — | B |
+| 打开文件 | Ctrl+O | 工具栏文件夹 / 拖放 | — |
+| 选项 | Ctrl+, | 工具栏设置 | — |
 
-\* 触摸滑动手势为 v0.2 项。
-
+**左键不再弹菜单**：单击播放/暂停，双击全屏，右键/长按才是菜单。
 **绑定表没有平台列**：Android 接上键盘后 Alt+F4 同样生效，Windows 触屏长按同样弹菜单。
 
 ## 目录
@@ -85,7 +86,7 @@ ctest --test-dir build --output-on-failure
 src/core      纯 C++ 契约（无 Qt）
 src/input     归一化输入、ActionMap、上下文栈、手势
 src/player    PlayerService（Qt 门面）、IVideoPresenter
-src/backend   null（演示）/ mpv（效果面）
+src/backend   null（演示）/ mpv（FBO 回退 + Windows 原生 HDR 窗口）
 src/app       入口与 AppController
 src/ui/qml    QML 界面（唯一的 UI 层）
 doc/          设计文档

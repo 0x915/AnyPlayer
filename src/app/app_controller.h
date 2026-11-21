@@ -33,9 +33,10 @@ class AppController : public QObject {
     Q_PROPERTY(QString gamepadKind READ gamepadKind NOTIFY deviceProfileChanged)
     Q_PROPERTY(QString toast READ toast NOTIFY toastChanged)
     Q_PROPERTY(bool reduceMotion READ reduceMotion CONSTANT)
-    Q_PROPERTY(bool statusBarVisible READ statusBarVisible WRITE setStatusBarVisible NOTIFY statusBarVisibleChanged)
+    Q_PROPERTY(bool sidePanelVisible READ sidePanelVisible WRITE setSidePanelVisible NOTIFY sidePanelVisibleChanged)
     Q_PROPERTY(int autohideMs READ autohideMs WRITE setAutohideMs NOTIFY autohideMsChanged)
     Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
+    Q_PROPERTY(bool nativeVideo READ nativeVideo CONSTANT)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
     Q_PROPERTY(bool videoAvailable READ videoAvailable CONSTANT)
     Q_PROPERTY(QObject* videoSource READ videoSource NOTIFY videoSourceChanged)
@@ -56,11 +57,12 @@ public:
     QString gamepadKind() const;
     QString toast() const { return toast_; }
     bool reduceMotion() const;
-    bool statusBarVisible() const;
-    void setStatusBarVisible(bool visible);
+    bool sidePanelVisible() const;
+    void setSidePanelVisible(bool visible);
     int autohideMs() const;
     void setAutohideMs(int ms);
     QPointF pointerPos() const { return pointerPos_; }
+    bool nativeVideo() const;
     QString backendName() const;
     bool videoAvailable() const { return videoAvailable_; }
     QObject* videoSource() const { return videoSource_; }
@@ -96,6 +98,15 @@ public slots:
     /// 应用字幕字号/可见性（设置对话框调用）
     Q_INVOKABLE void applySubtitleStyle(int fontSize, bool visible);
 
+    /// 应用画面滤镜设置（设置对话框调用）
+    Q_INVOKABLE void applyVideoSettings();
+
+    /// 单项视频选项（供设置对话框做实时预览）
+    Q_INVOKABLE void setVideoOption(const QString& name, const QString& value);
+
+    /// 动作目录：id / name / group / defaultKeys，用于后续绑定 UI
+    Q_INVOKABLE QVariantList actionCatalog() const;
+
 signals:
     void screenChanged();
     void fullscreenChanged();
@@ -114,6 +125,7 @@ signals:
     void statusBarVisibleChanged();
     void autohideMsChanged();
     void pointerPosChanged();
+    void sidePanelVisibleChanged();
 
 private:
     void handleAction(ActionId action);

@@ -5,13 +5,13 @@ import "../theme/MpcTheme.js" as Mpc
 MenuItem {
     id: control
 
-    implicitHeight: Mpc.menuHeight
+    implicitHeight: app.hasTouch ? 36 : Mpc.menuHeight
     padding: 0
     font.pixelSize: Mpc.fontPx
 
     contentItem: Text {
-        leftPadding: control.checkable ? 26 : 10
-        rightPadding: control.subMenu ? 26 : 10
+        leftPadding: control.checkable ? 28 : 12
+        rightPadding: control.subMenu ? 28 : 12
         text: control.text
         font.pixelSize: Mpc.fontPx
         color: !control.enabled ? Mpc.textDisabled
@@ -21,25 +21,26 @@ MenuItem {
     }
 
     indicator: Text {
-        x: 8
+        x: 9
         y: (control.height - height) / 2
         width: 14
         text: control.checked ? "✓" : ""
         font.pixelSize: 12
-        color: control.highlighted ? Mpc.highlightText : Mpc.text
+        color: control.highlighted ? Mpc.highlightText : Mpc.accent
         visible: control.checkable
     }
 
     arrow: Text {
-        x: control.width - width - 8
+        x: control.width - width - 10
         y: (control.height - height) / 2
         text: control.subMenu ? "▶" : ""
         font.pixelSize: 8
-        color: control.highlighted ? Mpc.highlightText : Mpc.text
+        color: control.highlighted ? Mpc.highlightText : Mpc.textDim
         visible: !!control.subMenu
     }
 
     background: Rectangle {
+        radius: 4
         color: control.highlighted ? Mpc.highlight : "transparent"
     }
 }

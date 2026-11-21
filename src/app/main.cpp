@@ -10,6 +10,10 @@
 #include "cpap/backend/mpv/mpv_player.h"
 #include "cpap/backend/mpv/mpv_video_item.h"
 #include "cpap/backend/mpv/mpv_video_presenter.h"
+#ifdef Q_OS_WIN
+#include "cpap/backend/mpv/mpv_native_video_item.h"
+#include "cpap/backend/mpv/mpv_native_video_presenter.h"
+#endif
 #endif
 
 #ifdef CPAP_WITH_SDL3
@@ -57,11 +61,16 @@ int main(int argc, char** argv) {
     auto mpv = std::make_unique<cpap::MpvPlayer>();
     if (mpv->isReady()) {
         videoSource = mpv.get();
+#ifdef Q_OS_WIN
+        auto mpvPresenter = std::make_unique<cpap::MpvNativeVideoPresenter>();
+        qmlRegisterType<cpap::MpvNativeVideoItem>("Cpap", 1, 0, "NativeVideoItem");
+#else
         auto mpvPresenter = std::make_unique<cpap::MpvVideoPresenter>();
+        qmlRegisterType<cpap::MpvVideoItem>("Cpap", 1, 0, "VideoItem");
+#endif
         mpvPresenter->attach(mpv.get());
         presenter = std::move(mpvPresenter);
         playerService->setBackend(std::move(mpv), QStringLiteral("libmpv"));
-        qmlRegisterType<cpap::MpvVideoItem>("Cpap", 1, 0, "VideoItem");
     }
 #endif
 
@@ -111,6 +120,9 @@ int main(int argc, char** argv) {
     }
     if (args.contains(QStringLiteral("--options"))) {
         QTimer::singleShot(600, &controller, [&controller] { controller.requestOptions(); });
+    }
+    if (args.contains(QStringLiteral("--options-video"))) {
+        QTimer::singleShot(600, &controller, [&controller] { controller.requestOptionsAt(1); });
     }
     if (args.contains(QStringLiteral("--fullscreen"))) {
         QTimer::singleShot(800, &controller, [&controller] { controller.toggleFullscreen(); });

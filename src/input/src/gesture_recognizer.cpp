@@ -19,7 +19,7 @@ void GestureRecognizer::reset() {
     active_ = false;
     longFired_ = false;
     panning_ = false;
-    hasLastTap_ = false;
+    hasPendingTap_ = false;
     hasLastSecondary_ = false;
 }
 
@@ -28,10 +28,16 @@ void GestureRecognizer::feed(const InputEvent& event) {
         return;
     }
 
+    // 鼠标只跟踪左键；右键/中键不参与手势合成
+    if (event.device == DeviceClass::Mouse && event.phase == InputPhase::Press
+        && event.button != PointerButton::Primary) {
+        return;
+    }
+
     switch (event.phase) {
     case InputPhase::Press: {
         if (active_ && event.pointerId != pointerId_) {
-            break; // v0.1：只跟踪第一根手指，多指手势 v0.2
+            break; // 只跟踪第一根手指，多指手势后续版本
         }
         active_ = true;
         pointerId_ = event.pointerId;
@@ -66,17 +72,22 @@ void GestureRecognizer::feed(const InputEvent& event) {
             tap.button = PointerButton::Primary;
             tap.tapCount = 1;
 
-            if (hasLastTap_ && (event.timeMs - lastTapMs_) <= kDoubleTapMs
-                && distance(lastTapX_, lastTapY_, event.x, event.y) <= kDoubleTapDistanceDp) {
-                tap.tapCount = 2;
-                hasLastTap_ = false;
+            const bool isDouble = hasPendingTap_
+                && (event.timeMs - pendingTapMs_) <= kDoubleTapMs
+                && distance(pendingTap_.x, pendingTap_.y, event.x, event.y)
+                       <= kDoubleTapDistanceDp;
+
+            if (isDouble) {
+                InputEvent dbl = pendingTap_;
+                dbl.tapCount = 2;
+                dbl.timeMs = event.timeMs;
+                hasPendingTap_ = false;
+                emitEvent(dbl);
             } else {
-                hasLastTap_ = true;
-                lastTapMs_ = event.timeMs;
-                lastTapX_ = event.x;
-                lastTapY_ = event.y;
+                pendingTap_ = tap;
+                pendingTapMs_ = event.timeMs;
+                hasPendingTap_ = true;
             }
-            emitEvent(tap);
         }
 
         active_ = false;
@@ -98,7 +109,16 @@ void GestureRecognizer::feed(const InputEvent& event) {
 }
 
 void GestureRecognizer::poll(uint64_t nowMs) {
-    if (!active_ || longFired_ || panning_) return;
+    // 延迟派发单击
+    if (hasPendingTap_ && nowMs - pendingTapMs_ >= kDoubleTapMs) {
+        InputEvent tap = pendingTap_;
+        tap.timeMs = pendingTapMs_;
+        hasPendingTap_ = false;
+        emitEvent(tap);
+    }
+
+    // 长按只对触摸/笔生效
+    if (!active_ || longFired_ || panning_ || device_ == DeviceClass::Mouse) return;
     if (nowMs - downMs_ < kLongPressMs) return;
 
     // 去重：Windows 可能已经由系统合成了右键

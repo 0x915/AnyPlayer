@@ -6,8 +6,8 @@ CheckBox {
     id: root
 
     font.pixelSize: Mpc.fontPx
-    spacing: 6
-    implicitHeight: 20
+    spacing: 8
+    implicitHeight: app.hasTouch ? 36 : 22
 
     contentItem: Text {
         text: root.text
@@ -18,21 +18,22 @@ CheckBox {
     }
 
     indicator: Rectangle {
-        id: box
         x: 0
         y: (root.height - height) / 2
-        width: 13
-        height: 13
-        color: "#FFFFFF"
+        width: 15
+        height: 15
+        radius: 3
+        color: root.checked ? Mpc.accent : "#1A1A1A"
         border.width: 1
-        border.color: root.activeFocus ? Mpc.highlight : "#7A7A7A"
+        border.color: root.activeFocus ? Mpc.accent : "#4A4A4A"
 
         Text {
             anchors.centerIn: parent
             text: "✓"
             visible: root.checked
-            color: Mpc.text
-            font.pixelSize: 11
+            color: "#101010"
+            font.pixelSize: 12
+            font.bold: true
         }
     }
 }

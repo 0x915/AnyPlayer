@@ -34,9 +34,9 @@
 
 | 版本 | 范围 | 状态 |
 |---|---|---|
-| v0.1 | Windows 桌面：播放、控制条、快捷键、拖放、设置 | 开发中 |
+| v0.1 | Windows 桌面：原生窗口 + HDR、画面滤镜、深色 UI、侧栏 | 开发中 |
 | v0.2 | Android：SurfaceView + 触摸手势 + 音频焦点 | 规划 |
 | v0.3 | Linux：Wayland/X11 + PipeWire | 规划 |
-| v1.0 | 三平台一致性验收 + HDR 直通（按平台） | 规划 |
+| v1.0 | 三平台一致性验收 + Linux HDR | 规划 |
 
 变更本目录下任何契约类文档（01/02/04/05/08）必须同步更新 [13-design-review.md](13-design-review.md)。

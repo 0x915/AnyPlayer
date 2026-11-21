@@ -1,7 +1,7 @@
 import QtQuick
 import "../theme/MpcTheme.js" as Mpc
 
-// 经典分组框：标题切断边框
+// 深色分组框
 Rectangle {
     id: root
 
@@ -11,13 +11,14 @@ Rectangle {
     color: "transparent"
     border.width: 1
     border.color: Mpc.border
-    implicitHeight: inner.implicitHeight + 26
+    radius: 4
+    implicitHeight: inner.implicitHeight + 30
 
     Rectangle {
         id: labelBackground
-        x: 8
+        x: 10
         y: -8
-        width: label.width + 6
+        width: label.width + 8
         height: label.height
         color: Mpc.face
 
@@ -25,7 +26,7 @@ Rectangle {
             id: label
             anchors.centerIn: parent
             text: root.title
-            color: Mpc.text
+            color: Mpc.textDim
             font.pixelSize: Mpc.fontPx
         }
     }
@@ -33,10 +34,10 @@ Rectangle {
     Column {
         id: inner
         anchors.fill: parent
-        anchors.leftMargin: 10
-        anchors.rightMargin: 10
-        anchors.topMargin: 16
-        anchors.bottomMargin: 8
-        spacing: 6
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        anchors.topMargin: 18
+        anchors.bottomMargin: 10
+        spacing: 8
     }
 }

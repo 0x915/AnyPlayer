@@ -15,6 +15,9 @@ public:
     /// 是否有可用的渲染实现。
     virtual bool available() const = 0;
 
+    /// true 表示视频在原生子窗口中输出（HDR 直通），false 表示走 Qt FBO。
+    virtual bool nativeWindow() const { return false; }
+
     /// 创建可嵌入 QML 的渲染项；由调用方设置 parent。
     /// 返回 nullptr 表示无渲染项（QML 显示占位画面）。
     virtual QQuickItem* createItem(QQuickItem* parent) = 0;

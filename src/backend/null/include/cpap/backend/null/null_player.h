@@ -33,6 +33,7 @@ public:
     void selectSubtitleTrack(int id) override;
     void setSubtitleVisible(bool visible) override;
     void setSubtitleFontSize(int points) override;
+    void setVideoOption(std::string_view name, std::string_view value) override;
     PlayerStatus status() const override;
 
 private:

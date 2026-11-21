@@ -10,6 +10,11 @@ namespace cpap {
 
 /// 把原始指针事件合成为语义事件：Tap / DoubleTap / LongPress(=Secondary)。
 /// 与平台无关，三平台共用同一套阈值。
+///
+/// 规则：
+///  - 鼠标：左键单击/双击；长按不合成右键（右键直接用右按钮）。
+///  - 触摸/笔：单击/双击/长按（长按合成 Secondary）。
+///  - 单击延迟 300ms 发出，用于区分双击。
 class GestureRecognizer {
 public:
     using Emit = std::function<void(const InputEvent&)>;
@@ -19,7 +24,7 @@ public:
     /// 喂入原始指针事件（Mouse/Touch/Pen）。
     void feed(const InputEvent& event);
 
-    /// 由 16ms 定时器驱动，用于长按判定。
+    /// 由 16ms 定时器驱动：长按判定 + 单击延迟派发。
     void poll(uint64_t nowMs);
 
     void reset();
@@ -47,10 +52,9 @@ private:
     bool longFired_ = false;
     bool panning_ = false;
 
-    bool hasLastTap_ = false;
-    uint64_t lastTapMs_ = 0;
-    float lastTapX_ = 0.0f;
-    float lastTapY_ = 0.0f;
+    bool hasPendingTap_ = false;
+    InputEvent pendingTap_{};
+    uint64_t pendingTapMs_ = 0;
 
     bool hasLastSecondary_ = false;
     uint64_t lastSecondaryMs_ = 0;

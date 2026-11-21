@@ -82,6 +82,7 @@ public slots:
     void toggleSubtitle();
     void setSubtitleVisible(bool visible);
     void setSubtitleFontSize(int points);
+    void setVideoOption(const QString& name, const QString& value);
 
 signals:
     void statusChanged();

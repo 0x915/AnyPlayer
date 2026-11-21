@@ -63,6 +63,7 @@ void addPlayer(ActionMap& m) {
     m.add(P, key(P, Key::B, mod::None, ActionId::TrackNextAudio));
 
     m.add(P, pointer(P, PointerButton::Secondary, 1, ActionId::UiContextMenu));
+    m.add(P, pointer(P, PointerButton::Primary, 1, ActionId::PlaybackToggle));
     m.add(P, pointer(P, PointerButton::Primary, 2, ActionId::AppFullscreen));
     m.add(P, wheel(P, +1, ActionId::PlaybackVolumeUp));
     m.add(P, wheel(P, -1, ActionId::PlaybackVolumeDown));

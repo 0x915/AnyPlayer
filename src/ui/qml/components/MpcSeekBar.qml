@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import "../theme/MpcTheme.js" as Mpc
 
+// 现代 MPC-HC 细进度条
 Slider {
     id: root
 
@@ -9,7 +10,7 @@ Slider {
     to: Math.max(1, app.player.durationMs)
     live: true
     focusPolicy: Qt.StrongFocus
-    implicitHeight: 18
+    implicitHeight: 16
 
     Binding on value {
         when: !root.pressed
@@ -26,34 +27,25 @@ Slider {
         x: root.leftPadding
         y: root.topPadding + root.availableHeight / 2 - height / 2
         width: root.availableWidth
-        height: 6
-        color: Mpc.faceSunken
-        border.width: 1
-        border.color: Mpc.border
+        height: root.hovered || root.pressed ? 6 : 4
+        radius: 2
+        color: "#3A3A3A"
 
         Rectangle {
             width: root.visualPosition * parent.width
             height: parent.height
-            color: "#8CB4E8"
+            radius: 2
+            color: Mpc.accent
         }
     }
 
     handle: Rectangle {
         x: root.leftPadding + root.visualPosition * (root.availableWidth - width)
         y: root.topPadding + root.availableHeight / 2 - height / 2
-        width: 9
-        height: 15
-        color: Mpc.face
-        border.width: 1
-        border.color: Mpc.borderDark
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: 2
-            visible: root.visualFocus && app.focusVisible
-            color: "transparent"
-            border.width: 1
-            border.color: Mpc.text
-        }
+        width: root.pressed || root.hovered ? 13 : 10
+        height: width
+        radius: width / 2
+        color: Mpc.accent
+        visible: root.hovered || root.pressed
     }
 }

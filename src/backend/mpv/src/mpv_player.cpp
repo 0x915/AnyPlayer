@@ -46,10 +46,18 @@ HdrKind detectHdr(mpv_handle* h) {
     const std::string gamma = getString(h, "video-params/gamma");
     const std::string primaries = getString(h, "video-params/primaries");
     const bool wide = primaries == "bt.2020" || primaries == "bt2020";
-    if (gamma == "pq" || gamma == "st2084") {
-        if (wide) return HdrKind::Hdr10;
-    }
-    if (gamma == "hlg") return HdrKind::Hdr10; // HLG 归入 HDR 路径（v0.1 仅用于标注）
+    if ((gamma == "pq" || gamma == "st2084") && wide) return HdrKind::Hdr10;
+    if (gamma == "hlg") return HdrKind::Hdr10;
+    return HdrKind::Sdr;
+}
+
+HdrKind detectOutputHdr(mpv_handle* h) {
+    const std::string gamma = getString(h, "video-out-params/gamma");
+    const std::string primaries = getString(h, "video-out-params/primaries");
+    if (gamma.empty() && primaries.empty()) return HdrKind::Unknown;
+    const bool wide = primaries == "bt.2020" || primaries == "bt2020";
+    if ((gamma == "pq" || gamma == "st2084") && wide) return HdrKind::Hdr10;
+    if (gamma == "hlg") return HdrKind::Hdr10;
     return HdrKind::Sdr;
 }
 
@@ -69,12 +77,9 @@ MpvPlayer::MpvPlayer(QObject* parent) : QObject(parent) {
     mpv_ = mpv_create();
     if (!mpv_) return;
 
-    mpv_set_option_string(mpv_, "vo", "libmpv");
+    // 与初始化路径无关的通用选项
     mpv_set_option_string(mpv_, "hwdec", "auto-safe");
-    mpv_set_option_string(mpv_, "gpu-api", "opengl");
     mpv_set_option_string(mpv_, "vd-lavc-dr", "yes");
-    mpv_set_option_string(mpv_, "tone-mapping", "auto");
-    mpv_set_option_string(mpv_, "hdr-compute-peak", "yes");
     mpv_set_option_string(mpv_, "keep-open", "yes");
     mpv_set_option_string(mpv_, "idle", "yes");
     mpv_set_option_string(mpv_, "terminal", "no");
@@ -83,19 +88,10 @@ MpvPlayer::MpvPlayer(QObject* parent) : QObject(parent) {
     mpv_set_option_string(mpv_, "osc", "no");
     mpv_set_option_string(mpv_, "osd-level", "0");
     mpv_set_option_string(mpv_, "audio-client-name", "cpAnyPlayer");
-
-    if (mpv_initialize(mpv_) < 0) {
-        mpv_terminate_destroy(mpv_);
-        mpv_ = nullptr;
-        return;
-    }
-
-    mpv_set_wakeup_callback(mpv_, [](void* ctx) {
-        auto* self = static_cast<MpvPlayer*>(ctx);
-        QMetaObject::invokeMethod(self, [self] { self->processEvents(); }, Qt::QueuedConnection);
-    }, this);
-
-    mpv_request_log_messages(mpv_, "warn");
+    mpv_set_option_string(mpv_, "keepaspect", "yes");
+    mpv_set_option_string(mpv_, "video-unscaled", "no");
+    mpv_set_option_string(mpv_, "panscan", "0.0");
+    mpv_set_option_string(mpv_, "sub-auto", "fuzzy");
 
     status_.state = PlaybackState::Idle;
     status_.volume = 100.0f;
@@ -108,18 +104,87 @@ MpvPlayer::MpvPlayer(QObject* parent) : QObject(parent) {
 }
 
 MpvPlayer::~MpvPlayer() {
-    qInfo() << "[cpap] ~MpvPlayer begin";
     positionTimer_.stop();
     if (mpv_) {
         mpv_set_wakeup_callback(mpv_, nullptr, nullptr);
-        mpv_terminate_destroy(mpv_);
+        if (initialized_) {
+            mpv_terminate_destroy(mpv_);
+        } else {
+            mpv_destroy(mpv_);
+        }
         mpv_ = nullptr;
     }
-    qInfo() << "[cpap] ~MpvPlayer end";
 }
 
 void MpvPlayer::setStatusSink(IStatusSink* sink) {
     sink_ = sink;
+}
+
+void MpvPlayer::initializeNative(quintptr windowId) {
+    if (!mpv_ || initialized_) return;
+    nativeMode_ = true;
+
+    const std::string wid = std::to_string(static_cast<unsigned long long>(windowId));
+    mpv_set_option_string(mpv_, "wid", wid.c_str());
+    mpv_set_option_string(mpv_, "vo", "gpu-next");
+    mpv_set_option_string(mpv_, "gpu-api", "d3d11");
+    mpv_set_option_string(mpv_, "gpu-context", "d3d11");
+    // HDR 直通：由 mpv 自建 10bit 交换链并把色彩空间提示给显示器
+    mpv_set_option_string(mpv_, "target-colorspace-hint", "yes");
+    mpv_set_option_string(mpv_, "hdr-compute-peak", "yes");
+    mpv_set_option_string(mpv_, "tone-mapping", "bt.2390");
+
+    finishInit(true);
+}
+
+void MpvPlayer::initializeRenderApi() {
+    if (!mpv_ || initialized_) return;
+    nativeMode_ = false;
+
+    mpv_set_option_string(mpv_, "vo", "libmpv");
+    mpv_set_option_string(mpv_, "gpu-api", "opengl");
+    mpv_set_option_string(mpv_, "target-colorspace-hint", "no");
+    finishInit(false);
+}
+
+bool MpvPlayer::finishInit(bool flushPending) {
+    if (initialized_) return true;
+    if (!mpv_) return false;
+
+    if (mpv_initialize(mpv_) < 0) {
+        cpap::logMessage(cpap::LogLevel::Error, "mpv", "mpv_initialize failed");
+        return false;
+    }
+    initialized_ = true;
+
+    mpv_set_wakeup_callback(mpv_, [](void* ctx) {
+        auto* self = static_cast<MpvPlayer*>(ctx);
+        QMetaObject::invokeMethod(self, [self] { self->processEvents(); }, Qt::QueuedConnection);
+    }, this);
+    mpv_request_log_messages(mpv_, "warn");
+
+    // 应用初始化前缓存的命令
+    setVolume(pendingVolume_);
+    setMuted(pendingMuted_);
+    setSpeed(pendingSpeed_);
+    setSubtitleFontSize(pendingSubFontSize_);
+    setSubtitleVisible(pendingSubVisible_);
+    if (pendingAudioTrack_ != -1000) selectAudioTrack(pendingAudioTrack_);
+    if (pendingSubTrack_ != -1000) selectSubtitleTrack(pendingSubTrack_);
+    if (hasPendingSeek_) {
+        hasPendingSeek_ = false;
+        seekTo(pendingSeekMs_);
+    }
+    if (pendingPaused_) setPaused(true);
+
+    if (flushPending && pendingOpen_) {
+        pendingOpen_ = false;
+        const std::string url = pendingUrl_;
+        pendingUrl_.clear();
+        std::string error;
+        loadFile(url, &error);
+    }
+    return true;
 }
 
 bool MpvPlayer::open(std::string_view url, std::string* error) {
@@ -135,14 +200,15 @@ bool MpvPlayer::open(std::string_view url, std::string* error) {
     status_ = PlayerStatus{};
     status_.state = PlaybackState::Opening;
     status_.seekable = true;
-    status_.volume = 100.0f;
-    status_.speed = 1.0;
+    status_.volume = pendingVolume_;
+    status_.muted = pendingMuted_;
+    status_.speed = pendingSpeed_;
     publish();
 
-    if (!renderReady_) {
-        // 渲染上下文尚未创建（视频槽位未上屏）。先排队，避免 vo=libmpv 初始化失败。
+    if (!initialized_ || (!nativeMode_ && !renderReady_)) {
         pendingOpen_ = true;
         pendingUrl_ = std::string(url);
+        pendingPaused_ = false;
         positionTimer_.start();
         return true;
     }
@@ -163,7 +229,6 @@ bool MpvPlayer::loadFile(std::string_view url, std::string* error) {
         publish();
         return false;
     }
-
     positionTimer_.start();
     return true;
 }
@@ -190,33 +255,46 @@ void MpvPlayer::close() {
     positionTimer_.stop();
     pendingOpen_ = false;
     pendingUrl_.clear();
-    const char* cmd[] = {"stop", nullptr};
-    mpv_command(mpv_, cmd);
+    if (initialized_) {
+        const char* cmd[] = {"stop", nullptr};
+        mpv_command(mpv_, cmd);
+    }
     status_ = PlayerStatus{};
     status_.state = PlaybackState::Idle;
-    status_.volume = 100.0f;
-    status_.speed = 1.0;
+    status_.volume = pendingVolume_;
+    status_.muted = pendingMuted_;
+    status_.speed = pendingSpeed_;
     publish();
 }
 
 void MpvPlayer::setPaused(bool paused) {
-    if (!mpv_) return;
+    if (!initialized_) {
+        pendingPaused_ = paused;
+        return;
+    }
     int flag = paused ? 1 : 0;
     mpv_set_property(mpv_, "pause", MPV_FORMAT_FLAG, &flag);
 }
 
 void MpvPlayer::stop() {
-    if (!mpv_) return;
     positionTimer_.stop();
-    const char* cmd[] = {"stop", nullptr};
-    mpv_command(mpv_, cmd);
+    pendingOpen_ = false;
+    pendingUrl_.clear();
+    if (initialized_) {
+        const char* cmd[] = {"stop", nullptr};
+        mpv_command(mpv_, cmd);
+    }
     status_.state = PlaybackState::Idle;
     status_.positionMs = 0;
     publish();
 }
 
 void MpvPlayer::seekTo(int64_t ms) {
-    if (!mpv_) return;
+    if (!initialized_) {
+        pendingSeekMs_ = ms;
+        hasPendingSeek_ = true;
+        return;
+    }
     const double seconds = static_cast<double>(ms) / 1000.0;
     const std::string value = std::to_string(seconds);
     const char* cmd[] = {"seek", value.c_str(), "absolute", nullptr};
@@ -224,7 +302,11 @@ void MpvPlayer::seekTo(int64_t ms) {
 }
 
 void MpvPlayer::seekBy(int64_t deltaMs) {
-    if (!mpv_) return;
+    if (!initialized_) {
+        pendingSeekMs_ = deltaMs;
+        hasPendingSeek_ = true;
+        return;
+    }
     const double seconds = static_cast<double>(deltaMs) / 1000.0;
     const std::string value = std::to_string(seconds);
     const char* cmd[] = {"seek", value.c_str(), "relative", nullptr};
@@ -232,31 +314,42 @@ void MpvPlayer::seekBy(int64_t deltaMs) {
 }
 
 void MpvPlayer::stepFrame(int direction) {
-    if (!mpv_) return;
+    if (!initialized_) return;
     const char* cmd[] = {direction >= 0 ? "frame-step" : "frame-back-step", nullptr};
     mpv_command(mpv_, cmd);
 }
 
 void MpvPlayer::setVolume(float volume) {
-    if (!mpv_) return;
-    double v = clampVolume(volume);
-    mpv_set_property(mpv_, "volume", MPV_FORMAT_DOUBLE, &v);
+    const float v = clampVolume(volume);
+    pendingVolume_ = v;
+    status_.volume = v;
+    if (!initialized_) return;
+    double value = v;
+    mpv_set_property(mpv_, "volume", MPV_FORMAT_DOUBLE, &value);
 }
 
 void MpvPlayer::setMuted(bool muted) {
-    if (!mpv_) return;
+    pendingMuted_ = muted;
+    status_.muted = muted;
+    if (!initialized_) return;
     int flag = muted ? 1 : 0;
     mpv_set_property(mpv_, "mute", MPV_FORMAT_FLAG, &flag);
 }
 
 void MpvPlayer::setSpeed(double speed) {
-    if (!mpv_) return;
-    double s = clampSpeed(speed);
-    mpv_set_property(mpv_, "speed", MPV_FORMAT_DOUBLE, &s);
+    const double s = clampSpeed(speed);
+    pendingSpeed_ = s;
+    status_.speed = s;
+    if (!initialized_) return;
+    double value = s;
+    mpv_set_property(mpv_, "speed", MPV_FORMAT_DOUBLE, &value);
 }
 
 void MpvPlayer::selectAudioTrack(int id) {
-    if (!mpv_) return;
+    if (!initialized_) {
+        pendingAudioTrack_ = id;
+        return;
+    }
     if (id == -2) {
         const char* cmd[] = {"cycle", "aid", nullptr};
         mpv_command(mpv_, cmd);
@@ -267,7 +360,10 @@ void MpvPlayer::selectAudioTrack(int id) {
 }
 
 void MpvPlayer::selectSubtitleTrack(int id) {
-    if (!mpv_) return;
+    if (!initialized_) {
+        pendingSubTrack_ = id;
+        return;
+    }
     if (id == -2) {
         const char* cmd[] = {"cycle", "sid", nullptr};
         mpv_command(mpv_, cmd);
@@ -278,15 +374,36 @@ void MpvPlayer::selectSubtitleTrack(int id) {
 }
 
 void MpvPlayer::setSubtitleVisible(bool visible) {
-    if (!mpv_) return;
+    pendingSubVisible_ = visible;
+    status_.subtitleVisible = visible;
+    if (!initialized_) return;
     int flag = visible ? 1 : 0;
     mpv_set_property(mpv_, "sub-visibility", MPV_FORMAT_FLAG, &flag);
 }
 
 void MpvPlayer::setSubtitleFontSize(int points) {
-    if (!mpv_) return;
-    int64_t size = points > 0 ? points : 55;
+    pendingSubFontSize_ = points > 0 ? points : 55;
+    if (!initialized_) return;
+    int64_t size = pendingSubFontSize_;
     mpv_set_property(mpv_, "sub-font-size", MPV_FORMAT_INT64, &size);
+}
+
+void MpvPlayer::setVideoOption(std::string_view name, std::string_view value) {
+    if (!mpv_ || name.empty()) return;
+
+    const std::string key(name);
+    const std::string val(value);
+
+    if (!initialized_) {
+        mpv_set_option_string(mpv_, key.c_str(), val.c_str());
+        return;
+    }
+
+    // 大多数视频滤镜选项在运行时是属性；失败则用 set 命令兜底
+    if (mpv_set_property_string(mpv_, key.c_str(), val.c_str()) < 0) {
+        const char* cmd[] = {"set", key.c_str(), val.c_str(), nullptr};
+        mpv_command(mpv_, cmd);
+    }
 }
 
 PlayerStatus MpvPlayer::status() const {
@@ -294,7 +411,7 @@ PlayerStatus MpvPlayer::status() const {
 }
 
 void MpvPlayer::processEvents() {
-    if (!mpv_) return;
+    if (!mpv_ || !initialized_) return;
     while (true) {
         mpv_event* event = mpv_wait_event(mpv_, 0);
         if (!event || event->event_id == MPV_EVENT_NONE) break;
@@ -325,8 +442,6 @@ void MpvPlayer::processEvents() {
             }
             break;
         }
-        case MPV_EVENT_PROPERTY_CHANGE:
-            break;
         case MPV_EVENT_LOG_MESSAGE: {
             const auto* msg = static_cast<mpv_event_log_message*>(event->data);
             if (msg) {
@@ -346,8 +461,7 @@ void MpvPlayer::processEvents() {
 }
 
 void MpvPlayer::publish() {
-    if (!mpv_) return;
-    readProperties();
+    if (mpv_ && initialized_) readProperties();
     if (sink_) sink_->onStatus(status_);
 }
 
@@ -387,8 +501,49 @@ void MpvPlayer::readProperties() {
     const std::string hwdec = getString(mpv_, "hwdec-current");
     status_.hwdecActive = !hwdec.empty() && hwdec != "no";
 
-    status_.media.sourceHdr = detectHdr(mpv_);
-    status_.outputHdr = HdrKind::Sdr; // v0.1：FBO 路径固定 SDR
+    const HdrKind source = detectHdr(mpv_);
+    status_.media.sourceHdr = source;
+
+    const std::string outGamma = getString(mpv_, "video-out-params/gamma");
+    const std::string outPrimaries = getString(mpv_, "video-out-params/primaries");
+    {
+        static std::string lastKey;
+        const std::string key = outGamma + "|" + outPrimaries;
+        if (key != lastKey) {
+            lastKey = key;
+            cpap::logMessage(cpap::LogLevel::Debug, "cpap",
+                             ("vo colorspace: " + key).c_str());
+        }
+    }
+
+    const HdrKind output = detectOutputHdr(mpv_);
+    if (output != HdrKind::Unknown) {
+        status_.outputHdr = output;
+    } else {
+        bool hint = false;
+        getFlag(mpv_, "target-colorspace-hint", &hint);
+        status_.outputHdr = (hint && source != HdrKind::Sdr) ? HdrKind::Hdr10 : HdrKind::Sdr;
+    }
+
+    {
+        int64_t ow = 0, oh = 0, oml = 0, omt = 0, omr = 0, omb = 0;
+        const bool ok = getInt(mpv_, "osd-dimensions/w", &ow)
+            && getInt(mpv_, "osd-dimensions/h", &oh)
+            && getInt(mpv_, "osd-dimensions/ml", &oml)
+            && getInt(mpv_, "osd-dimensions/mt", &omt)
+            && getInt(mpv_, "osd-dimensions/mr", &omr)
+            && getInt(mpv_, "osd-dimensions/mb", &omb);
+        if (ok) {
+            static QString last;
+            const QString key = QStringLiteral("%1x%2 m%3/%4/%5/%6")
+                .arg(ow).arg(oh).arg(oml).arg(omt).arg(omr).arg(omb);
+            if (key != last) {
+                last = key;
+                cpap::logMessage(cpap::LogLevel::Debug, "cpap",
+                                 ("osd dims: " + key.toStdString()).c_str());
+            }
+        }
+    }
 
     const std::string vcodec = getString(mpv_, "video-codec-name");
     if (!vcodec.empty()) status_.media.videoCodec = vcodec;
@@ -413,7 +568,8 @@ void MpvPlayer::readProperties() {
     int subCount = 0;
     if (getInt(mpv_, "track-list/count", &count)) {
         for (int64_t i = 0; i < count; ++i) {
-            const std::string type = getString(mpv_, ("track-list/" + std::to_string(i) + "/type").c_str());
+            const std::string type =
+                getString(mpv_, ("track-list/" + std::to_string(i) + "/type").c_str());
             if (type == "audio") ++audioCount;
             else if (type == "sub") ++subCount;
         }

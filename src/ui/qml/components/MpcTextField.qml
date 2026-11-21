@@ -8,15 +8,16 @@ TextField {
     color: Mpc.text
     placeholderTextColor: Mpc.textDisabled
     font.pixelSize: Mpc.fontPx
-    implicitHeight: 24
-    leftPadding: 4
-    rightPadding: 4
+    implicitHeight: app.hasTouch ? 36 : 28
+    leftPadding: 8
+    rightPadding: 8
     selectByMouse: app.hasPointer
 
     background: Rectangle {
-        color: "#FFFFFF"
+        color: "#161616"
+        radius: 4
         border.width: 1
-        border.color: root.activeFocus ? Mpc.highlight : "#7A7A7A"
+        border.color: root.activeFocus ? Mpc.accent : "#3A3A3A"
     }
 
     onActiveFocusChanged: app.setTextInputActive(activeFocus)

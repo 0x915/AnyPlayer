@@ -134,6 +134,7 @@ PlayerService（播放控制） | UiActionBus（界面） | Shortcut（快捷键
 | `V` | `TrackNextSubtitle` | |
 | `B` | `TrackNextAudio` | |
 | `DoubleTap`（画面） | `AppFullscreen` | 桌面/触摸一致 |
+| `Primary`（画面单击） | `PlaybackToggle` | 左键/触摸单击；延迟 300ms 以区分双击 |
 | `Secondary`（画面） | `UiContextMenu` | 鼠标右键 / 长按（长按已在手势层合成为 Secondary） |
 | `Shift+F10` | `UiContextMenu` | 键盘上下文菜单键 |
 | `WheelUp/Down`（画面） | `PlaybackVolumeUp` / `Down` | |

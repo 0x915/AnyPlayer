@@ -71,6 +71,14 @@ if (CPAP_WITH_MPV)
             backend/mpv/include/cpap/backend/mpv/mpv_video_item.h
             backend/mpv/include/cpap/backend/mpv/mpv_video_presenter.h
         )
+        if (WIN32)
+            target_sources(cpap_backend_mpv PRIVATE
+                backend/mpv/src/mpv_native_video_item.cpp
+                backend/mpv/src/mpv_native_video_presenter.cpp
+                backend/mpv/include/cpap/backend/mpv/mpv_native_video_item.h
+                backend/mpv/include/cpap/backend/mpv/mpv_native_video_presenter.h
+            )
+        endif()
         target_include_directories(cpap_backend_mpv PUBLIC
             backend/mpv/include
             ${CPAP_MPV_INCLUDE_DIR}
@@ -163,20 +171,42 @@ qt_add_resources(cpap_app "qml"
         ui/qml/theme/MpcTheme.js
         ui/qml/components/MpcButton.qml
         ui/qml/components/MpcCheckBox.qml
+        ui/qml/components/MpcComboBox.qml
         ui/qml/components/MpcContextMenu.qml
         ui/qml/components/MpcControlBar.qml
         ui/qml/components/MpcGroupBox.qml
+        ui/qml/components/MpcIconButton.qml
         ui/qml/components/MpcMenu.qml
         ui/qml/components/MpcMenuItem.qml
         ui/qml/components/MpcMenuSeparator.qml
         ui/qml/components/MpcSeekBar.qml
         ui/qml/components/MpcSlider.qml
-        ui/qml/components/MpcStatusBar.qml
         ui/qml/components/MpcTextField.qml
+        ui/qml/components/SidePanel.qml
         ui/qml/components/VideoSurface.qml
-        ui/qml/screens/HomeScreen.qml
-        ui/qml/screens/PlayerScreen.qml
+        ui/qml/components/VideoSurfaceFbo.qml
+        ui/qml/components/VideoSurfaceNative.qml
         ui/qml/dialogs/OptionsDialog.qml
+)
+
+qt_add_resources(cpap_app "icons"
+    PREFIX "/"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/ui"
+    FILES
+        ui/icons/close.svg
+        ui/icons/folder.svg
+        ui/icons/forward.svg
+        ui/icons/fullscreen.svg
+        ui/icons/mute.svg
+        ui/icons/next.svg
+        ui/icons/pause.svg
+        ui/icons/play.svg
+        ui/icons/playlist.svg
+        ui/icons/prev.svg
+        ui/icons/rewind.svg
+        ui/icons/settings.svg
+        ui/icons/stop.svg
+        ui/icons/volume.svg
 )
 
 # 开发期保留控制台，便于看日志；发布构建不带控制台窗口

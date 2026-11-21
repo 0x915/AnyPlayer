@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import "../theme/MpcTheme.js" as Mpc
 
-// 经典 Windows 按钮：tool=true 时是工具栏扁平按钮
+// 深色主题按钮：tool=true 时是工具栏扁平按钮
 Button {
     id: root
 
@@ -13,15 +13,15 @@ Button {
     focusPolicy: Qt.StrongFocus
     hoverEnabled: true
     Accessible.name: root.toolTip.length > 0 ? root.toolTip : root.text
+    implicitHeight: app.hasTouch ? 40 : (tool ? 30 : 28)
+    implicitWidth: tool ? Math.max(app.hasTouch ? 44 : 32, contentItem.implicitWidth + 16)
+                       : Math.max(84, contentItem.implicitWidth + 28)
+    padding: 4
+    font.pixelSize: Mpc.fontPx
 
     ToolTip.visible: root.hovered && root.toolTip.length > 0
     ToolTip.text: root.toolTip
     ToolTip.delay: 700
-    implicitHeight: tool ? (app.hasTouch ? 44 : 26) : (app.hasTouch ? 40 : 24)
-    implicitWidth: tool ? Math.max(app.hasTouch ? 44 : 28, contentItem.implicitWidth + 12)
-                       : Math.max(76, contentItem.implicitWidth + 24)
-    padding: tool ? 4 : 6
-    font.pixelSize: Mpc.fontPx
 
     contentItem: Text {
         text: root.text
@@ -33,25 +33,24 @@ Button {
     }
 
     background: Rectangle {
+        radius: 4
         color: {
-            if (!root.enabled) return Mpc.face
+            if (!root.enabled) return "transparent"
             if (root.down) return Mpc.facePressed
-            if (root.hovered && root.tool) return Mpc.faceHover
-            if (root.hovered && !root.tool) return "#FAFAFA"
-            return Mpc.face
+            if (root.hovered) return Mpc.faceHover
+            return root.tool ? "transparent" : "#2A2A2A"
         }
         border.width: root.tool ? 0 : 1
-        border.color: root.down ? Mpc.borderDark : Mpc.border
-        radius: 0
+        border.color: root.tool ? "transparent" : Mpc.border
     }
 
-    // 焦点框
     Rectangle {
         anchors.fill: parent
         anchors.margins: 2
         visible: root.visualFocus && app.focusVisible
         color: "transparent"
+        radius: 3
         border.width: 1
-        border.color: Mpc.text
+        border.color: Mpc.accent
     }
 }
