@@ -108,12 +108,14 @@ MpvPlayer::MpvPlayer(QObject* parent) : QObject(parent) {
 }
 
 MpvPlayer::~MpvPlayer() {
+    qInfo() << "[cpap] ~MpvPlayer begin";
     positionTimer_.stop();
     if (mpv_) {
         mpv_set_wakeup_callback(mpv_, nullptr, nullptr);
         mpv_terminate_destroy(mpv_);
         mpv_ = nullptr;
     }
+    qInfo() << "[cpap] ~MpvPlayer end";
 }
 
 void MpvPlayer::setStatusSink(IStatusSink* sink) {

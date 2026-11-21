@@ -10,7 +10,7 @@
 | [02](02-interaction-model.md) §2.1 | `DeviceProfile` | 同上 | ✅ |
 | [02](02-interaction-model.md) §3 | 手势阈值 | `src/input/include/cpap/input/gesture_recognizer.h` | ✅ |
 | [03](03-input-adapters.md) §2 | Qt 适配 | `src/input/src/input_router.cpp` | ✅ |
-| [03](03-input-adapters.md) §3.2 | SDL3 手柄 | `src/input/sdl3/` | ✅（可选编译） |
+| [03](03-input-adapters.md) §3.2 | SDL3 手柄 | `src/input/sdl3/` | ✅（已验证编译与启动） |
 | [03](03-input-adapters.md) §3.3 | Android 手柄 | 计划 `src/input/android/` | ⏳ v0.2 |
 | [04](04-text-input.md) §3 | 文本框包装 | `src/ui/qml/components/CpapTextField.qml` | ✅ |
 | [05](05-actions-and-bindings.md) §2 | `ActionId` | `src/input/include/cpap/input/action.h` | ✅ |

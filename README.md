@@ -19,7 +19,7 @@
 | 播放/暂停/进度/音量/静音/倍速 | ✅ |
 | 键盘快捷键 + ActionMap + 上下文栈 | ✅ |
 | 鼠标、触摸（长按=右键）、滚轮 | ✅ |
-| 手柄（SDL3） | ⏳ 可选编译（默认关） |
+| 手柄（SDL3） | ✅ 可选编译（`-WithSDL3 $true`，已验证） |
 | 文本输入（IME） | ✅ 使用 Qt 控件 |
 | 拖放文件播放 | ✅ |
 | 无 libmpv 时启动（Null 后端） | ✅ |
@@ -31,8 +31,14 @@
 # 1. 安装依赖（Qt 6.8.3 + libmpv dev）
 pwsh .\scripts\bootstrap.ps1
 
+# 需要手柄时（SDL3）
+pwsh .\scripts\bootstrap.ps1 -WithSDL3
+
 # 2. 配置 + 构建 + 测试 + 平台检查
 pwsh .\scripts\build.ps1 -Config Debug
+
+# 带手柄
+pwsh .\scripts\build.ps1 -Config Debug -WithSDL3 $true
 
 # 3. 运行
 $env:PATH = "D:\Tools\Qt\6.8.3\msvc2022_64\bin;" + $env:PATH

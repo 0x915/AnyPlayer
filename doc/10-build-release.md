@@ -18,7 +18,7 @@
 |---|---|---|
 | Qt | `scripts/bootstrap.ps1` → `aqtinstall` | `D:\Tools\Qt\6.8.3\msvc2022_64` |
 | libmpv | 手动/脚本下载 `mpv-dev`，解压到 `third_party/mpv` | `third_party/mpv/include`、`lib`、`bin` |
-| SDL3 | CMake `FetchContent`（可关） | `build/_deps` |
+| SDL3 | 官方 prebuilt `SDL3-devel-3.2.10-VC.zip`（`scripts/bootstrap.ps1 -WithSDL3`） | `third_party/sdl3` |
 
 **原则：** 依赖不提交到仓库；`third_party/` 在 `.gitignore` 中，只保留 `README.md`。
 **可重现：** `scripts/bootstrap.ps1` 必须能在干净机器上一键完成。

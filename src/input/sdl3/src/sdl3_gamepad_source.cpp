@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-#include "sdl3_gamepad_source.h"
+#include "cpap/input/sdl3/sdl3_gamepad_source.h"
 
 #include <SDL3/SDL.h>
 

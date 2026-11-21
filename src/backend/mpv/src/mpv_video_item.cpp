@@ -6,6 +6,7 @@
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
 
+#include <QDebug>
 #include <QMetaObject>
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
@@ -28,6 +29,7 @@ MpvVideoItem::MpvVideoItem(QQuickItem* parent) : QQuickFramebufferObject(parent)
 }
 
 MpvVideoItem::~MpvVideoItem() {
+    qInfo() << "[cpap] ~MpvVideoItem";
     if (player_) {
         player_->setRenderContextReady(false);
     }
@@ -60,11 +62,13 @@ MpvRenderer::MpvRenderer(MpvVideoItem* item) : item_(item) {
 }
 
 MpvRenderer::~MpvRenderer() {
+    qInfo() << "[cpap] ~MpvRenderer begin";
     if (ctx_) {
         mpv_render_context_set_update_callback(ctx_, nullptr, nullptr);
         mpv_render_context_free(ctx_);
         ctx_ = nullptr;
     }
+    qInfo() << "[cpap] ~MpvRenderer end";
 }
 
 void MpvRenderer::ensureContext() {
