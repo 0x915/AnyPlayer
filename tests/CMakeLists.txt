@@ -1,0 +1,5 @@
+add_executable(cpap_input_tests test_input.cpp)
+target_link_libraries(cpap_input_tests PRIVATE cpap_input_core)
+cpap_set_warnings(cpap_input_tests)
+
+add_test(NAME input_tests COMMAND cpap_input_tests)

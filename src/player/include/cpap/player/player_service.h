@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+// Qt 门面：把平台无关的 PlayerStatus / 命令映射成 Qt 属性与信号。
+#pragma once
+
+#include "cpap/core/player_backend.h"
+#include "cpap/core/player_status.h"
+
+#include <QObject>
+#include <QString>
+#include <QUrl>
+
+#include <memory>
+
+namespace cpap {
+
+class PlayerService : public QObject, public IStatusSink {
+    Q_OBJECT
+    Q_PROPERTY(int state READ state NOTIFY statusChanged)
+    Q_PROPERTY(QString stateText READ stateText NOTIFY statusChanged)
+    Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionChanged)
+    Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY statusChanged)
+    Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY statusChanged)
+    Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY statusChanged)
+    Q_PROPERTY(double speed READ speed NOTIFY statusChanged)
+    Q_PROPERTY(QString title READ title NOTIFY statusChanged)
+    Q_PROPERTY(bool hasMedia READ hasMedia NOTIFY statusChanged)
+    Q_PROPERTY(bool playing READ playing NOTIFY statusChanged)
+    Q_PROPERTY(bool seekable READ seekable NOTIFY statusChanged)
+    Q_PROPERTY(bool hwdecActive READ hwdecActive NOTIFY statusChanged)
+    Q_PROPERTY(QString outputHdr READ outputHdr NOTIFY statusChanged)
+    Q_PROPERTY(QString sourceHdr READ sourceHdr NOTIFY statusChanged)
+    Q_PROPERTY(QString videoInfo READ videoInfo NOTIFY statusChanged)
+    Q_PROPERTY(QString audioInfo READ audioInfo NOTIFY statusChanged)
+    Q_PROPERTY(QString errorText READ errorText NOTIFY statusChanged)
+    Q_PROPERTY(QString backendName READ backendName CONSTANT)
+
+public:
+    explicit PlayerService(QObject* parent = nullptr);
+    ~PlayerService() override;
+
+    /// 接管后端所有权。必须在 QML 加载前调用。
+    void setBackend(std::unique_ptr<IPlayerBackend> backend, QString backendName);
+
+    void onStatus(const PlayerStatus& status) override;
+
+    const PlayerStatus& status() const { return status_; }
+
+    int state() const { return static_cast<int>(status_.state); }
+    QString stateText() const;
+    qint64 positionMs() const { return status_.positionMs; }
+    qint64 durationMs() const { return status_.durationMs; }
+    double volume() const { return status_.volume; }
+    bool muted() const { return status_.muted; }
+    double speed() const { return status_.speed; }
+    QString title() const;
+    bool hasMedia() const { return hasMedia_; }
+    bool playing() const { return status_.state == PlaybackState::Playing; }
+    bool seekable() const { return status_.seekable; }
+    bool hwdecActive() const { return status_.hwdecActive; }
+    QString outputHdr() const;
+    QString sourceHdr() const;
+    QString videoInfo() const;
+    QString audioInfo() const;
+    QString errorText() const;
+    QString backendName() const { return backendName_; }
+
+public slots:
+    void open(const QUrl& url);
+    void close();
+    void togglePause();
+    void stop();
+    void seekBy(qint64 deltaMs);
+    void seekTo(qint64 ms);
+    void setVolume(double volume);
+    void setMuted(bool muted);
+    void setSpeed(double speed);
+    void cycleAudioTrack();
+    void cycleSubtitleTrack();
+    void toggleSubtitle();
+
+signals:
+    void statusChanged();
+    void positionChanged();
+    void errorOccurred(int code, const QString& message);
+    void mediaOpened(const QString& title);
+
+private:
+    void emitFromStatus(const PlayerStatus& next, bool force);
+    void pushStatus(const PlayerStatus& next);
+
+    std::unique_ptr<IPlayerBackend> backend_;
+    PlayerStatus status_{};
+    bool hasMedia_ = false;
+    qint64 lastEmittedPosition_ = -1;
+    QString backendName_ = QStringLiteral("none");
+};
+
+} // namespace cpap

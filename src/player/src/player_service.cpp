@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+#include "cpap/player/player_service.h"
+
+#include <QDebug>
+#include <QFileInfo>
+#include <QUrl>
+
+#include <cmath>
+#include <utility>
+
+namespace cpap {
+
+namespace {
+
+QString toQString(const std::string& s) {
+    return QString::fromUtf8(s.data(), static_cast<int>(s.size()));
+}
+
+QString formatInfo(int w, int h, double fps) {
+    if (w <= 0 || h <= 0) return {};
+    QString text = QStringLiteral("%1×%2").arg(w).arg(h);
+    if (fps > 0.01) text += QStringLiteral(" · %1 fps").arg(QString::number(fps, 'f', 3));
+    return text;
+}
+
+} // namespace
+
+PlayerService::PlayerService(QObject* parent) : QObject(parent) {}
+
+PlayerService::~PlayerService() = default;
+
+void PlayerService::setBackend(std::unique_ptr<IPlayerBackend> backend, QString backendName) {
+    backend_ = std::move(backend);
+    backendName_ = std::move(backendName);
+    if (backend_) {
+        backend_->setStatusSink(this);
+        status_ = backend_->status();
+    }
+}
+
+void PlayerService::onStatus(const PlayerStatus& status) {
+    pushStatus(status);
+}
+
+void PlayerService::pushStatus(const PlayerStatus& next) {
+    const bool stateDidChange = next.state != status_.state;
+    const bool positionDidChange = next.positionMs != status_.positionMs;
+    const bool otherDidChange = next.durationMs != status_.durationMs
+        || next.volume != status_.volume
+        || next.muted != status_.muted
+        || next.speed != status_.speed
+        || next.seekable != status_.seekable
+        || next.buffering != status_.buffering
+        || next.hwdecActive != status_.hwdecActive
+        || next.outputHdr != status_.outputHdr
+        || next.audioTrackId != status_.audioTrackId
+        || next.subtitleTrackId != status_.subtitleTrackId
+        || next.subtitleVisible != status_.subtitleVisible
+        || next.media.title != status_.media.title
+        || next.media.durationMs != status_.media.durationMs
+        || next.error != status_.error;
+
+    const PlayerStatus previous = status_;
+    status_ = next;
+    status_.revision = previous.revision + 1;
+
+    if (previous.state != next.state) {
+        qInfo() << "[cpap] state" << toString(next.state) << "pos" << next.positionMs;
+    }
+    if (next.state == PlaybackState::Playing
+        && next.positionMs / 1000 != previous.positionMs / 1000) {
+        qInfo() << "[cpap] pos" << next.positionMs << "ms"
+                << "hwdec" << next.hwdecActive
+                << "video" << next.media.width << "x" << next.media.height;
+    }
+
+    if (stateDidChange && (next.state == PlaybackState::Opening
+                          || next.state == PlaybackState::Playing
+                          || next.state == PlaybackState::Ended)) {
+        hasMedia_ = next.state != PlaybackState::Idle;
+    }
+    if (next.state == PlaybackState::Idle) {
+        hasMedia_ = false;
+    }
+
+    emitFromStatus(next, stateDidChange || otherDidChange);
+
+    if (positionDidChange && !(stateDidChange || otherDidChange)) {
+        // 位置更新节流：>= 100ms 才发
+        if (lastEmittedPosition_ < 0 || std::llabs(next.positionMs - lastEmittedPosition_) >= 100
+            || next.positionMs == next.durationMs) {
+            lastEmittedPosition_ = next.positionMs;
+            emit positionChanged();
+        }
+    } else if (stateDidChange || otherDidChange) {
+        lastEmittedPosition_ = next.positionMs;
+        emit positionChanged();
+    }
+
+    if (next.error != ErrorCode::None && next.error != previous.error) {
+        emit errorOccurred(static_cast<int>(next.error), errorText());
+    }
+}
+
+void PlayerService::emitFromStatus(const PlayerStatus&, bool force) {
+    if (force) emit statusChanged();
+}
+
+void PlayerService::open(const QUrl& url) {
+    if (!backend_) return;
+
+    QString local = url.isLocalFile() ? url.toLocalFile() : url.toString();
+    if (local.trimmed().isEmpty()) return;
+
+    std::string error;
+    const bool ok = backend_->open(local.toStdString(), &error);
+    if (!ok) {
+        PlayerStatus failed = backend_->status();
+        failed.state = PlaybackState::Error;
+        failed.error = ErrorCode::FileNotFound;
+        failed.errorDetail = error;
+        pushStatus(failed);
+        return;
+    }
+    const QString name = url.isLocalFile() ? QFileInfo(local).fileName() : local;
+    emit mediaOpened(name);
+}
+
+void PlayerService::close() {
+    if (backend_) backend_->close();
+}
+
+void PlayerService::togglePause() {
+    if (!backend_) return;
+    const bool paused = status_.state == PlaybackState::Paused;
+    backend_->setPaused(!paused);
+}
+
+void PlayerService::stop() {
+    if (backend_) backend_->stop();
+}
+
+void PlayerService::seekBy(qint64 deltaMs) {
+    if (!backend_) return;
+    int64_t target = clampPosition(status_.positionMs + deltaMs, status_.durationMs);
+    backend_->seekTo(target);
+}
+
+void PlayerService::seekTo(qint64 ms) {
+    if (!backend_) return;
+    backend_->seekTo(clampPosition(ms, status_.durationMs));
+}
+
+void PlayerService::setVolume(double volume) {
+    if (!backend_) return;
+    backend_->setVolume(clampVolume(static_cast<float>(volume)));
+}
+
+void PlayerService::setMuted(bool muted) {
+    if (backend_) backend_->setMuted(muted);
+}
+
+void PlayerService::setSpeed(double speed) {
+    if (backend_) backend_->setSpeed(clampSpeed(speed));
+}
+
+void PlayerService::cycleAudioTrack() {
+    if (backend_) backend_->selectAudioTrack(-2); // -2: 下一轨（后端约定）
+}
+
+void PlayerService::cycleSubtitleTrack() {
+    if (backend_) backend_->selectSubtitleTrack(-2);
+}
+
+void PlayerService::toggleSubtitle() {
+    if (backend_) backend_->setSubtitleVisible(!status_.subtitleVisible);
+}
+
+QString PlayerService::stateText() const {
+    switch (status_.state) {
+    case PlaybackState::Idle:      return tr("就绪");
+    case PlaybackState::Opening:   return tr("打开中");
+    case PlaybackState::Buffering: return tr("缓冲中");
+    case PlaybackState::Playing:   return tr("播放中");
+    case PlaybackState::Paused:    return tr("已暂停");
+    case PlaybackState::Ended:     return tr("已结束");
+    case PlaybackState::Error:     return tr("错误");
+    }
+    return {};
+}
+
+QString PlayerService::title() const {
+    return toQString(status_.media.title);
+}
+
+QString PlayerService::outputHdr() const {
+    return QString::fromLatin1(toString(status_.outputHdr));
+}
+
+QString PlayerService::sourceHdr() const {
+    return QString::fromLatin1(toString(status_.media.sourceHdr));
+}
+
+QString PlayerService::videoInfo() const {
+    return formatInfo(status_.media.width, status_.media.height, status_.media.fps);
+}
+
+QString PlayerService::audioInfo() const {
+    if (status_.media.audioChannels <= 0) return {};
+    return QStringLiteral("%1 ch · %2 Hz")
+        .arg(status_.media.audioChannels)
+        .arg(status_.media.audioSampleRate);
+}
+
+QString PlayerService::errorText() const {
+    switch (status_.error) {
+    case ErrorCode::None:               return {};
+    case ErrorCode::FileNotFound:       return tr("文件不存在或无法访问");
+    case ErrorCode::UnsupportedFormat:  return tr("不支持该格式");
+    case ErrorCode::DecoderUnavailable: return tr("无法解码该视频");
+    case ErrorCode::AudioUnavailable:   return tr("音频设备不可用");
+    case ErrorCode::Network:            return tr("网络错误");
+    case ErrorCode::Internal:           return tr("播放失败");
+    }
+    return {};
+}
+
+} // namespace cpap

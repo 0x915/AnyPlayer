@@ -1,0 +1,187 @@
+# ---- core：不依赖 Qt ----
+add_library(cpap_core STATIC
+    core/src/log.cpp
+)
+target_include_directories(cpap_core PUBLIC core/include)
+cpap_set_warnings(cpap_core)
+
+# ---- input_core：归一化逻辑，不依赖 Qt ----
+add_library(cpap_input_core STATIC
+    input/src/action_map.cpp
+    input/src/context_stack.cpp
+    input/src/default_bindings.cpp
+    input/src/gesture_recognizer.cpp
+)
+target_include_directories(cpap_input_core PUBLIC input/include)
+target_link_libraries(cpap_input_core PUBLIC cpap_core)
+cpap_set_warnings(cpap_input_core)
+
+# ---- input_qt：Qt 事件适配与派发 ----
+add_library(cpap_input_qt STATIC
+    input/src/input_router.cpp
+    input/include/cpap/input/input_router.h
+)
+target_link_libraries(cpap_input_qt PUBLIC cpap_input_core Qt6::Core Qt6::Gui Qt6::Quick)
+cpap_set_warnings(cpap_input_qt)
+
+# ---- player：Qt 门面 ----
+add_library(cpap_player STATIC
+    player/src/player_service.cpp
+    player/include/cpap/player/player_service.h
+    player/include/cpap/player/video_presenter.h
+)
+target_link_libraries(cpap_player PUBLIC cpap_core Qt6::Core Qt6::Gui Qt6::Quick)
+target_include_directories(cpap_player PUBLIC player/include)
+cpap_set_warnings(cpap_player)
+
+# ---- backend: null ----
+add_library(cpap_backend_null STATIC
+    backend/null/src/null_player.cpp
+    backend/null/include/cpap/backend/null/null_player.h
+    backend/null/include/cpap/backend/null/null_video_presenter.h
+)
+target_include_directories(cpap_backend_null PUBLIC backend/null/include)
+target_link_libraries(cpap_backend_null PUBLIC cpap_core cpap_player Qt6::Core)
+cpap_set_warnings(cpap_backend_null)
+
+# ---- backend: libmpv（可选） ----
+set(CPAP_MPV_ENABLED OFF)
+
+if (CPAP_WITH_MPV)
+    find_path(CPAP_MPV_INCLUDE_DIR
+        NAMES mpv/client.h
+        HINTS
+            "${CMAKE_SOURCE_DIR}/third_party/mpv/include"
+            "${CMAKE_SOURCE_DIR}/third_party/mpv"
+    )
+    find_library(CPAP_MPV_LIBRARY
+        NAMES mpv-2 mpv
+        HINTS
+            "${CMAKE_SOURCE_DIR}/third_party/mpv/lib"
+            "${CMAKE_SOURCE_DIR}/third_party/mpv"
+    )
+
+    if (CPAP_MPV_INCLUDE_DIR AND CPAP_MPV_LIBRARY)
+        set(CPAP_MPV_ENABLED ON)
+        add_library(cpap_backend_mpv STATIC
+            backend/mpv/src/mpv_player.cpp
+            backend/mpv/src/mpv_video_item.cpp
+            backend/mpv/src/mpv_video_presenter.cpp
+            backend/mpv/include/cpap/backend/mpv/mpv_player.h
+            backend/mpv/include/cpap/backend/mpv/mpv_video_item.h
+            backend/mpv/include/cpap/backend/mpv/mpv_video_presenter.h
+        )
+        target_include_directories(cpap_backend_mpv PUBLIC
+            backend/mpv/include
+            ${CPAP_MPV_INCLUDE_DIR}
+        )
+        target_link_libraries(cpap_backend_mpv PUBLIC
+            cpap_core cpap_player Qt6::Core Qt6::Gui Qt6::Quick
+            ${CPAP_MPV_LIBRARY}
+        )
+        cpap_set_warnings(cpap_backend_mpv)
+        message(STATUS "libmpv found: ${CPAP_MPV_LIBRARY}")
+    else()
+        message(STATUS "libmpv not found — building with the null backend only")
+    endif()
+endif()
+
+# ---- 手柄：SDL3（可选，使用官方 prebuilt devel 包） ----
+set(CPAP_SDL3_ENABLED OFF)
+if (CPAP_WITH_SDL3)
+    set(CPAP_SDL3_ROOT "${CMAKE_SOURCE_DIR}/third_party/sdl3")
+    if (EXISTS "${CPAP_SDL3_ROOT}")
+        list(APPEND CMAKE_PREFIX_PATH "${CPAP_SDL3_ROOT}")
+    endif()
+
+    find_package(SDL3 CONFIG QUIET)
+
+    if (NOT SDL3_FOUND)
+        message(WARNING "SDL3 未找到：手柄支持关闭。运行 scripts/bootstrap.ps1 -WithSDL3 安装。")
+    else()
+        add_library(cpap_gamepad_sdl3 STATIC
+            input/sdl3/src/sdl3_gamepad_source.cpp
+            input/sdl3/include/cpap/input/sdl3/sdl3_gamepad_source.h
+        )
+        target_include_directories(cpap_gamepad_sdl3 PUBLIC input/sdl3/include)
+        target_link_libraries(cpap_gamepad_sdl3 PUBLIC cpap_core Qt6::Core SDL3::SDL3)
+        cpap_set_warnings(cpap_gamepad_sdl3)
+        set(CPAP_SDL3_ENABLED ON)
+
+        file(GLOB CPAP_SDL3_DLLS
+            "${CPAP_SDL3_ROOT}/lib/x64/SDL3.dll"
+            "${CPAP_SDL3_ROOT}/bin/SDL3.dll"
+        )
+    endif()
+endif()
+
+# ---- 应用 ----
+qt_add_executable(cpap_app
+    app/main.cpp
+    app/app_controller.cpp
+    app/app_controller.h
+)
+
+target_link_libraries(cpap_app PRIVATE
+    cpap_input_qt
+    cpap_player
+    cpap_backend_null
+    Qt6::Core Qt6::Gui Qt6::Quick Qt6::QuickControls2
+)
+
+target_compile_definitions(cpap_app PRIVATE
+    CPAP_VERSION="${PROJECT_VERSION}"
+)
+
+if (CPAP_MPV_ENABLED)
+    target_link_libraries(cpap_app PRIVATE cpap_backend_mpv)
+    target_compile_definitions(cpap_app PRIVATE CPAP_WITH_MPV=1)
+endif()
+
+if (CPAP_SDL3_ENABLED)
+    target_link_libraries(cpap_app PRIVATE cpap_gamepad_sdl3)
+    target_compile_definitions(cpap_app PRIVATE CPAP_WITH_SDL3=1)
+endif()
+
+cpap_set_warnings(cpap_app)
+
+# QML 资源（BASE 使别名保持 qml/... 前缀）
+qt_add_resources(cpap_app "qml"
+    PREFIX "/"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/ui"
+    FILES
+        ui/qml/Main.qml
+        ui/qml/theme/Theme.js
+        ui/qml/components/CpapButton.qml
+        ui/qml/components/CpapTextField.qml
+        ui/qml/components/SeekBar.qml
+        ui/qml/components/VideoSurface.qml
+        ui/qml/components/ControlBar.qml
+        ui/qml/components/CpapContextMenu.qml
+        ui/qml/screens/HomeScreen.qml
+        ui/qml/screens/PlayerScreen.qml
+        ui/qml/screens/SettingsScreen.qml
+        ui/qml/screens/AboutScreen.qml
+)
+
+# 开发期保留控制台，便于看日志
+set_target_properties(cpap_app PROPERTIES WIN32_EXECUTABLE FALSE)
+
+# 运行期把 mpv-2.dll 拷到输出目录
+if (CPAP_MPV_ENABLED)
+    get_filename_component(CPAP_MPV_BIN_DIR "${CPAP_MPV_LIBRARY}" DIRECTORY)
+    file(GLOB CPAP_MPV_DLLS "${CPAP_MPV_BIN_DIR}/mpv-2.dll" "${CPAP_MPV_BIN_DIR}/*.dll")
+    if (CPAP_MPV_DLLS)
+        add_custom_command(TARGET cpap_app POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CPAP_MPV_DLLS} $<TARGET_FILE_DIR:cpap_app>
+            COMMENT "Copying mpv runtime DLLs"
+        )
+    endif()
+endif()
+
+if (CPAP_SDL3_DLLS)
+    add_custom_command(TARGET cpap_app POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CPAP_SDL3_DLLS} $<TARGET_FILE_DIR:cpap_app>
+        COMMENT "Copying SDL3 runtime DLL"
+    )
+endif()

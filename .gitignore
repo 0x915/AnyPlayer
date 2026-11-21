@@ -1,0 +1,15 @@
+build*/
+out/
+.vs/
+.vscode/
+*.user
+
+third_party/*
+!third_party/README.md
+
+samples/*.mp4
+samples/*.mkv
+
+*.pdb
+*.ilk
+*.obj

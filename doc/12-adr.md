@@ -1,0 +1,242 @@
+# 12 · 架构决策记录（ADR）
+
+> 每条记录：背景 → 决策 → 后果 → 被否方案。
+> 修改已接受的 ADR 必须新增一条，而不是改写历史。
+
+---
+
+## ADR-001 · GUI 框架选用 Qt 6.8 LTS + QML
+
+**背景**
+需要一套在 Windows / Android / Linux 上都成熟、且能把输入与文本输入差异收敛掉的 GUI 框架。
+
+**硬指标**
+1. 输入归一化完整（逻辑键/物理键/修饰键/5 键鼠标/横滚/hover/多指触摸/cancel/笔压）；
+2. 手势可统一（长按阈值可配）；
+3. IME 全链路（组合串、候选窗定位、`deleteSurroundingText`、全屏编辑）；
+4. 能把原生视频平面**让位**给外部渲染器；
+5. 焦点/无障碍/剪贴板/拖放/DPI。
+
+**决策**
+Qt 6.8 LTS（`msvc2022_64`），UI 全部用 QML。
+
+**理由**
+唯一在 1–5 全部通过、且三平台成熟度都高的候选。
+Flutter 在 1/3 上更强，但在 Windows/Linux 上没有稳定的原生子表面，且渲染器不可替换（见 ADR-007）。
+SDL3 在 1 上最强，但 3 不成立（无候选窗定位），直接出局。
+
+**后果**
+- 包体较大（Qt 运行库约 60–80MB）；
+- QML + C++ 双语言；
+- 必须强制 OpenGL RHI（mpv render API 限制），见 ADR-007。
+
+**被否**
+| 方案 | 否决原因 |
+|---|---|
+| Flutter | Windows/Linux 无原生平面；渲染器不可接管；桌面生态弱 |
+| Compose Multiplatform | 桌面输入事件不全；无手柄；原生平面弱 |
+| SDL3 + RmlUi/ImGui | 无 IME 候选窗、无无障碍 |
+| Electron/Tauri | 延迟、HDR、原生平面全不达标 |
+| 三套原生 UI | 违背“业务代码不关心平台”的核心命题 |
+
+---
+
+## ADR-002 · 交互面 / 效果面分层
+
+**背景**
+用户对“操作”和“结果”的感知不同：操作必须一致，结果允许分叉。
+
+**决策**
+以“用户能否表达意图”为判据切分：
+- 交互面（输入、文本、焦点、反馈）→ 框架，必须一致；
+- 效果面（解码、渲染、音频、HDR）→ 自研/库，允许分叉。
+
+**后果**
+- 两份选型相互独立；
+- 契约只有 `PlayerCommand` + `PlayerStatus`；
+- 同名功能被切两半（如“音量”），必须在评审时注意。
+
+**被否**
+“整体统一”或“整体分叉”：前者不可能（HDR/音频必须分平台），后者会让 UI 出现平台分支。
+
+---
+
+## ADR-003 · 输入只归一化到设备类别，禁止平台判断
+
+**背景**
+平台惯例（Android 无 Alt+F4、Windows 触屏无右键）不是能力边界。
+
+**决策**
+- `InputEvent` 只含 `DeviceClass`；
+- 能力由运行时 `DeviceProfile` 决定，只影响提示与尺寸；
+- 业务代码禁止 `#ifdef` / `QSysInfo` / `Qt.platform.os`，CI 强制。
+
+**后果**
+- Android 接键盘可用 Alt+F4；
+- Windows 触屏长按 = 右键；
+- 系统保留键（Home/Recents）作为“缺口”上报，绑定仍保留。
+
+**被否**
+“按平台建绑定表”：会产生三份真相，且新增设备组合时指数爆炸。
+
+---
+
+## ADR-004 · 手柄：桌面 SDL3，Android 原生
+
+**背景**
+Qt Gamepad 在 Qt 6 已移除；Flutter/Compose 无内置；SDL3 有标准布局但 Android 依赖 `SDLActivity`。
+
+**决策**
+- `IGamepadSource` 契约（纯 C++）；
+- Windows/Linux：`Sdl3GamepadSource`；
+- Android：`AndroidGamepadSource`（`InputDevice`/`MotionEvent`）。
+
+**后果**
+- 契约统一，适配器可分叉；
+- 需要维护两份映射表（约 200 行/份）；
+- 按键标签通过 `GamepadType` 区分 Xbox/PlayStation。
+
+**被否**
+- 三平台各写原生（桌面重复劳动）；
+- 只用 SDL3（Android 需要嵌入 SDL 的 Java 层，与 Qt Activity 冲突）。
+
+---
+
+## ADR-005 · 文本输入只使用框架控件
+
+**背景**
+自研文本编辑必然破坏 CJK IME。
+
+**决策**
+只使用 Qt Quick 的 `TextInput`/`TextField`/`TextArea`，通过 `CpapTextField` 包装。
+文本上下文独占键盘，只放行 `Esc/Enter/Tab`。
+
+**后果**
+- IME 由 Qt 平台插件保证；
+- 自定义外观受限（但可通过 `background`/`font` 定制）；
+- 12 条验收清单成为框架选型的否决项。
+
+**被否**
+自绘文本控件、ImGui 输入框、SDL 文本编辑（无候选窗定位）。
+
+---
+
+## ADR-006 · 媒体引擎使用 libmpv
+
+**背景**
+需要解码、硬解、渲染、色彩管理、字幕、A/V 同步、三平台音频后端。
+
+**决策**
+libmpv ≥ 0.38，`vo=libmpv`（render API）或 `wid`。
+
+**理由**
+这些能力自研需要 5–10 人年；mpv 已成熟且许可为 LGPL-2.1+。
+
+**后果**
+- 依赖 `mpv-2.dll`；
+- 行为受 mpv 版本影响，需锁定版本；
+- GPL-only 功能必须关闭（`-Dgpl=false`）。
+
+**被否**
+| 方案 | 原因 |
+|---|---|
+| FFmpeg + 自研渲染 | 工作量巨大，色彩/同步易错 |
+| libvlc | 更重，嵌入复杂 |
+| 平台原生播放器（MF/ExoPlayer/GStreamer） | 三套行为，难以统一状态契约 |
+| Qt Multimedia | 格式支持弱，HDR/硬解控制不足 |
+
+---
+
+## ADR-007 · v0.1 视频走 render context → Qt FBO；HDR 延后
+
+**背景**
+“HDR 直通”需要 10bit + PQ + BT.2020 的交换链，而 Qt 的合成器是 8bit sRGB。
+同时“UI 叠加在视频上”在 Windows 上与“独立视频平面”冲突（子 HWND 在上）。
+
+**决策**
+- v0.1：`MpvFboPresenter`，mpv 渲染进 Qt 的 FBO → SDR + tone mapping，UI 叠加自由；
+- v1.0：新增 `MpvNativeWindowPresenter`（Windows `wid` / Android `SurfaceView`），提供 HDR 直通；
+- 接口 `IVideoPresenter` 预留，UI 不感知。
+
+**后果**
+- v0.1 没有 HDR 直通（明确写入非目标）；
+- Windows 打开 HDR 后，UI 控件不能压在视频上（放在视频外）；
+- 强制 Qt 使用 OpenGL RHI。
+
+**被否**
+- 一开始就 `wid`：无法 UI 叠加，UX 退化；
+- 自研 HDR 合成器：2000+ 行，超出 v0.1 范围；
+- 只用 Flutter：Windows 两条路都走不通。
+
+---
+
+## ADR-008 · 状态单向流动，禁止 UI 轮询
+
+**背景**
+mpv 属性变化频繁，双向绑定会导致状态回环。
+
+**决策**
+- 后端 → `PlayerStatus` 值拷贝 → Qt 信号 → QML 绑定；
+- 命令立即返回，UI 乐观更新，回传状态再校正；
+- 位置更新节流 100ms。
+
+**后果**
+- 单一真相；
+- 需要去重（`revision`）；
+- 拖进度条时 UI 与真实位置短暂不一致（可接受）。
+
+**被否**
+QML 属性双向绑定到 mpv 属性、UI 定时轮询 `status()`。
+
+---
+
+## ADR-009 · 纯 QML，不使用 QWidget
+
+**背景**
+QWidget 与 QML 混用会带来两套渲染/焦点/输入模型。
+
+**决策**
+应用窗口只用 `QQuickWindow`/`QQuickView`；不使用 `QWidget`、`QQuickWidget`。
+
+**后果**
+- 单一事件路径；
+- 无法复用 QWidget 生态组件；
+- 嵌入原生窗口时需用 `QWindow::fromWinId` + 几何同步（v1.0）。
+
+**被否**
+QWidget 主窗口 + QML 局部：两套焦点与 DPI 处理。
+
+---
+
+## ADR-010 · 不自绘 UI，不用 ImGui/Dear ImGui
+
+**背景**
+自绘 UI 在视频播放器里很常见（OSD、调试面板）。
+
+**决策**
+除视频画面与进度条自绘外，所有控件使用 Qt Quick 标准控件。
+
+**后果**
+- 无障碍、IME、焦点、剪贴板全部可用；
+- 视觉受 Qt 控件能力限制（可通过 style 扩展）。
+
+**被否**
+ImGui 自绘：无无障碍、无 IME 候选窗，违背核心命题。
+
+---
+
+## ADR-011 · `cpap_core` 不依赖 Qt
+
+**背景**
+需要给核心逻辑写不依赖 GUI 的单元测试，并为未来其他前端留出可能。
+
+**决策**
+`src/core` 只依赖 C++ 标准库；Qt 类型只出现在 `src/player`、`src/input`、`src/backend`、`src/ui`。
+
+**后果**
+- 核心可独立测试；
+- 需要在边界做 `std::string` ↔ `QString` 转换；
+- CI 强制检查 `src/core` 不含 `#include <Q...>`。
+
+**被否**
+核心直接用 Qt：测试需要 QApplication，且绑定框架生命周期。

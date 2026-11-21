@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+#include "cpap/input/input_router.h"
+
+#include <QDateTime>
+#include <QEvent>
+#include <QInputDevice>
+#include <QInputEvent>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QQuickWindow>
+#include <QTimer>
+#include <QTouchEvent>
+#include <QWheelEvent>
+
+namespace cpap {
+
+namespace {
+
+Key mapKey(int qtKey) {
+    switch (qtKey) {
+    case Qt::Key_Escape: return Key::Escape;
+    case Qt::Key_Return:
+    case Qt::Key_Enter: return Key::Enter;
+    case Qt::Key_Space: return Key::Space;
+    case Qt::Key_Tab: return Key::Tab;
+    case Qt::Key_Backspace: return Key::Backspace;
+    case Qt::Key_Delete: return Key::Delete;
+    case Qt::Key_Left: return Key::Left;
+    case Qt::Key_Right: return Key::Right;
+    case Qt::Key_Up: return Key::Up;
+    case Qt::Key_Down: return Key::Down;
+    case Qt::Key_Home: return Key::Home;
+    case Qt::Key_End: return Key::End;
+    case Qt::Key_PageUp: return Key::PageUp;
+    case Qt::Key_PageDown: return Key::PageDown;
+    case Qt::Key_Insert: return Key::Insert;
+    case Qt::Key_F1: return Key::F1;
+    case Qt::Key_F2: return Key::F2;
+    case Qt::Key_F3: return Key::F3;
+    case Qt::Key_F4: return Key::F4;
+    case Qt::Key_F5: return Key::F5;
+    case Qt::Key_F6: return Key::F6;
+    case Qt::Key_F7: return Key::F7;
+    case Qt::Key_F8: return Key::F8;
+    case Qt::Key_F9: return Key::F9;
+    case Qt::Key_F10: return Key::F10;
+    case Qt::Key_F11: return Key::F11;
+    case Qt::Key_F12: return Key::F12;
+    case Qt::Key_A: return Key::A;
+    case Qt::Key_B: return Key::B;
+    case Qt::Key_C: return Key::C;
+    case Qt::Key_D: return Key::D;
+    case Qt::Key_E: return Key::E;
+    case Qt::Key_F: return Key::F;
+    case Qt::Key_G: return Key::G;
+    case Qt::Key_H: return Key::H;
+    case Qt::Key_I: return Key::I;
+    case Qt::Key_J: return Key::J;
+    case Qt::Key_K: return Key::K;
+    case Qt::Key_L: return Key::L;
+    case Qt::Key_M: return Key::M;
+    case Qt::Key_N: return Key::N;
+    case Qt::Key_O: return Key::O;
+    case Qt::Key_P: return Key::P;
+    case Qt::Key_Q: return Key::Q;
+    case Qt::Key_R: return Key::R;
+    case Qt::Key_S: return Key::S;
+    case Qt::Key_T: return Key::T;
+    case Qt::Key_U: return Key::U;
+    case Qt::Key_V: return Key::V;
+    case Qt::Key_W: return Key::W;
+    case Qt::Key_X: return Key::X;
+    case Qt::Key_Y: return Key::Y;
+    case Qt::Key_Z: return Key::Z;
+    case Qt::Key_0: return Key::Digit0;
+    case Qt::Key_1: return Key::Digit1;
+    case Qt::Key_2: return Key::Digit2;
+    case Qt::Key_3: return Key::Digit3;
+    case Qt::Key_4: return Key::Digit4;
+    case Qt::Key_5: return Key::Digit5;
+    case Qt::Key_6: return Key::Digit6;
+    case Qt::Key_7: return Key::Digit7;
+    case Qt::Key_8: return Key::Digit8;
+    case Qt::Key_9: return Key::Digit9;
+    case Qt::Key_Comma: return Key::Comma;
+    case Qt::Key_Period: return Key::Period;
+    case Qt::Key_Slash: return Key::Slash;
+    case Qt::Key_Backslash: return Key::Backslash;
+    case Qt::Key_Semicolon: return Key::Semicolon;
+    case Qt::Key_Apostrophe: return Key::Quote;
+    case Qt::Key_BracketLeft: return Key::LeftBracket;
+    case Qt::Key_BracketRight: return Key::RightBracket;
+    case Qt::Key_Minus: return Key::Minus;
+    case Qt::Key_Equal: return Key::Equal;
+    case Qt::Key_QuoteLeft: return Key::Backquote;
+    case Qt::Key_MediaPlay: return Key::MediaPlayPause;
+    case Qt::Key_MediaStop: return Key::MediaStop;
+    case Qt::Key_MediaNext: return Key::MediaNext;
+    case Qt::Key_MediaPrevious: return Key::MediaPrev;
+    case Qt::Key_VolumeUp: return Key::VolumeUp;
+    case Qt::Key_VolumeDown: return Key::VolumeDown;
+    case Qt::Key_VolumeMute: return Key::VolumeMute;
+    case Qt::Key_Menu: return Key::Menu;
+    case Qt::Key_Print: return Key::PrintScreen;
+    default: return Key::Unknown;
+    }
+}
+
+Modifiers mapModifiers(Qt::KeyboardModifiers mods, bool hasText) {
+    Modifiers out = mod::None;
+    if (mods & Qt::ControlModifier) out |= mod::Ctrl;
+    if (mods & Qt::AltModifier) out |= mod::Alt;
+    if (mods & Qt::ShiftModifier) out |= mod::Shift;
+    if (mods & Qt::MetaModifier) out |= mod::Meta;
+    if (mods & Qt::GroupSwitchModifier) out |= mod::AltGr;
+
+    // Windows 上 AltGr 表现为 Ctrl+Alt；带可打印文本时归一化为 AltGr。
+    if (!(out & mod::AltGr) && (out & mod::Ctrl) && (out & mod::Alt) && hasText) {
+        out &= ~(mod::Ctrl | mod::Alt);
+        out |= mod::AltGr;
+    }
+    return out;
+}
+
+PointerButton mapButton(Qt::MouseButton button) {
+    switch (button) {
+    case Qt::LeftButton: return PointerButton::Primary;
+    case Qt::RightButton: return PointerButton::Secondary;
+    case Qt::MiddleButton: return PointerButton::Tertiary;
+    case Qt::BackButton: return PointerButton::Back;
+    case Qt::ForwardButton: return PointerButton::Forward;
+    default: return PointerButton::None;
+    }
+}
+
+DeviceClass deviceForMouse(QInputDevice::DeviceType deviceType) {
+    switch (deviceType) {
+    case QInputDevice::DeviceType::TouchScreen: return DeviceClass::Touch;
+    case QInputDevice::DeviceType::Stylus: return DeviceClass::Pen;
+    case QInputDevice::DeviceType::Airbrush: return DeviceClass::Pen;
+    default: return DeviceClass::Mouse;
+    }
+}
+
+uint64_t stamp(QEvent* e) {
+    if (auto* input = dynamic_cast<QInputEvent*>(e)) {
+        const quint64 ts = input->timestamp();
+        if (ts != 0) return static_cast<uint64_t>(ts);
+    }
+    return static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch());
+}
+
+} // namespace
+
+InputRouter::InputRouter(QObject* parent) : QObject(parent) {
+    map_ = ActionMap::createDefault();
+    contexts_.reset();
+
+    gestures_.setEmit([this](const InputEvent& event) {
+        if (!videoRect_.isEmpty()) {
+            const QPointF p(event.x, event.y);
+            if (!videoRect_.contains(p)) return;
+        }
+        dispatch(event);
+    });
+
+    gestureTimer_ = new QTimer(this);
+    gestureTimer_->setInterval(16);
+    gestureTimer_->setTimerType(Qt::CoarseTimer);
+    QObject::connect(gestureTimer_, &QTimer::timeout, this, [this] {
+        gestures_.poll(static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch()));
+    });
+    gestureTimer_->start();
+}
+
+InputRouter::~InputRouter() = default;
+
+void InputRouter::install(QQuickWindow* window) {
+    if (window_ == window) return;
+    if (window_) window_->removeEventFilter(this);
+    window_ = window;
+    if (window_) window_->installEventFilter(this);
+}
+
+void InputRouter::setActionMap(ActionMap map) {
+    map_ = std::move(map);
+}
+
+void InputRouter::setVideoRect(const QRectF& rect) {
+    videoRect_ = rect;
+}
+
+void InputRouter::feedPointer(const InputEvent& event, bool insideVideo) {
+    if (!insideVideo) return;
+    gestures_.feed(event);
+}
+
+void InputRouter::dispatch(const InputEvent& event) {
+    const auto action = map_.match(event, contexts_);
+    if (action) {
+        emitAction(*action);
+    }
+}
+
+void InputRouter::emitAction(ActionId action) {
+    if (action == ActionId::None) return;
+    emit actionTriggered(static_cast<int>(action));
+}
+
+void InputRouter::updateProfileFor(const InputEvent& event) {
+    bool changed = false;
+    switch (event.device) {
+    case DeviceClass::Keyboard:
+        if (!profile_.hasKeyboard) { profile_.hasKeyboard = true; changed = true; }
+        break;
+    case DeviceClass::Mouse:
+        if (!profile_.hasPointer) { profile_.hasPointer = true; changed = true; }
+        break;
+    case DeviceClass::Touch:
+        if (!profile_.hasTouch) { profile_.hasTouch = true; changed = true; }
+        if (profile_.maxTouchPoints < 1) { profile_.maxTouchPoints = 1; changed = true; }
+        break;
+    case DeviceClass::Pen:
+        if (!profile_.hasPen) { profile_.hasPen = true; changed = true; }
+        break;
+    case DeviceClass::Gamepad:
+        if (!profile_.hasGamepad) { profile_.hasGamepad = true; changed = true; }
+        break;
+    }
+    if (changed) emit deviceProfileChanged();
+    emit deviceUsed(static_cast<int>(event.device));
+}
+
+bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
+    if (watched != window_) return QObject::eventFilter(watched, event);
+
+    switch (event->type()) {
+    case QEvent::KeyPress:
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseMove:
+    case QEvent::Wheel:
+    case QEvent::TouchBegin:
+        emit activity();
+        break;
+    default:
+        break;
+    }
+
+    switch (event->type()) {
+    case QEvent::KeyPress:
+    case QEvent::KeyRelease: {
+        auto* keyEvent = static_cast<QKeyEvent*>(event);
+        if (keyEvent->isAutoRepeat() && event->type() == QEvent::KeyRelease)
+            return true;
+
+        InputEvent ev;
+        ev.device = DeviceClass::Keyboard;
+        ev.phase = event->type() == QEvent::KeyPress ? InputPhase::Press : InputPhase::Release;
+        ev.key = mapKey(keyEvent->key());
+        ev.scanCode = static_cast<uint32_t>(keyEvent->nativeScanCode());
+        ev.mods = mapModifiers(keyEvent->modifiers(), !keyEvent->text().isEmpty());
+        ev.repeat = keyEvent->isAutoRepeat();
+        ev.timeMs = stamp(event);
+
+        updateProfileFor(ev);
+
+        // 文本输入独占：白名单外全部吞掉，交给 TextField 之外的逻辑不处理
+        if (contexts_.topSwallowsKeys() && ev.phase == InputPhase::Press) {
+            if (!isTextInputWhitelisted(ev.key)) return true;
+            return false;
+        }
+
+        if (ev.phase == InputPhase::Press) {
+            const auto action = map_.match(ev, contexts_);
+            if (action) {
+                emitAction(*action);
+                return true;
+            }
+        }
+        return false;
+    }
+    case QEvent::ShortcutOverride:
+        // 让 TextField 自己消费
+        return false;
+
+    case QEvent::MouseButtonPress:
+    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonDblClick: {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        InputEvent ev;
+        ev.device = deviceForMouse(mouse->device() ? mouse->device()->type()
+                                                    : QInputDevice::DeviceType::Mouse);
+        ev.phase = event->type() == QEvent::MouseButtonRelease ? InputPhase::Release
+                                                               : InputPhase::Press;
+        ev.x = static_cast<float>(mouse->position().x());
+        ev.y = static_cast<float>(mouse->position().y());
+        ev.button = mapButton(mouse->button());
+        ev.tapCount = event->type() == QEvent::MouseButtonDblClick ? 2 : 1;
+        ev.mods = mapModifiers(mouse->modifiers(), false);
+        ev.timeMs = stamp(event);
+        ev.pointerId = 0;
+
+        updateProfileFor(ev);
+
+        const bool insideVideo = videoRect_.contains(mouse->position());
+        feedPointer(ev, insideVideo);
+
+        if (ev.phase == InputPhase::Press) {
+            const auto action = map_.match(ev, contexts_);
+            if (action) {
+                emitAction(*action);
+                return true;
+            }
+        }
+        return false;
+    }
+    case QEvent::MouseMove: {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        InputEvent ev;
+        ev.device = deviceForMouse(mouse->device() ? mouse->device()->type()
+                                                    : QInputDevice::DeviceType::Mouse);
+        ev.phase = InputPhase::Move;
+        ev.x = static_cast<float>(mouse->position().x());
+        ev.y = static_cast<float>(mouse->position().y());
+        ev.timeMs = stamp(event);
+        updateProfileFor(ev);
+        feedPointer(ev, videoRect_.contains(mouse->position()));
+        return false;
+    }
+    case QEvent::Wheel: {
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        InputEvent ev;
+        ev.device = DeviceClass::Mouse;
+        ev.phase = InputPhase::Scroll;
+        ev.x = static_cast<float>(wheel->position().x());
+        ev.y = static_cast<float>(wheel->position().y());
+        ev.scrollX = static_cast<float>(wheel->angleDelta().x()) / 120.0f;
+        ev.scrollY = static_cast<float>(wheel->angleDelta().y()) / 120.0f;
+        if (ev.scrollY == 0.0f && ev.scrollX == 0.0f) {
+            ev.scrollX = static_cast<float>(wheel->pixelDelta().x()) / 40.0f;
+            ev.scrollY = static_cast<float>(wheel->pixelDelta().y()) / 40.0f;
+        }
+        ev.timeMs = stamp(event);
+        updateProfileFor(ev);
+
+        if (!videoRect_.contains(wheel->position())) return false;
+
+        const auto action = map_.match(ev, contexts_);
+        if (action) {
+            emitAction(*action);
+            return true;
+        }
+        return false;
+    }
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd:
+    case QEvent::TouchCancel: {
+        auto* touch = static_cast<QTouchEvent*>(event);
+        for (const QEventPoint& point : touch->points()) {
+            InputEvent ev;
+            ev.device = DeviceClass::Touch;
+            ev.pointerId = static_cast<int>(point.id());
+            ev.x = static_cast<float>(point.position().x());
+            ev.y = static_cast<float>(point.position().y());
+            ev.pressure = point.pressure();
+            ev.timeMs = stamp(event);
+
+            if (event->type() == QEvent::TouchCancel) {
+                ev.phase = InputPhase::Cancel;
+            } else if (point.state() == QEventPoint::State::Pressed) {
+                ev.phase = InputPhase::Press;
+            } else if (point.state() == QEventPoint::State::Released) {
+                ev.phase = InputPhase::Release;
+            } else {
+                ev.phase = InputPhase::Move;
+            }
+
+            updateProfileFor(ev);
+            feedPointer(ev, videoRect_.contains(QPointF(ev.x, ev.y)));
+        }
+        if (event->type() == QEvent::TouchCancel) {
+            gestures_.reset();
+        }
+        return false;
+    }
+    default:
+        break;
+    }
+
+    return QObject::eventFilter(watched, event);
+}
+
+void InputRouter::onGamepadEvent(const GamepadEvent& event) {
+    InputEvent ev;
+    ev.device = DeviceClass::Gamepad;
+    ev.gamepadId = event.deviceId;
+    ev.gamepadType = event.type;
+    ev.timeMs = event.timeMs;
+
+    if (event.hasButton) {
+        ev.phase = event.pressed ? InputPhase::Press : InputPhase::Release;
+        ev.gamepadButton = event.button;
+    } else if (event.hasAxis) {
+        ev.phase = InputPhase::Move;
+        ev.gamepadAxis = event.axis;
+        ev.axisValue = event.value;
+    }
+
+    if (ev.phase != InputPhase::Press) return;
+
+    updateProfileFor(ev);
+    const auto action = map_.match(ev, contexts_);
+    if (action) emitAction(*action);
+}
+
+void InputRouter::onGamepadConnected(int, GamepadType type) {
+    profile_.hasGamepad = true;
+    profile_.gamepadType = type;
+    emit deviceProfileChanged();
+}
+
+void InputRouter::onGamepadDisconnected(int) {
+    profile_.hasGamepad = false;
+    emit deviceProfileChanged();
+}
+
+} // namespace cpap
