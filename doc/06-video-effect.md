@@ -207,4 +207,5 @@ FBO 是 **RGBA8 sRGB**，所以 v0.1 全平台输出 SDR：
 | Wayland 下 OpenGL 与 mpv 上下文共享 | v1.0 用 mpv 自建上下文，规避 |
 | HDR 与 UI 叠加不可兼得（桌面） | 记录为产品约束，v1.0 采用“控件在视频外” |
 | 离开播放页会销毁渲染上下文（Loader 切换） | v0.1 接受短暂黑屏；v0.2 用 `StackLayout` 保活播放页 |
+| 退出时 mpv vo 与 GL 上下文可能互等 | `aboutToQuit` 先 `stop()` 释放 vo，再销毁窗口（已实测 8 次无挂起） |
 | 子窗口在 Windows 上不跟随 DPI 缩放 | v1.0 处理 `WM_DPICHANGED` |

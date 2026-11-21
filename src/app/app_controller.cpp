@@ -73,7 +73,11 @@ AppController::AppController(PlayerService* player, InputRouter* router, QObject
     }
 
     QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
-                     this, [this] { saveResumePosition(); });
+                     this, [this] {
+        saveResumePosition();
+        // 先让 mpv 释放 vo，避免 GL 上下文销毁时与渲染上下文互相等待
+        if (player_) player_->stop();
+    });
 
     refreshProfile();
 }
