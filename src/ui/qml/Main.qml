@@ -25,6 +25,13 @@ ApplicationWindow {
         id: menuBar
         visible: !app.fullscreen
 
+        palette.window: Mpc.face
+        palette.windowText: Mpc.text
+        palette.buttonText: Mpc.text
+        palette.mid: "#CCE4F7"
+        palette.highlight: Mpc.highlight
+        palette.highlightedText: Mpc.highlightText
+
         background: Rectangle {
             color: Mpc.face
             Rectangle {
@@ -33,22 +40,6 @@ ApplicationWindow {
                 anchors.bottom: parent.bottom
                 height: 1
                 color: Mpc.border
-            }
-        }
-
-        delegate: MenuBarItem {
-            id: mbi
-            padding: 6
-            leftPadding: 10
-            rightPadding: 10
-            contentItem: Text {
-                text: mbi.text
-                font.pixelSize: Mpc.fontPx
-                color: mbi.highlighted ? Mpc.highlightText : Mpc.text
-                verticalAlignment: Text.AlignVCenter
-            }
-            background: Rectangle {
-                color: mbi.highlighted ? Mpc.highlight : "transparent"
             }
         }
 
@@ -62,21 +53,25 @@ ApplicationWindow {
 
         MpcMenu {
             title: qsTr("查看")
+            onAboutToShow: {
+                viewControls.checked = app.controlsVisible
+                viewStatus.checked = app.statusBarVisible
+            }
             MpcMenuItem {
                 text: app.fullscreen ? qsTr("退出全屏") : qsTr("全屏")
                 onTriggered: app.toggleFullscreen()
             }
             MpcMenuSeparator {}
             MpcMenuItem {
+                id: viewControls
                 text: qsTr("控制条")
                 checkable: true
-                Binding on checked { value: app.controlsVisible; restoreMode: Binding.RestoreNone }
                 onTriggered: app.toggleControls()
             }
             MpcMenuItem {
+                id: viewStatus
                 text: qsTr("状态栏")
                 checkable: true
-                Binding on checked { value: app.statusBarVisible; restoreMode: Binding.RestoreNone }
                 onTriggered: app.statusBarVisible = !app.statusBarVisible
             }
             MpcMenuSeparator {}
@@ -132,15 +127,16 @@ ApplicationWindow {
 
         MpcMenu {
             title: qsTr("字幕")
+            onAboutToShow: subsCheck.checked = app.player.subtitleVisible
             MpcMenuItem {
+                id: subsCheck
                 text: qsTr("显示字幕")
                 checkable: true
-                Binding on checked { value: app.player.subtitleVisible; restoreMode: Binding.RestoreNone }
                 onTriggered: app.player.toggleSubtitle()
             }
             MpcMenuItem { text: qsTr("下一字幕轨道"); onTriggered: app.player.cycleSubtitleTrack() }
             MpcMenuSeparator {}
-            MpcMenuItem { text: qsTr("字幕选项…"); onTriggered: app.requestOptions() }
+            MpcMenuItem { text: qsTr("字幕选项…"); onTriggered: app.requestOptionsAt(3) }
         }
 
         MpcMenu {
@@ -150,25 +146,49 @@ ApplicationWindow {
     }
 
     // ---------- 内容 + 底部 ----------
-    ColumnLayout {
+    Item {
+        id: contentRoot
         anchors.fill: parent
-        spacing: 0
 
-        Loader {
-            id: loader
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            sourceComponent: app.screen === "player" ? playerComponent : homeComponent
+        readonly property int reservedBars: app.fullscreen
+            ? 0
+            : ((controlBar.visible ? controlBar.height : 0)
+               + (statusBar.visible ? statusBar.height : 0))
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.bottomMargin: contentRoot.reservedBars
+            spacing: 0
+
+            Loader {
+                id: loader
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                sourceComponent: app.screen === "player" ? playerComponent : homeComponent
+                onLoaded: {
+                    if (app.screen === "player" && app.controlsVisible)
+                        controlBar.focusFirst()
+                }
+            }
         }
 
-        MpcControlBar {
-            id: controlBar
-            Layout.fillWidth: true
-            visible: app.fullscreen ? app.controlsVisible : true
-        }
-        MpcStatusBar {
-            Layout.fillWidth: true
-            visible: app.statusBarVisible && (app.fullscreen ? app.controlsVisible : true)
+        // 全屏时叠加在视频上；窗口模式时占据底部空间
+        Column {
+            id: bars
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+
+            MpcControlBar {
+                id: controlBar
+                width: parent.width
+                visible: app.fullscreen ? app.controlsVisible : true
+            }
+            MpcStatusBar {
+                id: statusBar
+                width: parent.width
+                visible: app.statusBarVisible && (app.fullscreen ? app.controlsVisible : true)
+            }
         }
     }
 
@@ -194,6 +214,10 @@ ApplicationWindow {
             }
         }
         function onFullscreenChanged() {
+            if (app.fullscreen)
+                window.showFullScreen()
+            else
+                window.showNormal()
             app.showControls()
             if (app.fullscreen)
                 hideTimer.restart()
@@ -201,17 +225,22 @@ ApplicationWindow {
                 hideTimer.stop()
         }
         function onControlsVisibleChanged() {
-            if (app.controlsVisible && app.fullscreen && app.player.playing)
+            if (app.controlsVisible && app.fullscreen) {
+                controlBar.focusFirst()
                 hideTimer.restart()
+            } else if (app.controlsVisible) {
+                controlBar.focusFirst()
+            }
         }
         function onOpenFileRequested() { fileDialog.open() }
         function onOpenUrlRequested() { openUrlDialog.open() }
-        function onOptionsRequested() {
+        function onOptionsRequested(page) {
             const sw = window.screen.width
             const sh = window.screen.height
             const margin = 24
             const x = window.x + (window.width - optionsDialog.width) / 2
             const y = window.y + (window.height - optionsDialog.height) / 2
+            optionsDialog.initialCategory = page
             optionsDialog.x = Math.max(margin, Math.min(x, sw - optionsDialog.width - margin))
             optionsDialog.y = Math.max(margin, Math.min(y, sh - optionsDialog.height - margin))
             optionsDialog.show()
@@ -219,8 +248,11 @@ ApplicationWindow {
         }
         function onConfirmRequested() {
             const item = window.activeFocusItem
-            if (item && item.clicked)
+            if (item && item.clicked) {
                 item.clicked()
+            } else if (app.screen === "player") {
+                app.player.togglePause()
+            }
         }
         function onFocusMoveRequested(direction) {
             const item = window.activeFocusItem

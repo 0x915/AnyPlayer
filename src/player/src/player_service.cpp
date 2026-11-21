@@ -132,6 +132,11 @@ void PlayerService::close() {
 
 void PlayerService::togglePause() {
     if (!backend_) return;
+    if (status_.state == PlaybackState::Ended) {
+        backend_->seekTo(0);
+        backend_->setPaused(false);
+        return;
+    }
     const bool paused = status_.state == PlaybackState::Paused;
     backend_->setPaused(!paused);
 }

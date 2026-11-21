@@ -8,9 +8,15 @@ Button {
 
     property bool tool: false
     property bool primaryAction: false
+    property string toolTip
 
     focusPolicy: Qt.StrongFocus
     hoverEnabled: true
+    Accessible.name: root.toolTip.length > 0 ? root.toolTip : root.text
+
+    ToolTip.visible: root.hovered && root.toolTip.length > 0
+    ToolTip.text: root.toolTip
+    ToolTip.delay: 700
     implicitHeight: tool ? (app.hasTouch ? 44 : 26) : (app.hasTouch ? 40 : 24)
     implicitWidth: tool ? Math.max(app.hasTouch ? 44 : 28, contentItem.implicitWidth + 12)
                        : Math.max(76, contentItem.implicitWidth + 24)

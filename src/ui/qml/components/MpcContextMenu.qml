@@ -13,6 +13,12 @@ MpcMenu {
             app.closeContextMenu()
     }
 
+    onAboutToShow: {
+        cbSubs.checked = app.player.subtitleVisible
+        cbControls.checked = app.controlsVisible
+        cbStatus.checked = app.statusBarVisible
+    }
+
     Connections {
         target: app
         function onContextMenuOpenChanged() {
@@ -96,12 +102,9 @@ MpcMenu {
     MpcMenu {
         title: qsTr("字幕")
         MpcMenuItem {
+            id: cbSubs
             text: qsTr("显示字幕")
             checkable: true
-            Binding on checked {
-                value: app.player.subtitleVisible
-                restoreMode: Binding.RestoreNone
-            }
             onTriggered: app.player.toggleSubtitle()
         }
         MpcMenuItem {
@@ -168,25 +171,16 @@ MpcMenu {
     MpcMenuSeparator {}
 
     MpcMenuItem {
+        id: cbControls
         text: qsTr("控制条")
         checkable: true
-        Binding on checked {
-            value: app.controlsVisible
-            restoreMode: Binding.RestoreNone
-        }
         onTriggered: app.toggleControls()
     }
     MpcMenuItem {
+        id: cbStatus
         text: qsTr("状态栏")
         checkable: true
-        Binding on checked {
-            value: app.settings.get("ui/statusBar", true)
-            restoreMode: Binding.RestoreNone
-        }
-        onTriggered: {
-            app.settings.set("ui/statusBar", !app.settings.get("ui/statusBar", true))
-            root.close()
-        }
+        onTriggered: app.statusBarVisible = !app.statusBarVisible
     }
 
     MpcMenuSeparator {}

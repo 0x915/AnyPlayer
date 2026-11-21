@@ -29,6 +29,7 @@ Item {
         }
 
         MpcButton {
+            id: openButton
             anchors.horizontalCenter: parent.horizontalCenter
             text: qsTr("打开文件…")
             onClicked: app.requestOpenFile()
@@ -49,4 +50,6 @@ Item {
                 app.openUrl(drop.urls[0])
         }
     }
+
+    Component.onCompleted: openButton.forceActiveFocus()
 }

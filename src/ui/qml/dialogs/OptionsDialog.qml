@@ -9,6 +9,7 @@ Window {
     id: dialog
 
     property bool dirty: false
+    property int initialCategory: 0
 
     width: 720
     height: 500
@@ -23,8 +24,15 @@ Window {
     onVisibleChanged: {
         if (visible) {
             loadDraft()
-            categoryList.currentIndex = 0
+            categoryList.currentIndex = Math.max(0, Math.min(initialCategory, categoryList.count - 1))
+            categoryList.forceActiveFocus()
         }
+    }
+
+    Shortcut {
+        sequences: ["Esc"]
+        context: Qt.WindowShortcut
+        onActivated: dialog.close()
     }
 
     // ---------- 草稿 ----------
@@ -47,6 +55,15 @@ Window {
         draft.subtitleFontSize = app.settings.get("subtitles/fontSize", 55)
         draft.statusBar = app.statusBarVisible
         draft.autohideMs = app.autohideMs
+
+        cbRemember.checked = draft.rememberPosition
+        cbMuted.checked = draft.mutedOnStart
+        cbSubVisible.checked = draft.subtitleVisible
+        cbStatusBar.checked = draft.statusBar
+        slVolume.value = draft.defaultVolume
+        slSubSize.value = draft.subtitleFontSize
+        slAutohide.value = draft.autohideMs
+
         dirty = false
     }
 
@@ -85,6 +102,7 @@ Window {
                     id: categoryList
                     anchors.fill: parent
                     anchors.margins: 1
+                    focus: true
                     model: [qsTr("播放器"), qsTr("视频"), qsTr("音频"),
                             qsTr("字幕"), qsTr("界面"), qsTr("快捷键"), qsTr("关于")]
                     currentIndex: 0
@@ -128,8 +146,8 @@ Window {
                             width: parent.width
                             title: qsTr("播放")
                             MpcCheckBox {
+                                id: cbRemember
                                 text: qsTr("记住每个文件的播放位置")
-                                checked: draft.rememberPosition
                                 onToggled: {
                                     draft.rememberPosition = checked
                                     dialog.dirty = true
@@ -235,11 +253,11 @@ Window {
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                                 MpcSlider {
+                                    id: slVolume
                                     width: parent.width - 150
                                     from: 0
                                     to: 100
                                     stepSize: 1
-                                    value: draft.defaultVolume
                                     onMoved: {
                                         draft.defaultVolume = Math.round(value)
                                         dialog.dirty = true
@@ -254,8 +272,8 @@ Window {
                                 }
                             }
                             MpcCheckBox {
+                                id: cbMuted
                                 text: qsTr("启动时静音")
-                                checked: draft.mutedOnStart
                                 onToggled: {
                                     draft.mutedOnStart = checked
                                     dialog.dirty = true
@@ -293,8 +311,8 @@ Window {
                             width: parent.width
                             title: qsTr("字幕")
                             MpcCheckBox {
+                                id: cbSubVisible
                                 text: qsTr("默认显示字幕")
-                                checked: draft.subtitleVisible
                                 onToggled: {
                                     draft.subtitleVisible = checked
                                     dialog.dirty = true
@@ -311,11 +329,11 @@ Window {
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                                 MpcSlider {
+                                    id: slSubSize
                                     width: parent.width - 150
                                     from: 20
                                     to: 100
                                     stepSize: 1
-                                    value: draft.subtitleFontSize
                                     onMoved: {
                                         draft.subtitleFontSize = Math.round(value)
                                         dialog.dirty = true
@@ -352,8 +370,8 @@ Window {
                             width: parent.width
                             title: qsTr("窗口")
                             MpcCheckBox {
+                                id: cbStatusBar
                                 text: qsTr("显示状态栏")
-                                checked: draft.statusBar
                                 onToggled: {
                                     draft.statusBar = checked
                                     dialog.dirty = true
@@ -375,11 +393,11 @@ Window {
                                     anchors.verticalCenter: parent.verticalCenter
                                 }
                                 MpcSlider {
+                                    id: slAutohide
                                     width: parent.width - 200
                                     from: 1000
                                     to: 10000
                                     stepSize: 500
-                                    value: draft.autohideMs
                                     onMoved: {
                                         draft.autohideMs = Math.round(value)
                                         dialog.dirty = true

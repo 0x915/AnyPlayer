@@ -112,6 +112,9 @@ int main(int argc, char** argv) {
     if (args.contains(QStringLiteral("--options"))) {
         QTimer::singleShot(600, &controller, [&controller] { controller.requestOptions(); });
     }
+    if (args.contains(QStringLiteral("--fullscreen"))) {
+        QTimer::singleShot(800, &controller, [&controller] { controller.toggleFullscreen(); });
+    }
 
     return app.exec();
 }

@@ -34,11 +34,12 @@ Rectangle {
             elide: Text.ElideRight
         }
 
-        Rectangle { width: 1; height: 14; color: Mpc.border }
+        Rectangle { width: 1; height: 14; color: Mpc.border; visible: app.player.hasMedia }
         Text {
             text: app.player.stateText
             color: Mpc.textDim
             font.pixelSize: Mpc.fontSmallPx
+            visible: app.player.hasMedia
         }
 
         Rectangle { width: 1; height: 14; color: Mpc.border }

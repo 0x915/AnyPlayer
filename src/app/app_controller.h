@@ -88,6 +88,7 @@ public slots:
     void requestOpenFile();
     void requestOpenUrl();
     void requestOptions();
+    void requestOptionsAt(int page);
 
     /// 由 QML 的视频槽位在尺寸变化时调用
     Q_INVOKABLE void updateVideoGeometry(qreal x, qreal y, qreal w, qreal h);
@@ -107,7 +108,7 @@ signals:
     void focusMoveRequested(int direction);
     void openFileRequested();
     void openUrlRequested();
-    void optionsRequested();
+    void optionsRequested(int page);
     void videoSourceChanged();
     void userActivity();
     void statusBarVisibleChanged();

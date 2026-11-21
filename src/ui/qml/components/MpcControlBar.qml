@@ -66,12 +66,14 @@ Rectangle {
                 tool: true
                 text: "\u25C0\uFE0E\u25C0\uFE0E"
                 font.pixelSize: 10
+                toolTip: qsTr("后退 30 秒")
                 onClicked: app.player.seekBy(-30000)
             }
             MpcButton {
                 tool: true
                 text: "\u25C0\uFE0E"
                 font.pixelSize: 10
+                toolTip: qsTr("后退 5 秒")
                 onClicked: app.player.seekBy(-5000)
             }
             MpcButton {
@@ -79,24 +81,28 @@ Rectangle {
                 tool: true
                 text: app.player.playing ? "\u275A\u275A" : "\u25B6\uFE0E"
                 font.pixelSize: 11
+                toolTip: qsTr("播放 / 暂停（Space）")
                 onClicked: app.player.togglePause()
             }
             MpcButton {
                 tool: true
                 text: "\u25A0"
                 font.pixelSize: 10
+                toolTip: qsTr("停止")
                 onClicked: app.player.stop()
             }
             MpcButton {
                 tool: true
                 text: "\u25B6\uFE0E"
                 font.pixelSize: 10
+                toolTip: qsTr("前进 5 秒")
                 onClicked: app.player.seekBy(5000)
             }
             MpcButton {
                 tool: true
                 text: "\u25B6\uFE0E\u25B6\uFE0E"
                 font.pixelSize: 10
+                toolTip: qsTr("前进 30 秒")
                 onClicked: app.player.seekBy(30000)
             }
 
@@ -148,6 +154,7 @@ Rectangle {
             MpcButton {
                 tool: true
                 text: qsTr("静音")
+                toolTip: qsTr("静音（M）")
                 onClicked: app.player.setMuted(!app.player.muted)
             }
 
@@ -156,11 +163,13 @@ Rectangle {
             MpcButton {
                 tool: true
                 text: app.fullscreen ? qsTr("退出全屏") : qsTr("全屏")
+                toolTip: qsTr("全屏（F11）")
                 onClicked: app.toggleFullscreen()
             }
             MpcButton {
                 tool: true
                 text: qsTr("选项")
+                toolTip: qsTr("选项（Ctrl+,）")
                 onClicked: app.requestOptions()
             }
         }

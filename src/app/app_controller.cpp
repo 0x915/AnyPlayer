@@ -322,7 +322,11 @@ void AppController::requestOpenUrl() {
 }
 
 void AppController::requestOptions() {
-    emit optionsRequested();
+    emit optionsRequested(0);
+}
+
+void AppController::requestOptionsAt(int page) {
+    emit optionsRequested(page);
 }
 
 void AppController::back() {
