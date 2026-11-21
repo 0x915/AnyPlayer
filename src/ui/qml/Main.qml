@@ -15,12 +15,130 @@ ApplicationWindow {
     minimumWidth: 640
     minimumHeight: 400
     color: Mpc.bg
+    flags: Qt.Window | Qt.FramelessWindowHint
     title: app.player.hasMedia ? (app.player.title + " - cpAnyPlayer") : "cpAnyPlayer"
+
+    property bool maximized: false
+    property rect normalGeometry: Qt.rect(0, 0, 1200, 720)
+
+    function toggleMaximize() {
+        if (window.maximized) {
+            window.maximized = false
+            if (window.normalGeometry.width > 0) {
+                window.x = window.normalGeometry.x
+                window.y = window.normalGeometry.y
+                window.width = window.normalGeometry.width
+                window.height = window.normalGeometry.height
+            }
+        } else {
+            window.normalGeometry = Qt.rect(window.x, window.y, window.width, window.height)
+            const wa = app.workArea(window)
+            if (wa.width > 0) {
+                window.maximized = true
+                window.x = wa.x
+                window.y = wa.y
+                window.width = wa.width
+                window.height = wa.height
+            }
+        }
+    }
+
+    function restoreWindowGeometry() {
+        const wa = app.workArea(window)
+        var w = app.settings.get("ui/windowWidth", 1200)
+        var h = app.settings.get("ui/windowHeight", 720)
+        if (wa.width > 0) {
+            w = Math.min(w, wa.width)
+            h = Math.min(h, wa.height)
+        }
+        if (w >= window.minimumWidth && h >= window.minimumHeight) {
+            window.width = w
+            window.height = h
+        }
+        if (wa.width > 0) {
+            window.x = wa.x + Math.max(0, (wa.width - window.width) / 2)
+            window.y = wa.y + Math.max(0, (wa.height - window.height) / 2)
+        }
+    }
+
+    function saveWindowGeometry() {
+        if (!window.maximized && !app.fullscreen) {
+            app.settings.set("ui/windowWidth", window.width)
+            app.settings.set("ui/windowHeight", window.height)
+        }
+    }
+
+    onClosing: saveWindowGeometry()
 
     // ---------- 布局 ----------
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // 自绘标题栏（无系统窗口外壳）
+        Rectangle {
+            id: titleBar
+            Layout.fillWidth: true
+            Layout.preferredHeight: 36
+            visible: !app.fullscreen
+            color: Mpc.face
+
+            DragHandler {
+                target: null
+                onActiveChanged: {
+                    if (active && !window.maximized)
+                        window.startSystemMove()
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                onDoubleClicked: window.toggleMaximize()
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 0
+                spacing: 8
+
+                Image {
+                    source: "qrc:/app.png"
+                    sourceSize.width: 18
+                    sourceSize.height: 18
+                    width: 18
+                    height: 18
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: window.title
+                    color: Mpc.text
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                }
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+
+                WindowControl {
+                    glyph: "\u2014"
+                    onClicked: window.showMinimized()
+                }
+                WindowControl {
+                    glyph: window.maximized ? "\u2750" : "\u25A1"
+                    onClicked: window.toggleMaximize()
+                }
+                WindowControl {
+                    glyph: "\u2715"
+                    danger: true
+                    onClicked: window.close()
+                }
+            }
+        }
 
         RowLayout {
             Layout.fillWidth: true
@@ -146,6 +264,88 @@ ApplicationWindow {
             Layout.preferredHeight: 44
             visible: app.fullscreen ? app.controlsVisible : true
         }
+    }
+
+    // ---------- 无边框缩放手柄 ----------
+    MouseArea {
+        z: 10
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 5
+        cursorShape: Qt.SizeHorCursor
+        enabled: !window.maximized && !app.fullscreen
+        onPressed: window.startSystemResize(Qt.LeftEdge)
+    }
+    MouseArea {
+        z: 10
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        width: 5
+        cursorShape: Qt.SizeHorCursor
+        enabled: !window.maximized && !app.fullscreen
+        onPressed: window.startSystemResize(Qt.RightEdge)
+    }
+    MouseArea {
+        z: 10
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: 5
+        cursorShape: Qt.SizeVerCursor
+        enabled: !window.maximized && !app.fullscreen
+        onPressed: window.startSystemResize(Qt.TopEdge)
+    }
+    MouseArea {
+        z: 10
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 5
+        cursorShape: Qt.SizeVerCursor
+        enabled: !window.maximized && !app.fullscreen
+        onPressed: window.startSystemResize(Qt.BottomEdge)
+    }
+    MouseArea {
+        z: 11
+        anchors.left: parent.left
+        anchors.top: parent.top
+        width: 10
+        height: 10
+        cursorShape: Qt.SizeFDiagCursor
+        enabled: !window.maximized && !app.fullscreen
+        onPressed: window.startSystemResize(Qt.LeftEdge | Qt.TopEdge)
+    }
+    MouseArea {
+        z: 11
+        anchors.right: parent.right
+        anchors.top: parent.top
+        width: 10
+        height: 10
+        cursorShape: Qt.SizeBDiagCursor
+        enabled: !window.maximized && !app.fullscreen
+        onPressed: window.startSystemResize(Qt.RightEdge | Qt.TopEdge)
+    }
+    MouseArea {
+        z: 11
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        width: 10
+        height: 10
+        cursorShape: Qt.SizeBDiagCursor
+        enabled: !window.maximized && !app.fullscreen
+        onPressed: window.startSystemResize(Qt.LeftEdge | Qt.BottomEdge)
+    }
+    MouseArea {
+        z: 11
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: 10
+        height: 10
+        cursorShape: Qt.SizeFDiagCursor
+        enabled: !window.maximized && !app.fullscreen
+        onPressed: window.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
     }
 
     // ---------- 全屏 / 自动隐藏 ----------
@@ -365,6 +565,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        window.restoreWindowGeometry()
         if (app.fullscreen)
             hideTimer.restart()
     }

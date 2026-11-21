@@ -155,6 +155,15 @@ endif()
 
 cpap_set_warnings(cpap_app)
 
+# Windows：Per-Monitor V2 DPI 感知（嵌入自定义 manifest，关闭链接器默认 manifest）
+if (MSVC)
+    set(CPAP_MANIFEST_RC "${CMAKE_CURRENT_BINARY_DIR}/cpap_manifest.rc")
+    file(WRITE "${CPAP_MANIFEST_RC}"
+         "1 24 \"${CMAKE_CURRENT_SOURCE_DIR}/app/app.manifest\"\n")
+    target_sources(cpap_app PRIVATE "${CPAP_MANIFEST_RC}")
+    target_link_options(cpap_app PRIVATE "/MANIFEST:NO")
+endif()
+
 qt_add_resources(cpap_app "appicon"
     PREFIX "/"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/app/assets"
@@ -186,6 +195,7 @@ qt_add_resources(cpap_app "qml"
         ui/qml/components/VideoSurface.qml
         ui/qml/components/VideoSurfaceFbo.qml
         ui/qml/components/VideoSurfaceNative.qml
+        ui/qml/components/WindowControl.qml
         ui/qml/dialogs/OptionsDialog.qml
 )
 

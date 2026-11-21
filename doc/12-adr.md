@@ -266,6 +266,32 @@ FBO 路径保留给非 Windows 与回退场景。
 
 ---
 
+## ADR-016 · 无系统窗口外壳 + 高分屏
+
+**背景**
+参考设计没有系统标题栏；同时需要支持 125%–200% 缩放与多显示器不同 DPI。
+
+**决策**
+- `Qt.FramelessWindowHint`，自绘标题栏与窗口按钮；
+- 拖动用 `startSystemMove()`，缩放用 `startSystemResize()`（OS 原生行为，兼容 DPI）；
+- 最大化按 `QScreen::availableGeometry / devicePixelRatio` 计算工作区；
+- 内嵌 manifest 声明 `PerMonitorV2`，Qt 使用 `PassThrough` 分数缩放；
+- 原生视频子窗口按 `effectiveDevicePixelRatio` 换算物理像素；
+- 窗口尺寸以逻辑像素持久化，启动时限制在工作区并居中。
+
+**后果**
+- 无系统标题栏/阴影/Alt+Space 系统菜单；
+- 最大化不覆盖任务栏；
+- 在 1.875× / 3.0× 等分数缩放下视频与 UI 对齐（已实测）；
+- 多显示器不同 DPI 下，工作区计算以当前屏幕 DPR 为准。
+
+**被否**
+- 保留系统标题栏：与参考设计冲突；
+- 用 `showMaximized()`：无边框窗口可能覆盖任务栏，且在部分环境阻塞；
+- 手动拖动（改 x/y）：跨 DPI 时抖动，且失去系统贴边行为。
+
+---
+
 ## ADR-009 · 纯 QML，不使用 QWidget
 
 **背景**

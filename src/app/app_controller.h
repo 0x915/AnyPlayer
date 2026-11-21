@@ -107,6 +107,9 @@ public slots:
     /// 动作目录：id / name / group / defaultKeys，用于后续绑定 UI
     Q_INVOKABLE QVariantList actionCatalog() const;
 
+    /// 当前窗口所在屏幕的工作区（逻辑像素，已排除任务栏）
+    Q_INVOKABLE QRect workArea(QObject* windowObject) const;
+
 signals:
     void screenChanged();
     void fullscreenChanged();

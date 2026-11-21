@@ -23,8 +23,8 @@ Button {
 
     contentItem: Image {
         source: root.iconSource
-        sourceSize.width: 20
-        sourceSize.height: 20
+        sourceSize.width: 64
+        sourceSize.height: 64
         fillMode: Image.PreserveAspectFit
         opacity: root.enabled ? (root.hovered ? 1.0 : 0.86) : 0.3
     }

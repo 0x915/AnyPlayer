@@ -9,8 +9,10 @@
 #include <QCryptographicHash>
 #include <QDebug>
 #include <QGuiApplication>
+#include <QScreen>
 #include <QStyleHints>
 #include <QTimer>
+#include <QWindow>
 
 #include <algorithm>
 #include <cmath>
@@ -212,6 +214,22 @@ void AppController::applySubtitleStyle(int fontSize, bool visible) {
 
 void AppController::setVideoOption(const QString& name, const QString& value) {
     if (player_) player_->setVideoOption(name, value);
+}
+
+QRect AppController::workArea(QObject* windowObject) const {
+    auto* window = qobject_cast<QWindow*>(windowObject);
+    if (!window || !window->screen()) return {};
+
+    auto* screen = window->screen();
+    const QRect avail = screen->availableGeometry();
+    const qreal dpr = screen->devicePixelRatio();
+
+    // QScreen 在本平台返回物理像素；QWindow 的几何是设备无关像素
+    if (dpr > 1.0) {
+        return QRect(qRound(avail.x() / dpr), qRound(avail.y() / dpr),
+                     qRound(avail.width() / dpr), qRound(avail.height() / dpr));
+    }
+    return avail;
 }
 
 QVariantList AppController::actionCatalog() const {

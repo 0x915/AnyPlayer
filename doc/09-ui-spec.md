@@ -31,6 +31,40 @@
 
 **没有菜单栏、没有状态栏**：所有命令通过右键菜单、工具栏和快捷键进入。
 
+### 1.1 无系统窗口外壳
+
+窗口使用 `Qt.FramelessWindowHint`，标题栏自绘：
+
+| 元素 | 规格 |
+|---|---|
+| 标题栏高度 | 36dp |
+| 应用图标 | 18dp |
+| 标题 | 单行，省略号 |
+| 窗口按钮 | 最小化 / 最大化 / 关闭，46×36dp |
+| 关闭悬停 | `#C42B1C` |
+| 拖动 | `DragHandler` → `window.startSystemMove()` |
+| 双击标题 | 最大化 / 还原 |
+| 边缘缩放 | 四边 + 四角，5–10dp 命中区，`startSystemResize` |
+| 最大化 | 按当前屏幕**工作区**（排除任务栏），不使用 `showMaximized` |
+
+- 全屏时标题栏隐藏；
+- 最大化后禁用缩放手柄。
+
+### 1.2 高分屏
+
+| 项 | 实现 |
+|---|---|
+| DPI 感知 | 内嵌 manifest：`PerMonitorV2` + `true/pm` + `longPathAware` |
+| 分数缩放 | `HighDpiScaleFactorRoundingPolicy::PassThrough`（125% / 150% / 175% / 200%） |
+| QML 尺寸 | 全部 dp，Qt 自动按 DPR 渲染 |
+| 图标 | SVG `sourceSize=64`，任意 DPR 下清晰 |
+| 原生视频子窗口 | `mapToScene × effectiveDevicePixelRatio`，DPI 变化时 `ItemDevicePixelRatioHasChanged` 重新同步 |
+| 窗口尺寸 | 逻辑像素持久化（`ui/windowWidth/Height`），启动时限制在工作区内并居中 |
+| 工作区 | `QScreen::availableGeometry / devicePixelRatio`（本平台 QScreen 返回物理像素） |
+
+实测（系统 150%）：`QT_SCALE_FACTOR=1.25/2` 时
+`osd-dimensions` 与子窗口尺寸严格按 DPR 换算，视频居中无错位。
+
 ## 2. 工具栏
 
 | 顺序 | 图标 | 行为 |

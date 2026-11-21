@@ -100,7 +100,7 @@ void MpvNativeVideoItem::syncGeometry() {
     if (!hwnd_ || !window()) return;
 
     const QPointF topLeft = mapToScene(QPointF(0, 0));
-    const qreal dpr = window()->devicePixelRatio();
+    const qreal dpr = window()->effectiveDevicePixelRatio();
     const int x = qRound(topLeft.x() * dpr);
     const int y = qRound(topLeft.y() * dpr);
     const int w = qMax(1, qRound(width() * dpr));

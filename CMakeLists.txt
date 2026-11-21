@@ -20,6 +20,10 @@ option(CPAP_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick QuickControls2)
 qt_standard_project_setup()
 
+if (WIN32)
+    enable_language(RC)
+endif()
+
 include(cmake/CompilerWarnings.cmake)
 
 add_subdirectory(src)

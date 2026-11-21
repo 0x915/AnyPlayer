@@ -24,6 +24,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QImage>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -39,6 +40,10 @@
 #endif
 
 int main(int argc, char** argv) {
+    // 高分屏：允许 125% / 150% / 175% 等分数缩放，窗口与原生视频子窗口按 DPR 换算
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
+        Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("cpAnyPlayer"));
     app.setApplicationDisplayName(QStringLiteral("cpAnyPlayer"));
@@ -126,6 +131,28 @@ int main(int argc, char** argv) {
     }
     if (args.contains(QStringLiteral("--fullscreen"))) {
         QTimer::singleShot(800, &controller, [&controller] { controller.toggleFullscreen(); });
+    }
+    if (args.contains(QStringLiteral("--maximize"))) {
+        QTimer::singleShot(800, &engine, [&engine] {
+            if (auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().first()))
+                QMetaObject::invokeMethod(w, "toggleMaximize");
+        });
+    }
+
+    // 诊断：把 Qt 场景渲染成 PNG（原生视频子窗口不在其中）
+    const int grabIndex = args.indexOf(QStringLiteral("--grab"));
+    if (grabIndex >= 0 && grabIndex + 1 < args.size()) {
+        const QString path = args.at(grabIndex + 1);
+        QTimer::singleShot(2000, &app, [&engine, path] {
+            if (auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+                const QImage image = w->grabWindow();
+                if (!image.save(path)) {
+                    qWarning() << "[cpap] grab failed" << path;
+                } else {
+                    qInfo() << "[cpap] grabbed" << path << image.size();
+                }
+            }
+        });
     }
 
     return app.exec();

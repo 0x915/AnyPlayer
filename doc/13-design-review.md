@@ -184,6 +184,7 @@
 | HDR 提前到 v0.1 | Windows 改为原生窗口 + D3D11，实测 HDR10 直通 | ADR-013、[06](06-video-effect.md) |
 | UI 改为现代深色 | 无菜单栏/状态栏、图标工具栏、右侧面板 | ADR-014、[09](09-ui-spec.md) |
 | 画面滤镜 | libplacebo 参数映射 + 设置页 | ADR-015、[06](06-video-effect.md) §5 |
+| 无系统窗口外壳 + 高分屏 | 自绘标题栏、PerMonitorV2、分数缩放、原生视频子窗口 DPR 换算 | ADR-016、[09](09-ui-spec.md) §1.1–1.2 |
 | 实测记录 | `video-out-params = pq\|bt.2020`、`outHdr hdr10` | [15](15-implementation-map.md) §3 |
 
 原 R-02（长按双触发）进一步修正：**鼠标长按不再合成右键**，只有触摸/笔长按才合成

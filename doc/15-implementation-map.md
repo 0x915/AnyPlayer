@@ -26,6 +26,8 @@
 | [08](08-state-contract.md) §3 | `IPlayerBackend` | `player_backend.h` | ✅ |
 | [08](08-state-contract.md) §4 | `PlayerService` | `player_service.cpp` | ✅ |
 | [09](09-ui-spec.md) §1 | 无菜单/状态栏布局 | `Main.qml` | ✅ |
+| [09](09-ui-spec.md) §1.1 | 无系统窗口外壳 | `Main.qml` + `WindowControl.qml` | ✅ |
+| [09](09-ui-spec.md) §1.2 | 高分屏 / 分数缩放 | `app.manifest`、`CMakeLists.txt`、`mpv_native_video_item.cpp` | ✅ |
 | [09](09-ui-spec.md) §2 | 图标工具栏 | `MpcControlBar.qml` + `icons/*.svg` | ✅ |
 | [09](09-ui-spec.md) §3 | 右键菜单 | `MpcContextMenu.qml` | ✅ |
 | [09](09-ui-spec.md) §5 | 侧面板容器 | `SidePanel.qml` | ✅ |
