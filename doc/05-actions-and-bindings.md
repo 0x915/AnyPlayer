@@ -135,6 +135,7 @@ PlayerService（播放控制） | UiActionBus（界面） | Shortcut（快捷键
 | `B` | `TrackNextAudio` | |
 | `DoubleTap`（画面） | `AppFullscreen` | 桌面/触摸一致 |
 | `Secondary`（画面） | `UiContextMenu` | 鼠标右键 / 长按（长按已在手势层合成为 Secondary） |
+| `Shift+F10` | `UiContextMenu` | 键盘上下文菜单键 |
 | `WheelUp/Down`（画面） | `PlaybackVolumeUp` / `Down` | |
 | `Shift+Wheel`（画面） | `PlaybackSeekFwdSmall` / `BackSmall` | 横向/纵向均可 |
 
@@ -162,6 +163,7 @@ PlayerService（播放控制） | UiActionBus（界面） | Shortcut（快捷键
 | `Gamepad South` | `UiConfirm` |
 | `Gamepad East` | `UiBack` |
 | `Gamepad West` | `UiToggleControls` |
+| `Gamepad North` | `UiContextMenu` |
 | `Gamepad Dpad L/R/U/D` | `UiFocusNext` / `Prev` / 上 / 下（焦点导航） |
 | `Gamepad Start` | `PlaybackToggle` |
 | `Gamepad LB/RB` | `PlaybackSeekBackLarge` / `FwdLarge` |

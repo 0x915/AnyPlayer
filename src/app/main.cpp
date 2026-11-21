@@ -19,11 +19,13 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QTimer>
 #include <QtQml>
 
 #include <memory>
@@ -38,6 +40,7 @@ int main(int argc, char** argv) {
     app.setApplicationDisplayName(QStringLiteral("cpAnyPlayer"));
     app.setOrganizationName(QStringLiteral("cpap"));
     app.setApplicationVersion(QStringLiteral(CPAP_VERSION));
+    app.setWindowIcon(QIcon(QStringLiteral(":/app.png")));
 
     // mpv render API 只支持 OpenGL：必须在任何窗口创建前设置。
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
@@ -85,6 +88,8 @@ int main(int argc, char** argv) {
                                                     QStringLiteral("由 AppController 提供"));
     qmlRegisterUncreatableType<cpap::AppController>("Cpap", 1, 0, "AppController",
                                                     QStringLiteral("由 main 提供"));
+    qmlRegisterUncreatableType<cpap::SettingsStore>("Cpap", 1, 0, "SettingsStore",
+                                                    QStringLiteral("由 AppController 提供"));
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("app"), &controller);
@@ -96,10 +101,16 @@ int main(int argc, char** argv) {
     }
 
     // 便于自动化冒烟测试：cpap_app.exe <media>
-    if (argc > 1) {
+    const QStringList args = QCoreApplication::arguments();
+    if (args.size() > 1) {
         const QString path = QString::fromLocal8Bit(argv[1]);
-        const QUrl url = QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath());
-        controller.openUrl(url);
+        if (!path.startsWith(QLatin1Char('-'))) {
+            const QUrl url = QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath());
+            controller.openUrl(url);
+        }
+    }
+    if (args.contains(QStringLiteral("--options"))) {
+        QTimer::singleShot(600, &controller, [&controller] { controller.requestOptions(); });
     }
 
     return app.exec();

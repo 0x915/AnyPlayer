@@ -34,6 +34,7 @@ public:
     virtual void stop() = 0;
     virtual void seekTo(int64_t ms) = 0;
     virtual void seekBy(int64_t deltaMs) = 0;
+    virtual void stepFrame(int direction) = 0;
 
     // ---- 音频 ----
     virtual void setVolume(float volume) = 0;   // 0..100
@@ -44,6 +45,7 @@ public:
     virtual void selectAudioTrack(int id) = 0;
     virtual void selectSubtitleTrack(int id) = 0;
     virtual void setSubtitleVisible(bool visible) = 0;
+    virtual void setSubtitleFontSize(int points) = 0;
 
     // ---- 只读状态 ----
     virtual PlayerStatus status() const = 0;

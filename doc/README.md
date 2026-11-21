@@ -16,7 +16,7 @@
 | 06 | [视频效果面](06-video-effect.md) | libmpv、渲染集成、HDR 分阶段 | 客户端 / 媒体 |
 | 07 | [音频效果面](07-audio-effect.md) | 输出、路由、直通、时钟 | 媒体 |
 | 08 | [状态契约](08-state-contract.md) | Commands / Status、线程、错误模型 | 客户端 |
-| 09 | [UI 规格](09-ui-spec.md) | 屏幕、断点、组件、视觉与动效 | UI |
+| 09 | [UI 规格](09-ui-spec.md) | MPC-HC 风格布局、菜单、选项窗口、令牌 | UI |
 | 10 | [构建与发布](10-build-release.md) | 依赖、CMake、打包、CI | 构建 |
 | 11 | [测试与质量](11-testing.md) | 测试矩阵、录制回放、性能预算 | QA / 所有人 |
 | 12 | [架构决策记录](12-adr.md) | ADR-001..010，含被否方案 | 所有人 |

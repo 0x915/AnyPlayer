@@ -1,69 +1,52 @@
 import QtQuick
-import QtQuick.Controls
 import "../components"
-import "../theme/Theme.js" as Theme
+import "../theme/MpcTheme.js" as Mpc
 
 Item {
     id: root
 
     Rectangle {
         anchors.fill: parent
-        color: Theme.bg
+        color: Mpc.videoBg
     }
 
     Column {
         anchors.centerIn: parent
-        spacing: Theme.spacingL
+        spacing: 10
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
             text: "cpAnyPlayer"
-            color: Theme.text
-            font.pixelSize: 40
-            font.weight: Font.Bold
+            color: "#C8C8C8"
+            font.pixelSize: 34
+            font.bold: true
         }
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: qsTr("同一套交互，三个平台")
-            color: Theme.textDim
-            font.pixelSize: Theme.fontM
+            text: qsTr("将文件拖放到此处，或使用“文件 → 打开文件”")
+            color: "#8A8A8A"
+            font.pixelSize: Mpc.fontPx
         }
 
-        Row {
+        MpcButton {
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: Theme.spacingM
-
-            CpapButton {
-                id: openFileButton
-                text: qsTr("打开文件")
-                primary: true
-                onClicked: app.requestOpenFile()
-            }
-            CpapButton {
-                text: qsTr("打开地址")
-                onClicked: app.requestOpenUrl()
-            }
-            CpapButton {
-                text: qsTr("设置")
-                onClicked: app.requestScreen("settings")
-            }
-            CpapButton {
-                text: qsTr("关于")
-                onClicked: app.requestScreen("about")
-            }
+            text: qsTr("打开文件…")
+            onClicked: app.requestOpenFile()
         }
 
         Text {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: qsTr("后端：%1 · 输入：键盘%2%3%4")
-                      .arg(app.backendName)
-                      .arg(app.hasPointer ? qsTr(" / 鼠标") : "")
-                      .arg(app.hasTouch ? qsTr(" / 触摸") : "")
-                      .arg(app.hasGamepad ? qsTr(" / 手柄") : "")
-            color: Theme.textDim
-            font.pixelSize: Theme.fontS
+            text: qsTr("后端：%1").arg(app.backendName)
+            color: "#6E6E6E"
+            font.pixelSize: Mpc.fontSmallPx
         }
     }
 
-    Component.onCompleted: openFileButton.forceActiveFocus()
+    DropArea {
+        anchors.fill: parent
+        onDropped: function (drop) {
+            if (drop.hasUrls && drop.urls.length > 0)
+                app.openUrl(drop.urls[0])
+        }
+    }
 }

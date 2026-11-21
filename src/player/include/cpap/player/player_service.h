@@ -26,6 +26,7 @@ class PlayerService : public QObject, public IStatusSink {
     Q_PROPERTY(bool hasMedia READ hasMedia NOTIFY statusChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY statusChanged)
     Q_PROPERTY(bool seekable READ seekable NOTIFY statusChanged)
+    Q_PROPERTY(bool subtitleVisible READ subtitleVisible NOTIFY statusChanged)
     Q_PROPERTY(bool hwdecActive READ hwdecActive NOTIFY statusChanged)
     Q_PROPERTY(QString outputHdr READ outputHdr NOTIFY statusChanged)
     Q_PROPERTY(QString sourceHdr READ sourceHdr NOTIFY statusChanged)
@@ -56,6 +57,7 @@ public:
     bool hasMedia() const { return hasMedia_; }
     bool playing() const { return status_.state == PlaybackState::Playing; }
     bool seekable() const { return status_.seekable; }
+    bool subtitleVisible() const { return status_.subtitleVisible; }
     bool hwdecActive() const { return status_.hwdecActive; }
     QString outputHdr() const;
     QString sourceHdr() const;
@@ -71,12 +73,15 @@ public slots:
     void stop();
     void seekBy(qint64 deltaMs);
     void seekTo(qint64 ms);
+    void stepFrame(int direction);
     void setVolume(double volume);
     void setMuted(bool muted);
     void setSpeed(double speed);
     void cycleAudioTrack();
     void cycleSubtitleTrack();
     void toggleSubtitle();
+    void setSubtitleVisible(bool visible);
+    void setSubtitleFontSize(int points);
 
 signals:
     void statusChanged();

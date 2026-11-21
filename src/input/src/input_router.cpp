@@ -301,6 +301,7 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         ev.pointerId = 0;
 
         updateProfileFor(ev);
+        emit pointerMoved(ev.x, ev.y);
 
         const bool insideVideo = videoRect_.contains(mouse->position());
         feedPointer(ev, insideVideo);
@@ -324,6 +325,7 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         ev.y = static_cast<float>(mouse->position().y());
         ev.timeMs = stamp(event);
         updateProfileFor(ev);
+        emit pointerMoved(ev.x, ev.y);
         feedPointer(ev, videoRect_.contains(mouse->position()));
         return false;
     }
@@ -377,6 +379,8 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
             }
 
             updateProfileFor(ev);
+            if (ev.phase == InputPhase::Press || ev.phase == InputPhase::Move)
+                emit pointerMoved(ev.x, ev.y);
             feedPointer(ev, videoRect_.contains(QPointF(ev.x, ev.y)));
         }
         if (event->type() == QEvent::TouchCancel) {

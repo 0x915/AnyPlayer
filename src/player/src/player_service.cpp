@@ -151,6 +151,10 @@ void PlayerService::seekTo(qint64 ms) {
     backend_->seekTo(clampPosition(ms, status_.durationMs));
 }
 
+void PlayerService::stepFrame(int direction) {
+    if (backend_) backend_->stepFrame(direction);
+}
+
 void PlayerService::setVolume(double volume) {
     if (!backend_) return;
     backend_->setVolume(clampVolume(static_cast<float>(volume)));
@@ -174,6 +178,14 @@ void PlayerService::cycleSubtitleTrack() {
 
 void PlayerService::toggleSubtitle() {
     if (backend_) backend_->setSubtitleVisible(!status_.subtitleVisible);
+}
+
+void PlayerService::setSubtitleVisible(bool visible) {
+    if (backend_) backend_->setSubtitleVisible(visible);
+}
+
+void PlayerService::setSubtitleFontSize(int points) {
+    if (backend_) backend_->setSubtitleFontSize(points);
 }
 
 QString PlayerService::stateText() const {

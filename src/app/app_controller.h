@@ -6,11 +6,13 @@
 #include "cpap/input/action.h"
 
 #include <QObject>
+#include <QPointF>
 #include <QRectF>
 #include <QString>
 #include <QUrl>
 
 #include "cpap/player/player_service.h"
+#include "settings_store.h"
 
 namespace cpap {
 
@@ -31,9 +33,13 @@ class AppController : public QObject {
     Q_PROPERTY(QString gamepadKind READ gamepadKind NOTIFY deviceProfileChanged)
     Q_PROPERTY(QString toast READ toast NOTIFY toastChanged)
     Q_PROPERTY(bool reduceMotion READ reduceMotion CONSTANT)
+    Q_PROPERTY(bool statusBarVisible READ statusBarVisible WRITE setStatusBarVisible NOTIFY statusBarVisibleChanged)
+    Q_PROPERTY(int autohideMs READ autohideMs WRITE setAutohideMs NOTIFY autohideMsChanged)
+    Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
     Q_PROPERTY(bool videoAvailable READ videoAvailable CONSTANT)
     Q_PROPERTY(QObject* videoSource READ videoSource NOTIFY videoSourceChanged)
+    Q_PROPERTY(cpap::SettingsStore* settings READ settings CONSTANT)
 
 public:
     AppController(PlayerService* player, InputRouter* router, QObject* parent = nullptr);
@@ -50,9 +56,15 @@ public:
     QString gamepadKind() const;
     QString toast() const { return toast_; }
     bool reduceMotion() const;
+    bool statusBarVisible() const;
+    void setStatusBarVisible(bool visible);
+    int autohideMs() const;
+    void setAutohideMs(int ms);
+    QPointF pointerPos() const { return pointerPos_; }
     QString backendName() const;
     bool videoAvailable() const { return videoAvailable_; }
     QObject* videoSource() const { return videoSource_; }
+    SettingsStore* settings() const { return settings_; }
 
     void setVideoPresenter(IVideoPresenter* presenter);
     void setVideoSource(QObject* source);
@@ -75,9 +87,13 @@ public slots:
     void quit();
     void requestOpenFile();
     void requestOpenUrl();
+    void requestOptions();
 
     /// 由 QML 的视频槽位在尺寸变化时调用
     Q_INVOKABLE void updateVideoGeometry(qreal x, qreal y, qreal w, qreal h);
+
+    /// 应用字幕字号/可见性（设置对话框调用）
+    Q_INVOKABLE void applySubtitleStyle(int fontSize, bool visible);
 
 signals:
     void screenChanged();
@@ -91,18 +107,30 @@ signals:
     void focusMoveRequested(int direction);
     void openFileRequested();
     void openUrlRequested();
+    void optionsRequested();
     void videoSourceChanged();
     void userActivity();
+    void statusBarVisibleChanged();
+    void autohideMsChanged();
+    void pointerPosChanged();
 
 private:
     void handleAction(ActionId action);
     void setScreen(const QString& name);
     void setFullscreenInternal(bool value);
     void refreshProfile();
+    void saveResumePosition();
+    QString resumeKey(const QString& url) const;
 
     PlayerService* player_ = nullptr;
     InputRouter* router_ = nullptr;
     IVideoPresenter* presenter_ = nullptr;
+    SettingsStore* settings_ = nullptr;
+    QString currentUrl_;
+    int64_t pendingResumeMs_ = 0;
+    float lastVolume_ = -1.0f;
+    bool lastMuted_ = false;
+    QPointF pointerPos_;
     QString screen_ = QStringLiteral("home");
     bool fullscreen_ = false;
     bool controlsVisible_ = true;

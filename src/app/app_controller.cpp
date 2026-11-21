@@ -6,17 +6,19 @@
 #include "cpap/player/video_presenter.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QGuiApplication>
 #include <QStyleHints>
 #include <QTimer>
 
 #include <algorithm>
+#include <cmath>
 
 namespace cpap {
 
 AppController::AppController(PlayerService* player, InputRouter* router, QObject* parent)
-    : QObject(parent), player_(player), router_(router) {
+    : QObject(parent), player_(player), router_(router), settings_(new SettingsStore(this)) {
     if (router_) {
         QObject::connect(router_, &InputRouter::actionTriggered, this, [this](int action) {
             handleAction(static_cast<ActionId>(action));
@@ -36,7 +38,43 @@ AppController::AppController(PlayerService* player, InputRouter* router, QObject
             showControls();
             emit userActivity();
         });
+        QObject::connect(router_, &InputRouter::pointerMoved, this,
+                         [this](qreal x, qreal y) {
+            pointerPos_ = QPointF(x, y);
+            emit pointerPosChanged();
+        });
     }
+
+    if (player_) {
+        QObject::connect(player_, &PlayerService::statusChanged, this, [this] {
+            const PlayerStatus st = player_->status();
+            if (pendingResumeMs_ > 0 && st.state == PlaybackState::Playing) {
+                const int64_t target = pendingResumeMs_;
+                pendingResumeMs_ = 0;
+                player_->seekTo(target);
+                showToast(tr("已从上次位置继续"));
+            }
+            if (std::abs(st.volume - lastVolume_) > 0.001f) {
+                lastVolume_ = st.volume;
+                settings_->set(QStringLiteral("audio/volume"), st.volume);
+            }
+            if (st.muted != lastMuted_) {
+                lastMuted_ = st.muted;
+                settings_->set(QStringLiteral("audio/muted"), st.muted);
+            }
+        });
+
+        lastVolume_ = static_cast<float>(settings_->get(QStringLiteral("audio/volume"), 100.0).toDouble());
+        lastMuted_ = settings_->get(QStringLiteral("audio/muted"), false).toBool();
+        player_->setVolume(lastVolume_);
+        player_->setMuted(lastMuted_);
+        player_->setSubtitleFontSize(settings_->get(QStringLiteral("subtitles/fontSize"), 55).toInt());
+        player_->setSubtitleVisible(settings_->get(QStringLiteral("subtitles/visible"), true).toBool());
+    }
+
+    QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
+                     this, [this] { saveResumePosition(); });
+
     refreshProfile();
 }
 
@@ -85,12 +123,77 @@ bool AppController::reduceMotion() const {
     return false;
 }
 
+bool AppController::statusBarVisible() const {
+    return settings_->get(QStringLiteral("ui/statusBar"), true).toBool();
+}
+
+void AppController::setStatusBarVisible(bool visible) {
+    if (statusBarVisible() == visible) return;
+    settings_->set(QStringLiteral("ui/statusBar"), visible);
+    emit statusBarVisibleChanged();
+}
+
+int AppController::autohideMs() const {
+    return settings_->get(QStringLiteral("ui/autohideMs"), 3000).toInt();
+}
+
+void AppController::setAutohideMs(int ms) {
+    const int clamped = std::clamp(ms, 500, 30000);
+    if (autohideMs() == clamped) return;
+    settings_->set(QStringLiteral("ui/autohideMs"), clamped);
+    emit autohideMsChanged();
+}
+
 void AppController::openUrl(const QUrl& url) {
     if (!player_) return;
-    qInfo() << "[cpap] open" << url.toString() << "backend=" << player_->backendName();
+
+    saveResumePosition();
+    currentUrl_ = url.toString();
+
+    const bool remember = settings_->get(QStringLiteral("playback/rememberPosition"), true).toBool();
+    pendingResumeMs_ = remember
+        ? settings_->get(resumeKey(currentUrl_), 0).toLongLong()
+        : 0;
+
+    player_->setVolume(settings_->get(QStringLiteral("audio/volume"), 100.0).toDouble());
+    player_->setMuted(settings_->get(QStringLiteral("audio/muted"), false).toBool());
+    player_->setSubtitleFontSize(settings_->get(QStringLiteral("subtitles/fontSize"), 55).toInt());
+    player_->setSubtitleVisible(settings_->get(QStringLiteral("subtitles/visible"), true).toBool());
+
+    qInfo() << "[cpap] open" << url.toString() << "backend=" << player_->backendName()
+            << "resume=" << pendingResumeMs_;
     player_->open(url);
     setScreen(QStringLiteral("player"));
     showControls();
+}
+
+QString AppController::resumeKey(const QString& url) const {
+    const QByteArray hash = QCryptographicHash::hash(url.toUtf8(), QCryptographicHash::Sha1).toHex();
+    return QStringLiteral("resume/") + QString::fromLatin1(hash);
+}
+
+void AppController::saveResumePosition() {
+    if (!player_ || currentUrl_.isEmpty()) return;
+    if (!settings_->get(QStringLiteral("playback/rememberPosition"), true).toBool()) return;
+
+    const PlayerStatus st = player_->status();
+    if (st.positionMs <= 0) return;
+
+    int64_t position = st.positionMs;
+    if (st.durationMs > 0 && position >= st.durationMs - 3000) {
+        position = 0; // 已接近结尾，下次从头播放
+    }
+    settings_->set(resumeKey(currentUrl_), position);
+}
+
+void AppController::applySubtitleStyle(int fontSize, bool visible) {
+    if (player_) {
+        player_->setSubtitleFontSize(fontSize);
+        player_->setSubtitleVisible(visible);
+    }
+    settings_->set(QStringLiteral("subtitles/fontSize"), fontSize);
+    settings_->set(QStringLiteral("subtitles/visible"), visible);
+    settings_->sync();
 }
 
 void AppController::requestScreen(const QString& name) {
@@ -214,6 +317,10 @@ void AppController::requestOpenUrl() {
     emit openUrlRequested();
 }
 
+void AppController::requestOptions() {
+    emit optionsRequested();
+}
+
 void AppController::back() {
     if (contextMenuOpen_) {
         closeContextMenu();
@@ -244,7 +351,7 @@ void AppController::handleAction(ActionId action) {
         emit openFileRequested();
         break;
     case ActionId::AppSettings:
-        setScreen(QStringLiteral("settings"));
+        requestOptions();
         break;
     case ActionId::AppAbout:
         setScreen(QStringLiteral("about"));
@@ -258,7 +365,9 @@ void AppController::handleAction(ActionId action) {
         showControls();
         break;
     case ActionId::PlaybackStop:
+        saveResumePosition();
         player_->stop();
+        currentUrl_.clear();
         setScreen(QStringLiteral("home"));
         break;
     case ActionId::PlaybackSeekBackSmall:

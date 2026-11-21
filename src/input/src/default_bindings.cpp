@@ -57,6 +57,7 @@ void addPlayer(ActionMap& m) {
     m.add(P, key(P, Key::RightBracket, mod::None, ActionId::PlaybackSpeedUp));
     m.add(P, key(P, Key::F, mod::None, ActionId::AppFullscreen));
     m.add(P, key(P, Key::Escape, mod::None, ActionId::UiBack));
+    m.add(P, key(P, Key::F10, mod::Shift, ActionId::UiContextMenu));
     m.add(P, key(P, Key::C, mod::None, ActionId::TrackToggleSubtitle));
     m.add(P, key(P, Key::V, mod::None, ActionId::TrackNextSubtitle));
     m.add(P, key(P, Key::B, mod::None, ActionId::TrackNextAudio));
@@ -96,6 +97,7 @@ void addPlayerControlsVisible(ActionMap& m) {
     m.add(C, pad(C, GamepadButton::South, ActionId::UiConfirm));
     m.add(C, pad(C, GamepadButton::East, ActionId::UiBack));
     m.add(C, pad(C, GamepadButton::West, ActionId::UiToggleControls));
+    m.add(C, pad(C, GamepadButton::North, ActionId::UiContextMenu));
     m.add(C, pad(C, GamepadButton::Start, ActionId::PlaybackToggle));
     m.add(C, pad(C, GamepadButton::DpadLeft, ActionId::UiFocusPrev));
     m.add(C, pad(C, GamepadButton::DpadRight, ActionId::UiFocusNext));

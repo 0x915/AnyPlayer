@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../theme/Theme.js" as Theme
+import "../theme/MpcTheme.js" as Mpc
 
 Slider {
     id: root
@@ -9,9 +9,8 @@ Slider {
     to: Math.max(1, app.player.durationMs)
     live: true
     focusPolicy: Qt.StrongFocus
-    implicitHeight: Theme.hitMin(app.hasTouch)
+    implicitHeight: 18
 
-    // 非拖动状态下跟随播放位置
     Binding on value {
         when: !root.pressed
         value: app.player.positionMs
@@ -27,26 +26,34 @@ Slider {
         x: root.leftPadding
         y: root.topPadding + root.availableHeight / 2 - height / 2
         width: root.availableWidth
-        height: 4
-        radius: 2
-        color: Theme.surfaceHigh
+        height: 6
+        color: Mpc.faceSunken
+        border.width: 1
+        border.color: Mpc.border
 
         Rectangle {
             width: root.visualPosition * parent.width
             height: parent.height
-            radius: 2
-            color: Theme.accent
+            color: "#8CB4E8"
         }
     }
 
     handle: Rectangle {
         x: root.leftPadding + root.visualPosition * (root.availableWidth - width)
         y: root.topPadding + root.availableHeight / 2 - height / 2
-        width: 16
-        height: 16
-        radius: 8
-        color: Theme.accent
-        border.width: (root.visualFocus && app.focusVisible) ? 2 : 0
-        border.color: Theme.text
+        width: 9
+        height: 15
+        color: Mpc.face
+        border.width: 1
+        border.color: Mpc.borderDark
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            visible: root.visualFocus && app.focusVisible
+            color: "transparent"
+            border.width: 1
+            border.color: Mpc.text
+        }
     }
 }

@@ -117,7 +117,7 @@
 |---|---|
 | 冲突 | [09 §9](09-ui-spec.md) 要求读取 `QStyleHints::reduceMotion()`；Qt 6.8 的 `QStyleHints` 没有该接口 |
 | 后果 | 按文档实现无法编译 |
-| 修正 | v0.1 将 `AppController::reduceMotion` 固定为 `false`，v0.2 由平台适配器上报；文档同步修改。已修改 09 §9 |
+| 修正 | v0.1 将 `AppController::reduceMotion` 固定为 `false`，v0.2 由平台适配器上报；UI 规格中已移除该要求 |
 
 ### R-13 验收项 G4 要求“可重绑定”，但重绑定 UI 是 v0.2
 

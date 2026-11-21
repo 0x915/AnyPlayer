@@ -24,9 +24,10 @@
 | [08](08-state-contract.md) §2 | `PlayerStatus` | `src/core/include/cpap/core/player_status.h` | ✅ |
 | [08](08-state-contract.md) §3 | `IPlayerBackend` | `src/core/include/cpap/core/player_backend.h` | ✅ |
 | [08](08-state-contract.md) §4 | `PlayerService` | `src/player/src/player_service.cpp` | ✅ |
-| [09](09-ui-spec.md) §3 | 设计令牌 | `src/ui/qml/theme/Theme.js` | ✅ |
-| [09](09-ui-spec.md) §4 | 组件 | `src/ui/qml/components/` | ✅ |
-| [09](09-ui-spec.md) §12 | 动效 | QML `Behavior` | ✅（减少动效 v0.2） |
+| [09](09-ui-spec.md) §3 | 设计令牌 | `src/ui/qml/theme/MpcTheme.js` | ✅ |
+| [09](09-ui-spec.md) §4 | 组件 | `src/ui/qml/components/Mpc*.qml` | ✅ |
+| [09](09-ui-spec.md) §6 | 选项窗口 | `src/ui/qml/dialogs/OptionsDialog.qml` | ✅ |
+| [09](09-ui-spec.md) §12 | 动效 | 0ms / Toast 120ms | ✅（减少动效 v0.2） |
 | [10](10-build-release.md) | 构建 | `CMakeLists.txt`、`scripts/` | ✅ |
 
 ## 2. 自动化检查映射
@@ -45,7 +46,7 @@
 | HDR 直通 | [06](06-video-effect.md) §4、ADR-007 | v1.0 |
 | Android 手柄适配 | [03](03-input-adapters.md) §3.3 | v0.2 |
 | 触摸拖动 seek / 亮度手势 | [09](09-ui-spec.md) §6 | v0.2 |
-| 减少动效 | [09](09-ui-spec.md) §9 | v0.2 |
+| 减少动效 | [09](09-ui-spec.md) §12 | v0.2 |
 | 空间导航（手柄方向键按几何最近） | [02](02-interaction-model.md) §4.3 | v1.0 |
 | 重绑定 UI | [05](05-actions-and-bindings.md) §8 | v0.2 |
 | 录制回放 runner | [11](11-testing.md) §3 | v0.2（格式已定义） |

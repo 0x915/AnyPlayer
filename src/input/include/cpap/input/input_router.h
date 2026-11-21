@@ -47,6 +47,7 @@ signals:
     void deviceProfileChanged();
     void deviceUsed(int deviceClass);
     void activity();
+    void pointerMoved(qreal x, qreal y);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;

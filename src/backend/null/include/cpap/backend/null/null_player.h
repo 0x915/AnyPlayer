@@ -25,12 +25,14 @@ public:
     void stop() override;
     void seekTo(int64_t ms) override;
     void seekBy(int64_t deltaMs) override;
+    void stepFrame(int direction) override;
     void setVolume(float volume) override;
     void setMuted(bool muted) override;
     void setSpeed(double speed) override;
     void selectAudioTrack(int id) override;
     void selectSubtitleTrack(int id) override;
     void setSubtitleVisible(bool visible) override;
+    void setSubtitleFontSize(int points) override;
     PlayerStatus status() const override;
 
 private:

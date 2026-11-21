@@ -126,6 +126,16 @@ void NullPlayer::seekBy(int64_t deltaMs) {
     seekTo(status_.positionMs + deltaMs);
 }
 
+void NullPlayer::stepFrame(int direction) {
+    if (!opened_) return;
+    status_.positionMs = clampPosition(status_.positionMs + (direction >= 0 ? 40 : -40),
+                                     status_.durationMs);
+    if (status_.state == PlaybackState::Playing) {
+        status_.state = PlaybackState::Paused;
+    }
+    publish();
+}
+
 void NullPlayer::setVolume(float volume) {
     status_.volume = clampVolume(volume);
     publish();
@@ -152,6 +162,10 @@ void NullPlayer::selectSubtitleTrack(int) {
 void NullPlayer::setSubtitleVisible(bool visible) {
     status_.subtitleVisible = visible;
     publish();
+}
+
+void NullPlayer::setSubtitleFontSize(int) {
+    // 演示后端无字幕渲染
 }
 
 PlayerStatus NullPlayer::status() const {

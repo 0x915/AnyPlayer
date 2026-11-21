@@ -120,6 +120,8 @@ qt_add_executable(cpap_app
     app/main.cpp
     app/app_controller.cpp
     app/app_controller.h
+    app/settings_store.cpp
+    app/settings_store.h
 )
 
 target_link_libraries(cpap_app PRIVATE
@@ -145,27 +147,44 @@ endif()
 
 cpap_set_warnings(cpap_app)
 
+qt_add_resources(cpap_app "appicon"
+    PREFIX "/"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/app/assets"
+    FILES
+        app/assets/app.png
+)
+
 # QML 资源（BASE 使别名保持 qml/... 前缀）
 qt_add_resources(cpap_app "qml"
     PREFIX "/"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/ui"
     FILES
         ui/qml/Main.qml
-        ui/qml/theme/Theme.js
-        ui/qml/components/CpapButton.qml
-        ui/qml/components/CpapTextField.qml
-        ui/qml/components/SeekBar.qml
+        ui/qml/theme/MpcTheme.js
+        ui/qml/components/MpcButton.qml
+        ui/qml/components/MpcCheckBox.qml
+        ui/qml/components/MpcContextMenu.qml
+        ui/qml/components/MpcControlBar.qml
+        ui/qml/components/MpcGroupBox.qml
+        ui/qml/components/MpcMenu.qml
+        ui/qml/components/MpcMenuItem.qml
+        ui/qml/components/MpcMenuSeparator.qml
+        ui/qml/components/MpcSeekBar.qml
+        ui/qml/components/MpcSlider.qml
+        ui/qml/components/MpcStatusBar.qml
+        ui/qml/components/MpcTextField.qml
         ui/qml/components/VideoSurface.qml
-        ui/qml/components/ControlBar.qml
-        ui/qml/components/CpapContextMenu.qml
         ui/qml/screens/HomeScreen.qml
         ui/qml/screens/PlayerScreen.qml
-        ui/qml/screens/SettingsScreen.qml
-        ui/qml/screens/AboutScreen.qml
+        ui/qml/dialogs/OptionsDialog.qml
 )
 
-# 开发期保留控制台，便于看日志
-set_target_properties(cpap_app PROPERTIES WIN32_EXECUTABLE FALSE)
+# 开发期保留控制台，便于看日志；发布构建不带控制台窗口
+if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set_target_properties(cpap_app PROPERTIES WIN32_EXECUTABLE FALSE)
+else()
+    set_target_properties(cpap_app PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 
 # 运行期把 mpv-2.dll 拷到输出目录
 if (CPAP_MPV_ENABLED)

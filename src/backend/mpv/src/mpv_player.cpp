@@ -231,6 +231,12 @@ void MpvPlayer::seekBy(int64_t deltaMs) {
     mpv_command(mpv_, cmd);
 }
 
+void MpvPlayer::stepFrame(int direction) {
+    if (!mpv_) return;
+    const char* cmd[] = {direction >= 0 ? "frame-step" : "frame-back-step", nullptr};
+    mpv_command(mpv_, cmd);
+}
+
 void MpvPlayer::setVolume(float volume) {
     if (!mpv_) return;
     double v = clampVolume(volume);
@@ -275,6 +281,12 @@ void MpvPlayer::setSubtitleVisible(bool visible) {
     if (!mpv_) return;
     int flag = visible ? 1 : 0;
     mpv_set_property(mpv_, "sub-visibility", MPV_FORMAT_FLAG, &flag);
+}
+
+void MpvPlayer::setSubtitleFontSize(int points) {
+    if (!mpv_) return;
+    int64_t size = points > 0 ? points : 55;
+    mpv_set_property(mpv_, "sub-font-size", MPV_FORMAT_INT64, &size);
 }
 
 PlayerStatus MpvPlayer::status() const {
