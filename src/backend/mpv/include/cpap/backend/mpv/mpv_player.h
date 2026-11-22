@@ -27,7 +27,10 @@ public:
     void setStatusSink(IStatusSink* sink) override;
 
     /// 原生窗口模式：必须在 loadfile 之前调用。
+    /// Windows：原生 HWND + D3D11/Vulkan（--wid）。
     void initializeNative(quintptr windowId);
+    /// Android：SurfaceView 的 Surface + 原生 GPU 上下文（--wid）。
+    bool initializeAndroidSurface(quintptr surfaceWid, int width, int height, bool vulkan);
     /// 渲染 API 模式（OpenGL FBO）。
     void initializeRenderApi();
 

@@ -14,9 +14,9 @@
 | **libmpv 播放** | ✅ | `backend=libmpv`，真实解码 1280×720 |
 | **GLES 视频输出** | ✅ | `VO: [libmpv]` + `QQuickFramebufferObject`，画面铺满视频区 |
 | 音频输出 | ✅ | `AO: [aaudio]`（audiotrack 因无 JVM 注册失败后回退） |
-| 硬件解码 | ⚠️ | VM 上为 `mediacodec-copy`（解码后拷贝回内存），非零拷贝 |
-| HDR10 直通 | ⏳ | 需要 SurfaceView + 10bit + HDR dataspace，未实现 |
-| Vulkan 输出 | ⏳ | 预编译 libmpv 未包含 `androidvk`，需自建 libmpv（Vulkan + shaderc）+ SurfaceView |
+| 硬件解码 | ✅ | `--android-surface` 下为 `mediacodec`（零拷贝，直接写 Surface） |
+| HDR10 直通 | ⚠️ | `yuv420p10` + `outHdr hdr10` 已验证；显示器无 HDR 能力（预期发灰） |
+| Vulkan 输出 | ⏳ | 预编译 libmpv 未包含 `androidvk`，Linux 构建机正在自建 |
 
 ## 2. 工具链（全部 zip，无安装器）
 
@@ -47,7 +47,9 @@ pwsh .\scripts\build-android.ps1 -Abi x86_64 -Install
 
 ## 3. 视频渲染路径
 
-Android 没有 `--wid` 原生窗口路径（那是 Windows 的 D3D11 方案），首版使用：
+Android 有两条路径：
+
+### 3.1 默认：libmpv render API + GLES FBO（与 QML 共存）
 
 ```
 libmpv（vo=libmpv, gpu-api=opengl）
@@ -56,13 +58,43 @@ libmpv（vo=libmpv, gpu-api=opengl）
   → Qt Quick 场景（GLES）
 ```
 
+产物：`VO: [libmpv] 1280x720`，硬解 `mediacodec-copy`，UI 可叠加。
+
+### 3.2 原生平面：SurfaceView + `--wid`（零拷贝 / HDR / Vulkan）
+
+```
+SurfaceView(Surface) → mpv --wid
+  → gpu-context=android（GLES）或 androidvk（Vulkan）
+  → 直接渲染到 Surface，hwdec=mediacodec 零拷贝
+```
+
+启动方式（调试用，SurfaceView 会覆盖 QML 控件）：
+
+```powershell
+adb shell am start -n org.cpap.anyplayer/org.qtproject.qt.android.bindings.QtActivity \
+  --es applicationArguments "--android-surface:/data/user/0/org.cpap.anyplayer/files/sample.mp4"
+# Vulkan（需要带 androidvk 的 libmpv）
+  --es applicationArguments "--android-vk:/data/user/0/org.cpap.anyplayer/files/sample.mp4"
+```
+
+已验证（Android 12 / Adreno 740 翻译层）：
+
+| 项 | 结果 |
+|---|---|
+| Surface 创建 | 2560×1600 |
+| VO | `[gpu-next] 1280x720 mediacodec` |
+| 硬解 | `mediacodec`（零拷贝） |
+| HDR10 | `yuv420p10` + `srcHdr hdr10` / `outHdr hdr10` |
+| 显示 | `mSupportedHdrTypes=[]`（无 HDR，预期发灰） |
+| 音频 | `audiotrack`（注册 JavaVM 后） |
+
 要点：
 
 1. `MpvVideoItem::setSource()` 必须先 `initializeRenderApi()`，再创建渲染上下文；
-2. FBO 尺寸是**物理像素**，`synchronize()` 用 `effectiveDevicePixelRatio()` 换算，
-   否则 mpv 只画左上角一块（已在 VM 上复现并修复）；
-3. `VO: [libmpv] 1280x720 yuv420p` 表示 libmpv 已完成解码 + 色彩转换；
-4. `mediacodec-copy` 仍属于硬解，但会拷贝回内存；零拷贝需要 Surface。
+2. FBO 尺寸是**物理像素**，`synchronize()` 用 `effectiveDevicePixelRatio()` 换算；
+3. Surface 模式必须在启动时把 JavaVM 交给 FFmpeg（`av_jni_set_java_vm`），
+   否则 MediaCodec/audiotrack 会报 “No Java virtual machine”；
+4. `--android-surface` 目前是验证模式：SurfaceView 位于 Qt 之上，QML 控件被遮挡。
 
 ## 4. 预编译 libmpv 的注意点
 

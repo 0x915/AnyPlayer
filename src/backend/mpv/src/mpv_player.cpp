@@ -150,6 +150,41 @@ void MpvPlayer::initializeNative(quintptr windowId) {
     finishInit(true);
 }
 
+bool MpvPlayer::initializeAndroidSurface(quintptr surfaceWid, int width, int height,
+                                         bool vulkan) {
+    if (!mpv_ || initialized_) return initialized_;
+    nativeMode_ = true;
+
+    const std::string wid = std::to_string(static_cast<unsigned long long>(surfaceWid));
+    mpv_set_option_string(mpv_, "wid", wid.c_str());
+    mpv_set_option_string(mpv_, "vo", "gpu-next");
+
+    if (vulkan) {
+        mpv_set_option_string(mpv_, "gpu-api", "vulkan");
+        mpv_set_option_string(mpv_, "gpu-context", "androidvk");
+        qInfo() << "[cpap] mpv GPU backend: vulkan (androidvk)";
+    } else {
+        mpv_set_option_string(mpv_, "gpu-api", "opengl");
+        mpv_set_option_string(mpv_, "gpu-context", "android");
+        mpv_set_option_string(mpv_, "opengl-es", "yes");
+        qInfo() << "[cpap] mpv GPU backend: opengl es (android surface)";
+    }
+
+    // 有 Surface 时尝试零拷贝 MediaCodec（HW+）；失败由 mpv 报错。
+    mpv_set_option_string(mpv_, "hwdec", "mediacodec");
+
+    if (width > 0 && height > 0) {
+        const std::string size = std::to_string(width) + "x" + std::to_string(height);
+        mpv_set_option_string(mpv_, "android-surface-size", size.c_str());
+    }
+
+    mpv_set_option_string(mpv_, "target-colorspace-hint", "yes");
+    mpv_set_option_string(mpv_, "hdr-compute-peak", "yes");
+    mpv_set_option_string(mpv_, "tone-mapping", "bt.2390");
+
+    return finishInit(true);
+}
+
 void MpvPlayer::initializeRenderApi() {
     if (!mpv_ || initialized_) return;
     nativeMode_ = false;

@@ -23,6 +23,7 @@
 
 #ifdef Q_OS_ANDROID
 #include "android_jni.h"
+#include "android_video_surface.h"
 #endif
 
 #include <QDebug>
@@ -83,19 +84,49 @@ int main(int argc, char** argv) {
     QObject* videoSource = nullptr;
 
 #ifdef CPAP_WITH_MPV
-    auto mpv = std::make_unique<cpap::MpvPlayer>();
-    if (mpv->isReady()) {
-        videoSource = mpv.get();
-#ifdef Q_OS_WIN
-        auto mpvPresenter = std::make_unique<cpap::MpvNativeVideoPresenter>();
-        qmlRegisterType<cpap::MpvNativeVideoItem>("Cpap", 1, 0, "NativeVideoItem");
-#else
-        auto mpvPresenter = std::make_unique<cpap::MpvVideoPresenter>();
-        qmlRegisterType<cpap::MpvVideoItem>("Cpap", 1, 0, "VideoItem");
+#ifdef Q_OS_ANDROID
+    // 原生视频平面验证：SurfaceView + mpv --wid（GLES 或 Vulkan）
+    const QStringList androidArgs = QCoreApplication::arguments();
+    const auto hasFlag = [&androidArgs](const QString& flag) {
+        for (const QString& arg : androidArgs) {
+            if (arg == flag || arg.startsWith(flag + QLatin1Char(':')))
+                return true;
+        }
+        return false;
+    };
+    const bool wantAndroidSurface = hasFlag(QStringLiteral("--android-surface"))
+        || hasFlag(QStringLiteral("--android-vk"));
+    const bool wantAndroidVulkan = hasFlag(QStringLiteral("--android-vk"));
+    if (wantAndroidSurface) {
+        const auto surface = cpap::createAndroidVideoSurface();
+        if (surface.wid) {
+            auto surfaceMpv = std::make_unique<cpap::MpvPlayer>();
+            if (surfaceMpv->isReady()
+                && surfaceMpv->initializeAndroidSurface(surface.wid, surface.width,
+                                                        surface.height, wantAndroidVulkan)) {
+                videoSource = surfaceMpv.get();
+                presenter = std::make_unique<cpap::NullVideoPresenter>();
+                playerService->setBackend(std::move(surfaceMpv), QStringLiteral("libmpv"));
+            }
+        }
+    }
 #endif
-        mpvPresenter->attach(mpv.get());
-        presenter = std::move(mpvPresenter);
-        playerService->setBackend(std::move(mpv), QStringLiteral("libmpv"));
+
+    if (!presenter) {
+        auto mpv = std::make_unique<cpap::MpvPlayer>();
+        if (mpv->isReady()) {
+            videoSource = mpv.get();
+#ifdef Q_OS_WIN
+            auto mpvPresenter = std::make_unique<cpap::MpvNativeVideoPresenter>();
+            qmlRegisterType<cpap::MpvNativeVideoItem>("Cpap", 1, 0, "NativeVideoItem");
+#else
+            auto mpvPresenter = std::make_unique<cpap::MpvVideoPresenter>();
+            qmlRegisterType<cpap::MpvVideoItem>("Cpap", 1, 0, "VideoItem");
+#endif
+            mpvPresenter->attach(mpv.get());
+            presenter = std::move(mpvPresenter);
+            playerService->setBackend(std::move(mpv), QStringLiteral("libmpv"));
+        }
     }
 #endif
 
@@ -137,12 +168,21 @@ int main(int argc, char** argv) {
 
     // 便于自动化冒烟测试：cpap_app.exe <media>
     const QStringList args = QCoreApplication::arguments();
-    if (args.size() > 1) {
-        const QString path = QString::fromLocal8Bit(argv[1]);
-        if (!path.startsWith(QLatin1Char('-'))) {
-            const QUrl url = QUrl::fromLocalFile(QFileInfo(path).absoluteFilePath());
-            controller.openUrl(url);
-        }
+    QString mediaPath;
+    for (int i = 1; i < args.size(); ++i) {
+        QString arg = args.at(i);
+        // --android-surface:<path> / --android-vk:<path>
+        if (arg.startsWith(QStringLiteral("--android-surface:")))
+            arg = arg.mid(QStringLiteral("--android-surface:").size());
+        else if (arg.startsWith(QStringLiteral("--android-vk:")))
+            arg = arg.mid(QStringLiteral("--android-vk:").size());
+        else if (arg.startsWith(QLatin1Char('-')))
+            continue;
+        if (!arg.isEmpty()) { mediaPath = arg; break; }
+    }
+    if (!mediaPath.isEmpty()) {
+        const QUrl url = QUrl::fromLocalFile(QFileInfo(mediaPath).absoluteFilePath());
+        controller.openUrl(url);
     }
     if (args.contains(QStringLiteral("--options"))) {
         QTimer::singleShot(600, &controller, [&controller] { controller.requestOptions(); });
