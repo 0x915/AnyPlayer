@@ -21,6 +21,10 @@
 #include "cpap/input/sdl3/sdl3_gamepad_source.h"
 #endif
 
+#ifdef Q_OS_ANDROID
+#include "android_jni.h"
+#endif
+
 #include <QDebug>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -51,6 +55,11 @@ int main(int argc, char** argv) {
     app.setOrganizationName(QStringLiteral("cpap"));
     app.setApplicationVersion(QStringLiteral(CPAP_VERSION));
     app.setWindowIcon(QIcon(QStringLiteral(":/app.png")));
+
+#ifdef Q_OS_ANDROID
+    // FFmpeg（MediaCodec/audiotrack）需要 JavaVM
+    cpap::registerAndroidJvm();
+#endif
 
     // mpv render API 只支持 OpenGL：必须在任何窗口创建前设置。
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);

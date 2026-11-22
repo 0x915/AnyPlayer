@@ -153,6 +153,13 @@ target_sources(cpap_app PRIVATE
     platform/platform_capabilities.h
 )
 
+if (ANDROID)
+    target_sources(cpap_app PRIVATE
+        platform/android_jni.cpp
+        platform/android_jni.h
+    )
+endif()
+
 target_link_libraries(cpap_app PRIVATE
     cpap_input_qt
     cpap_player
