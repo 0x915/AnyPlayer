@@ -116,6 +116,34 @@ mpv_render_context_render({OPENGL_FBO, FLIP_Y})
 - 初始化顺序：`initializeRenderApi()`（不 flush）→ 渲染器创建上下文 →
   `setRenderContextReady(true)` → 加载文件。
 
+### 4.1 Vulkan 后端（跨平台目标）
+
+效果面统一走 mpv `gpu-next` + libplacebo；Vulkan 与 D3D11/GLES 共用同一套 shader
+（锐化、deband、上/下采样、tone mapping），切换后端不改变滤镜参数。
+
+| 平台 | 上下文 | 状态 |
+|---|---|---|
+| Windows | `gpu-api=vulkan` + `gpu-context=winvk` + `--wid`(HWND) | ✅ 已验证 HDR10 直通 |
+| Linux X11 | `x11vk` + `--wid`(Window) | 待验证 |
+| Linux Wayland | `waylandvk` | 待验证 |
+| Android | `androidvk` + `--wid`(Surface) | 预编译 libmpv 未包含，需自行构建 |
+
+Windows 验证记录（`samples/hdr10.mp4`）：
+
+```
+GPU backend: vulkan (winvk)
+vo=gpu-next
+hwdec=nvdec
+vo colorspace: pq|bt.2020
+outHdr hdr10
+```
+
+命令行：`cpap_app.exe --vk` 或 `--gpu vulkan` / `--gpu d3d11`（默认 D3D11）。
+
+> HDR 直通不需要 HDR 显示器：在不支持 HDR 的显示设备上，PQ/BT.2020 未做
+> tone mapping 时会呈现**发灰/发白**，这本身就是直通生效的视觉信号；
+> 自动化验收仍以 `video-out-params = pq|bt.2020` 与 `outHdr = hdr10` 为准。
+
 ## 5. 缩放与画面
 
 | 项 | 规则 |

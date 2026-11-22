@@ -21,6 +21,7 @@
 | [06](06-video-effect.md) §2 | `IVideoPresenter` | `src/player/include/cpap/player/video_presenter.h` | ✅ |
 | [06](06-video-effect.md) §3 | **原生窗口 + HDR** | `mpv_native_video_item.cpp`、`mpv_native_video_presenter.cpp` | ✅ |
 | [06](06-video-effect.md) §4 | FBO 回退 | `mpv_video_item.cpp` | ✅ |
+| [06](06-video-effect.md) §4.1 | Vulkan 后端（`winvk`） | `mpv_player.cpp`（`CPAP_MPV_GPU`）、`--gpu` | ✅ Windows |
 | [06](06-video-effect.md) §5 | 画面滤镜 | `AppController::applyVideoSettings` | ✅ |
 | [07](07-audio-effect.md) | 音频后端 | libmpv `ao` | ✅（库内） |
 | [08](08-state-contract.md) §2 | `PlayerStatus` | `player_status.h` | ✅ |

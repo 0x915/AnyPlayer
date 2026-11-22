@@ -16,6 +16,7 @@
 | 音频输出 | ✅ | `AO: [aaudio]`（audiotrack 因无 JVM 注册失败后回退） |
 | 硬件解码 | ⚠️ | VM 上为 `mediacodec-copy`（解码后拷贝回内存），非零拷贝 |
 | HDR10 直通 | ⏳ | 需要 SurfaceView + 10bit + HDR dataspace，未实现 |
+| Vulkan 输出 | ⏳ | 预编译 libmpv 未包含 `androidvk`，需自建 libmpv（Vulkan + shaderc）+ SurfaceView |
 
 ## 2. 工具链（全部 zip，无安装器）
 
@@ -99,3 +100,18 @@ libmpv（vo=libmpv, gpu-api=opengl）
 2. 10bit + HDR10 dataspace（`AVideoFrame` / `AHardwareBuffer`）；
 3. 音频焦点与后台播放；
 4. Android 手柄（`InputDevice`）适配。
+
+### 7.1 Vulkan 路线（阻塞项）
+
+mpv 上游已提供 `gpu-context=androidvk`（`VK_KHR_android_surface`），但：
+
+- **官方预编译 mpv-android 没有编译 `androidvk`**（`libmpv.so` 中不存在该字符串）；
+- 需要自建 libmpv：`-Dvulkan=enabled` + shaderc/libplacebo Vulkan，
+  再配合 `--wid=<Surface>`；
+- 构建脚本（mpv-android PR #596）面向 Linux/Docker，本机没有 WSL 发行版；
+- 维护者确认 Vulkan 渲染 **不支持零拷贝 MediaCodec（HW+）**，
+  只能 `mediacodec-copy` 或软解；
+- 中低端设备可能只有 Vulkan 1.2，需运行时检测并回退 GLES。
+
+因此 Android Vulkan 需要先解决构建环境（WSL2 Ubuntu / Linux CI），
+再新增 `SurfaceView` + JNI 的 Presenter。Windows 的 Vulkan 路径已可用。

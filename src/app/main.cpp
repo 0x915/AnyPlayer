@@ -60,6 +60,16 @@ int main(int argc, char** argv) {
 
     auto* playerService = new cpap::PlayerService(&app);
 
+    // 效果面后端选择：--vk / --gpu vulkan|d3d11（默认 D3D11）
+    {
+        const QStringList early = QCoreApplication::arguments();
+        if (early.contains(QStringLiteral("--vk")))
+            qputenv("CPAP_MPV_GPU", "vulkan");
+        const int gpuIndex = early.indexOf(QStringLiteral("--gpu"));
+        if (gpuIndex >= 0 && gpuIndex + 1 < early.size())
+            qputenv("CPAP_MPV_GPU", early.at(gpuIndex + 1).toUtf8());
+    }
+
     std::unique_ptr<cpap::IVideoPresenter> presenter;
     QObject* videoSource = nullptr;
 

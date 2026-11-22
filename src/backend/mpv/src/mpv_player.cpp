@@ -128,8 +128,20 @@ void MpvPlayer::initializeNative(quintptr windowId) {
     const std::string wid = std::to_string(static_cast<unsigned long long>(windowId));
     mpv_set_option_string(mpv_, "wid", wid.c_str());
     mpv_set_option_string(mpv_, "vo", "gpu-next");
-    mpv_set_option_string(mpv_, "gpu-api", "d3d11");
-    mpv_set_option_string(mpv_, "gpu-context", "d3d11");
+
+    // 效果面后端：默认 D3D11（Windows HDR10 已验证）；
+    // CPAP_MPV_GPU=vulkan 时走 Vulkan（winvk），用于跨平台后处理验证。
+    const QByteArray gpu = qgetenv("CPAP_MPV_GPU").toLower();
+    if (gpu == "vulkan") {
+        mpv_set_option_string(mpv_, "gpu-api", "vulkan");
+        mpv_set_option_string(mpv_, "gpu-context", "winvk");
+        qInfo() << "[cpap] mpv GPU backend: vulkan (winvk)";
+    } else {
+        mpv_set_option_string(mpv_, "gpu-api", "d3d11");
+        mpv_set_option_string(mpv_, "gpu-context", "d3d11");
+        qInfo() << "[cpap] mpv GPU backend: d3d11";
+    }
+
     // HDR 直通：由 mpv 自建 10bit 交换链并把色彩空间提示给显示器
     mpv_set_option_string(mpv_, "target-colorspace-hint", "yes");
     mpv_set_option_string(mpv_, "hdr-compute-peak", "yes");
@@ -515,6 +527,21 @@ void MpvPlayer::readProperties() {
 
     const std::string hwdec = getString(mpv_, "hwdec-current");
     status_.hwdecActive = !hwdec.empty() && hwdec != "no";
+    {
+        static std::string lastHwdec;
+        if (hwdec != lastHwdec) {
+            lastHwdec = hwdec;
+            qInfo() << "[cpap] hwdec" << QString::fromStdString(hwdec);
+        }
+    }
+    {
+        static std::string lastVo;
+        const std::string vo = getString(mpv_, "current-vo");
+        if (!vo.empty() && vo != lastVo) {
+            lastVo = vo;
+            qInfo() << "[cpap] vo" << QString::fromStdString(vo);
+        }
+    }
 
     const HdrKind source = detectHdr(mpv_);
     status_.media.sourceHdr = source;

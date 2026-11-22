@@ -22,6 +22,7 @@
 | 右侧可扩展面板（播放列表容器） | ✅ |
 | 画面滤镜（上/下采样、锐化、去色带、色调映射…） | ✅ |
 | **HDR10 直通**（Windows 原生 D3D11 窗口） | ✅ 实测 `pq\|bt.2020` |
+| **Vulkan 渲染后端**（Windows `winvk`） | ✅ HDR10 直通 + `nvdec` 已验证 |
 | 播放/暂停/进度/音量/静音/倍速 | ✅ |
 | 记忆每个文件的播放位置 | ✅ |
 | 键盘快捷键 + ActionMap + 上下文栈 | ✅ |
@@ -54,6 +55,9 @@ $env:PATH = "D:\Tools\Qt\6.8.3\msvc2022_64\bin;" + $env:PATH
 
 # 或直接打开一个文件（冒烟测试）
 .\build\cpap_app.exe .\samples\sample.mp4
+
+# Vulkan 后端（默认 D3D11；HDR10 直通同样可用）
+.\build\cpap_app.exe --vk .\samples\hdr10.mp4
 ```
 
 ### Android（无需 Android Studio）

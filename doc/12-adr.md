@@ -487,3 +487,36 @@ Android 的零拷贝路径需要 `SurfaceView`/`ANativeWindow`，并涉及 Java 
 | 自研 Vulkan 后处理 | 成本高；libplacebo 已覆盖滤镜，先解决输出路径 |
 | 继续 NullPlayer | 无法验证平台视频输出 |
 
+---
+
+## ADR-021 · Vulkan 作为跨平台效果面后端
+
+**背景**
+效果面已经统一到 mpv `gpu-next` + libplacebo，但 Windows 走 D3D11、Android 走 GLES。
+两套后端在 shader 精度、滤镜可用性、性能上存在差异，也增加验证成本。
+Vulkan 是 libplacebo 的一等后端，可以统一三平台的着色器与后处理行为。
+
+**决策**
+- 效果面目标后端统一为 **Vulkan**（`gpu-api=vulkan` + 平台 `gpu-context`）；
+- Windows：`gpu-context=winvk` + `--wid`(HWND)，已验证 HDR10 直通；
+- Linux：`x11vk` / `waylandvk`；
+- Android：`androidvk` + `--wid`(SurfaceView 的 Surface)；
+- 后端通过 `--gpu vulkan|d3d11` 选择，默认暂保留 D3D11，Android 可用后切换默认；
+- 滤镜参数（scale/sharpen/deband/tone-mapping…）与后端解耦。
+
+**后果**
+- Windows 上 Vulkan 与 D3D11 均输出 `pq|bt.2020` / `hdr10`，硬解分别为
+  `nvdec` 与 `d3d11va`；
+- Android 官方预编译 mpv-android **未编译 `androidvk`**，需要自行构建
+  libmpv（Vulkan + shaderc）并接入 SurfaceView；
+- Android 的 Vulkan 渲染目前无法使用零拷贝 MediaCodec（HW+），只能
+  `mediacodec-copy` 或软解，性能需真机评估；
+- 在不支持 HDR 的显示设备上，HDR 直通会呈现发灰/发白，这是预期现象。
+
+**被否**
+| 方案 | 原因 |
+|---|---|
+| 继续各平台各写一套后端 | 行为/性能不可比，验证成本高 |
+| 自研 Vulkan 渲染器 | 解码、色彩管理、HDR 元数据全部要自己做 |
+| 只依赖 GLES | 无法满足“跨平台一致”和 HDR 输出目标 |
+
