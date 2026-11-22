@@ -310,6 +310,7 @@ FBO 路径保留给非 Windows 与回退场景。
 - `capturesPointer=false` 或未命中任何作用域 → 交还给 QML 控件；
 - 全局 ActionMap 只保留键盘与手柄；
 - 视频区的指针绑定从全局表移入 `InputScope(scopeId="video")`；
+- `captureTriggers` 允许容器只接管部分触发（如仅右键/滚轮），左键仍交给子控件；
 - 标题栏/工具栏/进度条/侧面板保留空作用域作为后续绑定槽位。
 
 **后果**

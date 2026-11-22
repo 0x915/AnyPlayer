@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QStringList>
 #include <QTimer>
 #include <QVariantMap>
 #include <QWheelEvent>
@@ -154,7 +155,28 @@ int main(int argc, char** argv) {
     CHECK(triggers.actions.size() == 1);
     CHECK(!triggers.actions.empty() && triggers.actions[0] == "Playback.VolumeUp");
 
-    // 7. capturesPointer=false：事件放行给子控件
+    // 7. captureTriggers：只接管右键，左键放行给 QML
+    scope->setCapturesPointer(true);
+    scope->setCaptureTriggers(QStringList{QStringLiteral("Secondary")});
+    triggers.actions.clear();
+    spy.seen = 0;
+    sendMouse(window, QEvent::MouseButtonPress, QPointF(100, 100),
+              Qt::LeftButton, Qt::LeftButton);
+    sendMouse(window, QEvent::MouseButtonRelease, QPointF(100, 100),
+              Qt::LeftButton, Qt::NoButton);
+    CHECK(spy.seen >= 2);
+    wait(900);
+    CHECK(triggers.actions.empty());
+
+    sendMouse(window, QEvent::MouseButtonPress, QPointF(100, 100),
+              Qt::RightButton, Qt::RightButton);
+    CHECK(triggers.actions.size() == 1);
+    CHECK(!triggers.actions.empty() && triggers.actions[0] == "Ui.ContextMenu");
+    sendMouse(window, QEvent::MouseButtonRelease, QPointF(100, 100),
+              Qt::RightButton, Qt::NoButton);
+
+    // 8. capturesPointer=false：事件放行给子控件
+    scope->setCaptureTriggers(QStringList{});
     scope->setCapturesPointer(false);
     triggers.actions.clear();
     spy.seen = 0;

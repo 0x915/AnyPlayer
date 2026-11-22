@@ -5,6 +5,7 @@
 
 #include <QPointer>
 #include <QQuickItem>
+#include <QStringList>
 #include <QVariantList>
 
 namespace cpap {
@@ -18,6 +19,8 @@ class InputScope : public QQuickItem {
                NOTIFY capturesKeysChanged)
     Q_PROPERTY(bool propagateUnhandled READ propagateUnhandled WRITE setPropagateUnhandled
                NOTIFY propagateUnhandledChanged)
+    Q_PROPERTY(QStringList captureTriggers READ captureTriggers WRITE setCaptureTriggers
+               NOTIFY captureTriggersChanged)
     Q_PROPERTY(QVariantList bindings READ bindings WRITE setBindings NOTIFY bindingsChanged)
 
 public:
@@ -35,6 +38,13 @@ public:
 
     bool propagateUnhandled() const { return propagateUnhandled_; }
     void setPropagateUnhandled(bool value);
+
+    /// 只捕获这些触发类型（空 = 全部）；用于容器只接管右键/滚轮等。
+    QStringList captureTriggers() const { return captureTriggers_; }
+    void setCaptureTriggers(const QStringList& triggers);
+
+    /// 该作用域是否声明捕获某个触发（空列表表示全部）。
+    bool capturesTrigger(const QString& trigger) const;
 
     QVariantList bindings() const { return bindings_; }
     void setBindings(const QVariantList& bindings);
@@ -56,6 +66,7 @@ signals:
     void capturesPointerChanged();
     void capturesKeysChanged();
     void propagateUnhandledChanged();
+    void captureTriggersChanged();
     void bindingsChanged();
 
     /// 组件命中绑定后发出；参数为动作名、触发类型、场景坐标。
@@ -68,6 +79,7 @@ private:
     bool capturesPointer_ = true;
     bool capturesKeys_ = false;
     bool propagateUnhandled_ = false;
+    QStringList captureTriggers_;
     QVariantList bindings_;
 };
 

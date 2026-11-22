@@ -352,6 +352,8 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
             return false;   // 没有组件声明接管 → 交给 QML 控件自己处理
 
         if (ev.button == PointerButton::Secondary) {
+            if (!scope->capturesTrigger(QStringLiteral("Secondary")))
+                return false;
             gestures_.cancelPendingTap();
             const QString action = scope->actionFor(QStringLiteral("Secondary"));
             if (!action.isEmpty()) {
@@ -363,6 +365,11 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         }
 
         if (mouse->button() == Qt::LeftButton) {
+            if (!scope->capturesTrigger(QStringLiteral("Primary"))
+                && !scope->capturesTrigger(QStringLiteral("DoubleTap"))
+                && !scope->capturesTrigger(QStringLiteral("LongPress"))) {
+                return false;
+            }
             gestureScope_ = scope;
             feedPointer(ev, true);
             return true;    // 组件拥有这次按下
@@ -411,6 +418,9 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
             trigger = ev.scrollX > 0 ? QStringLiteral("WheelRight") : QStringLiteral("WheelLeft");
         }
 
+        if (!scope->capturesTrigger(trigger))
+            return false;
+
         const QString action = scope->actionFor(trigger);
         if (!action.isEmpty()) {
             emit scope->triggered(action, trigger, wheel->position());
@@ -428,6 +438,11 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
             if (touch->points().isEmpty()) return false;
             InputScope* scope = InputScope::topmostAt(touch->points().first().position());
             if (!scope || !scope->capturesPointer()) return false;
+            if (!scope->capturesTrigger(QStringLiteral("Primary"))
+                && !scope->capturesTrigger(QStringLiteral("DoubleTap"))
+                && !scope->capturesTrigger(QStringLiteral("LongPress"))) {
+                return false;
+            }
             gestureScope_ = scope;
         }
         if (!gestureScope_) return false;

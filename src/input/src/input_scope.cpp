@@ -47,6 +47,20 @@ void InputScope::setPropagateUnhandled(bool value) {
     emit propagateUnhandledChanged();
 }
 
+void InputScope::setCaptureTriggers(const QStringList& triggers) {
+    if (captureTriggers_ == triggers) return;
+    captureTriggers_ = triggers;
+    emit captureTriggersChanged();
+}
+
+bool InputScope::capturesTrigger(const QString& trigger) const {
+    if (captureTriggers_.isEmpty()) return true;
+    for (const QString& entry : captureTriggers_) {
+        if (entry.compare(trigger, Qt::CaseInsensitive) == 0) return true;
+    }
+    return false;
+}
+
 void InputScope::setBindings(const QVariantList& bindings) {
     if (bindings_ == bindings) return;
     bindings_ = bindings;

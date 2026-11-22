@@ -87,6 +87,7 @@ InputScope {
     capturesPointer: app.player.hasMedia
     capturesKeys: false
     propagateUnhandled: false          // 默认 false
+    captureTriggers: []                // 空 = 全部；可只接管 ["WheelUp","Secondary"]
     bindings: [
         { trigger: "Primary",   action: "Playback.Toggle" },
         { trigger: "DoubleTap", action: "App.Fullscreen" },
@@ -113,7 +114,9 @@ InputScope {
 3. `capturesPointer=false` 或未命中任何作用域 → 事件交给 QML 控件，
    **不进入全局动作表**；
 4. 全局 ActionMap 只保留键盘/手柄；文本输入仍最高优先；
-5. 未来给组件加行为，只需在 `InputScope.bindings` 里加一条
+5. `captureTriggers` 可让容器只接管部分输入（如仅 `["WheelUp","WheelDown","Secondary"]`），
+   左键仍然交给子控件；
+6. 未来给组件加行为，只需在 `InputScope.bindings` 里加一条
    `{ trigger, action }`，或在 `onTriggered` 里接自定义回调。
 
 ## 3. 手势合成
