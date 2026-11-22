@@ -1,19 +1,21 @@
-# 16 · Android 首版（NullPlayer）
+# 16 · Android 首版
 
-> 目标：**不安装 Android Studio**，用命令行工具链构建并验证“交互面”在 Android 上与桌面一致。
-> 效果面（libmpv / SurfaceView / AAudio / HDR）留到下一阶段。
+> 目标：**不安装 Android Studio**，用命令行工具链构建并验证“交互面”与“视频渲染管线”。
+> HDR / 硬解直通留到真机验证。
 
-## 1. 范围
+## 1. 当前状态
 
-| 本阶段做 | 本阶段不做 |
-|---|---|
-| APK 构建、安装、启动 | libmpv 交叉编译 |
-| QML 界面在手机/平板上的布局 | 真实视频解码与渲染 |
-| 组件级输入作用域（触摸/长按/滚轮） | SurfaceView / ANativeWindow |
-| 文本输入与 IME | 音频焦点、后台播放 |
-| 返回键、旋转、生命周期 | HDR dataspace / 10bit |
-
-首版固定 `CPAP_WITH_MPV=OFF`，使用 `NullPlayer` + `NullVideoPresenter`。
+| 能力 | 状态 | 说明 |
+|---|---|---|
+| APK 构建 / 安装 / 启动 | ✅ | Debug APK，调试签名，可直接 `adb install` |
+| QML 界面与窄屏布局 | ✅ | 手机竖屏自动 compact，侧栏默认收起 |
+| 组件级输入作用域 | ✅ | 触摸单击/长按、返回键已验证 |
+| 文本输入 / IME | ✅ | 输入框、软键盘连接、回车提交 |
+| **libmpv 播放** | ✅ | `backend=libmpv`，真实解码 1280×720 |
+| **GLES 视频输出** | ✅ | `VO: [libmpv]` + `QQuickFramebufferObject`，画面铺满视频区 |
+| 音频输出 | ✅ | `AO: [aaudio]`（audiotrack 因无 JVM 注册失败后回退） |
+| 硬件解码 | ⚠️ | VM 上为 `mediacodec-copy`（解码后拷贝回内存），非零拷贝 |
+| HDR10 直通 | ⏳ | 需要 SurfaceView + 10bit + HDR dataspace，未实现 |
 
 ## 2. 工具链（全部 zip，无安装器）
 
@@ -22,75 +24,78 @@
 | JDK | Temurin 17 | `D:\Tools\Android\jdk17` |
 | Android SDK | platform-tools / platforms;android-35 / build-tools;35.0.0 | `D:\Tools\Android\sdk` |
 | NDK | 26.1.10909125 | `D:\Tools\Android\sdk\ndk\26.1.10909125` |
-| Gradle | 8.9 | `D:\Tools\Android\gradle-8.9` |
+| Gradle | 8.9 + wrapper 8.10（腾讯镜像） | `D:\Tools\Android\gradle-8.9` |
 | Qt Android | 6.8.3 `android_x86_64` | `D:\Tools\Qt\6.8.3\android_x86_64` |
 | Qt Host | 6.8.3 `msvc2022_64` | `D:\Tools\Qt\6.8.3\msvc2022_64` |
+| libmpv | mpv-android `2026-09-17` 预编译 | `third_party/mpv/android` |
 
 ```powershell
-# 一次性安装（已下载的包会跳过）
+# 一次性安装（含 Qt kit 与 libmpv）
 pwsh .\scripts\bootstrap-android.ps1 -Abi x86_64
 
-# 构建 APK
+# 构建 APK（Debug，可直接安装）
 pwsh .\scripts\build-android.ps1 -Abi x86_64
 
-# 连接设备后安装并启动
+# 安装并启动
 adb connect <VM_IP>:<PORT>
 pwsh .\scripts\build-android.ps1 -Abi x86_64 -Install
 ```
 
-> 常见 Android 虚拟机（x86_64 + ARM/GLES 翻译）使用 `android_x86_64`。
+> 常见 Android 虚拟机（x86_64 + ARM/GLES 翻译）使用 `android_x86_64`；
 > 真机使用 `android_arm64_v8a`。
 
-## 3. 平台能力，而不是平台判断
+## 3. 视频渲染路径
 
-Android 与桌面的差异集中在 `src/platform/platform_capabilities.*`：
+Android 没有 `--wid` 原生窗口路径（那是 Windows 的 D3D11 方案），首版使用：
 
-```cpp
-bool hasDesktopWindowChrome();   // Windows/Linux: true, Android: false
-bool supportsNativeHdrWindow();  // Windows: true
+```
+libmpv（vo=libmpv, gpu-api=opengl）
+  → MPV_RENDER_API_TYPE_OPENGL
+  → QQuickFramebufferObject 的 FBO
+  → Qt Quick 场景（GLES）
 ```
 
-QML 只读能力属性，不出现 `Qt.platform.os`：
+要点：
 
-| 能力 | 影响 |
-|---|---|
-| `app.windowChromeAvailable` | 隐藏自绘标题栏 / 窗口按钮 / 缩放边缘；`FramelessWindowHint` 不生效 |
-| `app.nativeVideo` | 选择原生视频平面或 FBO 平面（Android 后续用 SurfaceView） |
+1. `MpvVideoItem::setSource()` 必须先 `initializeRenderApi()`，再创建渲染上下文；
+2. FBO 尺寸是**物理像素**，`synchronize()` 用 `effectiveDevicePixelRatio()` 换算，
+   否则 mpv 只画左上角一块（已在 VM 上复现并修复）；
+3. `VO: [libmpv] 1280x720 yuv420p` 表示 libmpv 已完成解码 + 色彩转换；
+4. `mediacodec-copy` 仍属于硬解，但会拷贝回内存；零拷贝需要 Surface。
 
-布局在窄屏自动降级：
+## 4. 预编译 libmpv 的注意点
 
-- 工具栏 `compact`（宽度 < 640）隐藏 30 秒跳转、音量滑块等次要项；
-- 侧栏宽度 `min(320, 75% 宽)`，横屏/竖屏都不挤占画面；
-- 空态提示在无窗口外壳时改为“点击下方按钮打开文件”。
+- mpv-android 的 `libmpv.so` 依赖更新的 `libc++_shared.so`
+  （`__from_chars_floating_point` 在 NDK 26 的 libc++ 中不存在）；
+- `androiddeployqt` 会用 NDK 的 `libc++_shared.so` 覆盖部署目录，因此
+  `scripts/build-android.ps1` 在 gradle 打包前替换为 mpv 自带版本；
+- 随 APK 打包：`libmpv.so`、`libav*.so`、`libsw*.so`、`libc++_shared.so`
+  （不含 mpv-android 的 `libplayer.so`）。
 
-## 4. 输入契约在 Android 上的映射
+## 5. 虚拟机限制（重要）
 
-| 输入 | 来源 | 行为 |
+| 项 | 实测 | 影响 |
 |---|---|---|
-| 单指点击 | `TouchBegin/Update/End` | `Primary` → 播放/暂停 |
-| 双击 | 手势识别器（300ms） | `DoubleTap` → 全屏 |
-| 长按 | 手势识别器 | `LongPress` → 上下文菜单 |
-| 双指/滚轮 | `QWheelEvent`（触控板） | `WheelUp/Down` → 音量 |
-| 返回键 | `Qt::Key_Back` | `Ui.Back` |
-| 音量键 | 系统处理 | 由系统调整媒体音量 |
-| 手柄 | 后续 `InputDevice` 适配 | 与桌面同一 ActionMap |
+| GPU | Adreno 740（**翻译层**），GLES 3.2 | 可验证画面输出，不代表真机性能 |
+| 系统 | Android 12 / SDK 32 | 低于 HDR 常用路径 |
+| 解码 | `mediacodec-copy` | 非零拷贝，不能验证 Surface 直通 |
+| HDR | 无 10bit/HDR dataspace 证据 | **不能验证 HDR10** |
 
-规则不变：**组件消费自己的输入，默认不向父级冒泡**；全局 ActionMap 只保留键盘/手柄。
+在 VM 上可以验收：libmpv 加载、GLES 输出、音画同步、旋转/尺寸变化、软件/拷贝解码。
+必须在真机验收：MediaCodec 零拷贝、HDR10、10bit 交换链、4K 性能。
 
-## 5. 验收清单（首版）
+## 6. 已知问题
 
-1. APK 能安装、启动，无崩溃；
-2. 深色 UI 在 1080×2340（约 411×891 dp）竖屏下不溢出；
-3. 打开文件走系统 SAF 选择器；
-4. 输入框弹出 IME，输入中文，回车提交；
-5. 返回键先关闭对话框/菜单，再退出应用；
-6. 旋转屏幕后布局重排，无残留尺寸；
-7. 切后台再回前台，界面状态保持；
-8. 空后端下播放控制不崩溃（按钮可点、状态为 0）。
+- `h264_mediacodec: No Java virtual machine has been registered`：
+  audiotrack AO 需要 JVM；mpv 自动回退到 `aaudio`，音频正常；
+- `after creating texture: OpenGL error INVALID_OPERATION`：
+  mpv 的 GL 探测与翻译层 GLES 有差异，画面仍正常，记录待查；
+- `Popup.Window` 在 Android 上会让 IME 定位错误，已改为 `Popup.Item`；
+- 侧栏/菜单在窄屏可滚动，未做触屏专用布局。
 
-## 6. 已知限制
+## 7. 下一阶段
 
-- 没有视频渲染：`NullPlayer` 不产生媒体，视频作用域的 `capturesPointer` 为 false；
-- 没有 libmpv：真实播放、HDR、音频输出需下一阶段；
-- 无 Android 手柄适配：Qt 6 不再提供 `QGamepad`，需从 `InputDevice`/`KeyEvent` 自行桥接；
-- 屏幕抓取与自动化：优先用 `adb shell screencap` / `adb logcat`，桌面端的 `--grab` 不适用。
+1. SurfaceView + `ANativeWindow`：零拷贝 `mediacodec`；
+2. 10bit + HDR10 dataspace（`AVideoFrame` / `AHardwareBuffer`）；
+3. 音频焦点与后台播放；
+4. Android 手柄（`InputDevice`）适配。

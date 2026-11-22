@@ -12,7 +12,7 @@ Rectangle {
     implicitHeight: 44
     readonly property bool hovered: hoverHandler.hovered
     // 窄屏（手机竖屏）只保留核心按钮，避免工具栏溢出
-    readonly property bool compact: root.width < 640
+    readonly property bool compact: root.width < 720
 
     HoverHandler { id: hoverHandler }
 

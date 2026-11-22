@@ -18,6 +18,7 @@ Binding pad(ContextId ctx, GamepadButton b, ActionId a) {
 
 void addGlobal(ActionMap& m) {
     m.add(ContextId::Global, key(ContextId::Global, Key::O, mod::Ctrl, ActionId::AppOpen));
+    m.add(ContextId::Global, key(ContextId::Global, Key::U, mod::Ctrl, ActionId::AppOpenUrl));
     m.add(ContextId::Global, key(ContextId::Global, Key::Comma, mod::Ctrl, ActionId::AppSettings));
     m.add(ContextId::Global, key(ContextId::Global, Key::F1, mod::None, ActionId::AppAbout));
     m.add(ContextId::Global, key(ContextId::Global, Key::Q, mod::Ctrl, ActionId::AppQuit));
@@ -121,6 +122,7 @@ const char* toString(ActionId id) {
     switch (id) {
     case ActionId::None:                   return "None";
     case ActionId::AppOpen:                return "App.Open";
+    case ActionId::AppOpenUrl:             return "App.OpenUrl";
     case ActionId::AppQuit:                return "App.Quit";
     case ActionId::AppSettings:            return "App.Settings";
     case ActionId::AppAbout:               return "App.About";

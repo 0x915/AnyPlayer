@@ -50,18 +50,31 @@ cpap_set_warnings(cpap_backend_null)
 set(CPAP_MPV_ENABLED OFF)
 
 if (CPAP_WITH_MPV)
-    find_path(CPAP_MPV_INCLUDE_DIR
-        NAMES mpv/client.h
-        HINTS
-            "${CMAKE_SOURCE_DIR}/third_party/mpv/include"
-            "${CMAKE_SOURCE_DIR}/third_party/mpv"
-    )
-    find_library(CPAP_MPV_LIBRARY
-        NAMES mpv-2 mpv
-        HINTS
-            "${CMAKE_SOURCE_DIR}/third_party/mpv/lib"
-            "${CMAKE_SOURCE_DIR}/third_party/mpv"
-    )
+    # Android 交叉编译时 Qt 工具链把 find_library 限制在 sysroot 内，
+    # HINTS 里的第三方库不会被搜到；这里直接指定预编译目录。
+    if (ANDROID)
+        set(_cpap_mpv_root "${CMAKE_SOURCE_DIR}/third_party/mpv/android")
+        if (EXISTS "${_cpap_mpv_root}/include/mpv/client.h"
+            AND EXISTS "${_cpap_mpv_root}/${ANDROID_ABI}/lib/libmpv.so")
+            set(CPAP_MPV_INCLUDE_DIR "${_cpap_mpv_root}/include")
+            set(CPAP_MPV_LIBRARY "${_cpap_mpv_root}/${ANDROID_ABI}/lib/libmpv.so")
+        endif()
+    endif()
+
+    if (NOT CPAP_MPV_LIBRARY)
+        find_path(CPAP_MPV_INCLUDE_DIR
+            NAMES mpv/client.h
+            HINTS
+                "${CMAKE_SOURCE_DIR}/third_party/mpv/include"
+                "${CMAKE_SOURCE_DIR}/third_party/mpv"
+        )
+        find_library(CPAP_MPV_LIBRARY
+            NAMES mpv-2 mpv
+            HINTS
+                "${CMAKE_SOURCE_DIR}/third_party/mpv/lib"
+                "${CMAKE_SOURCE_DIR}/third_party/mpv"
+        )
+    endif()
 
     if (CPAP_MPV_INCLUDE_DIR AND CPAP_MPV_LIBRARY)
         set(CPAP_MPV_ENABLED ON)
@@ -166,6 +179,17 @@ endif()
 if (CPAP_MPV_ENABLED)
     target_link_libraries(cpap_app PRIVATE cpap_backend_mpv)
     target_compile_definitions(cpap_app PRIVATE CPAP_WITH_MPV=1)
+
+    if (ANDROID)
+        # 预编译 libmpv 及其 FFmpeg 依赖；libplayer.so 是 mpv-android 的 JNI 包装，不需要
+        file(GLOB CPAP_MPV_RUNTIME_LIBS
+            "${CMAKE_SOURCE_DIR}/third_party/mpv/android/${ANDROID_ABI}/lib/*.so")
+        list(FILTER CPAP_MPV_RUNTIME_LIBS EXCLUDE REGEX "/libplayer\\.so$")
+        # 包含 mpv-android 自带的 libc++_shared.so：它由更新的 NDK 构建，
+        # 我们 NDK 26 的 libc++ 缺少 libmpv 需要的 __from_chars_floating_point 符号。
+        set_target_properties(cpap_app PROPERTIES
+            QT_ANDROID_EXTRA_LIBS "${CPAP_MPV_RUNTIME_LIBS}")
+    endif()
 endif()
 
 if (CPAP_SDL3_ENABLED)

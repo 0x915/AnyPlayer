@@ -128,6 +128,9 @@ int main(int argc, char** argv) {
     if (args.contains(QStringLiteral("--options"))) {
         QTimer::singleShot(600, &controller, [&controller] { controller.requestOptions(); });
     }
+    if (args.contains(QStringLiteral("--open-url"))) {
+        QTimer::singleShot(600, &controller, [&controller] { controller.requestOpenUrl(); });
+    }
     if (args.contains(QStringLiteral("--options-video"))) {
         QTimer::singleShot(600, &controller, [&controller] { controller.requestOptionsAt(1); });
     }

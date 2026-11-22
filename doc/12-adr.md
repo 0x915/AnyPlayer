@@ -447,9 +447,43 @@ libmpv 在 Android 上需要 NDK 交叉编译 mpv/FFmpeg/libplacebo，并接入
 - 视频区域首版为空态，播放控制按钮不会崩溃，但看不到画面；
 - 下一阶段再接 libmpv，替换 Presenter，不动交互层。
 
+**后续**
+见 ADR-020：libmpv 已接入，Android 现在通过 GLES FBO 输出真实画面。
+
 **被否**
 | 方案 | 原因 |
 |---|---|
 | 先交叉编译 libmpv 再做 UI 验证 | 反馈周期长，输入/IME 问题会被视频问题掩盖 |
 | 安装 Android Studio | 用户不需要 IDE；命令行工具链足够 |
 | 为 Android 单独写一套 QML | 违反“交互面一致” |
+
+---
+
+## ADR-020 · Android 视频输出先用 libmpv render API + GLES FBO
+
+**背景**
+Windows 的 `--wid` + D3D11 路径依赖原生子窗口与交换链，Android 不能用。
+Android 的零拷贝路径需要 `SurfaceView`/`ANativeWindow`，并涉及 Java 层与生命周期，
+周期较长；而 libmpv 已提供 OpenGL(ES) render API。
+
+**决策**
+- Android 使用 `vo=libmpv` + `gpu-api=opengl` + `MPV_RENDER_API_TYPE_OPENGL`；
+- 渲染目标为 `QQuickFramebufferObject`，由 Qt 场景合成；
+- FBO 尺寸按 `effectiveDevicePixelRatio()` 换算为物理像素；
+- `MpvVideoItem::setSource()` 负责初始化 mpv（render API 模式）；
+- 使用 mpv-android 预编译 `libmpv.so`，并随 APK 打包其 `libc++_shared.so`；
+- 音频保持默认，audiotrack 失败时由 mpv 回退到 AAudio。
+
+**后果**
+- 在 Android 12 虚拟机上已验证真实解码与画面输出
+  （`VO: [libmpv] 1280x720`、`AO: [aaudio]`、`mediacodec-copy`）；
+- 输出为 SDR、8bit，经过一次 GPU 拷贝；HDR 与零拷贝硬解仍未实现；
+- 后续可替换 Presenter 为 SurfaceView，不影响 QML/输入层。
+
+**被否**
+| 方案 | 原因 |
+|---|---|
+| 首版直接上 SurfaceView + 零拷贝 | 需要 JNI 生命周期/旋转/尺寸处理，无法先验证渲染管线 |
+| 自研 Vulkan 后处理 | 成本高；libplacebo 已覆盖滤镜，先解决输出路径 |
+| 继续 NullPlayer | 无法验证平台视频输出 |
+

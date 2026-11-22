@@ -248,6 +248,7 @@ QVariantList AppController::actionCatalog() const {
     };
     static const Entry table[] = {
         {ActionId::AppOpen, "应用", "打开文件", "Ctrl+O"},
+        {ActionId::AppOpenUrl, "应用", "打开地址", "Ctrl+U"},
         {ActionId::AppSettings, "应用", "选项", "Ctrl+,"},
         {ActionId::AppFullscreen, "应用", "全屏", "F11 / F / Alt+Enter / 双击画面"},
         {ActionId::AppQuit, "应用", "退出", "Ctrl+Q / Alt+F4"},
@@ -433,6 +434,10 @@ void AppController::setTextInputActive(bool active) {
 }
 
 void AppController::setDialogOpen(bool open) {
+    if (dialogOpen_ != open) {
+        dialogOpen_ = open;
+        emit dialogOpenChanged();
+    }
     if (!router_) return;
     if (open) {
         router_->contexts().push(ContextId::Dialog);
@@ -500,6 +505,9 @@ void AppController::handleAction(ActionId action) {
         break;
     case ActionId::AppOpen:
         emit openFileRequested();
+        break;
+    case ActionId::AppOpenUrl:
+        emit openUrlRequested();
         break;
     case ActionId::AppSettings:
         requestOptions();

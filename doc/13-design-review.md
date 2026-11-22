@@ -187,6 +187,7 @@
 | 无系统窗口外壳 + 高分屏 | 自绘标题栏、PerMonitorV2、分数缩放、原生视频子窗口 DPR 换算 | ADR-016、[09](09-ui-spec.md) §1.1–1.2 |
 | 组件级输入作用域 | 窗口级派发改为 `InputScope`；左键不再被全局消费，右键菜单只在视频区 | ADR-017/018、[02](02-interaction-model.md) §2.3 |
 | Android 首版 | NullPlayer APK 验证交互面；平台差异收敛为能力属性；窄屏布局降级 | ADR-019、[16](16-android.md) |
+| Android 视频输出 | libmpv render API + GLES FBO；FBO 按物理像素；预编译 libc++ 替换 | ADR-020、[16](16-android.md) §3–4 |
 | 实测记录 | `video-out-params = pq\|bt.2020`、`outHdr hdr10` | [15](15-implementation-map.md) §3 |
 
 原 R-02（长按双触发）进一步修正：**鼠标长按不再合成右键**，只有触摸/笔长按才合成

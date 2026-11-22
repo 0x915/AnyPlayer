@@ -231,6 +231,7 @@ void InputRouter::dispatch(const InputEvent& event) {
 
 void InputRouter::emitAction(ActionId action) {
     if (action == ActionId::None) return;
+    qInfo() << "[cpap] action" << toString(action);
     emit actionTriggered(static_cast<int>(action));
 }
 
@@ -292,8 +293,8 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         updateProfileFor(ev);
 
         // 文本输入独占：白名单外全部吞掉，交给 TextField 之外的逻辑不处理
-        if (contexts_.topSwallowsKeys() && ev.phase == InputPhase::Press) {
-            if (!isTextInputWhitelisted(ev.key)) return true;
+        if (contexts_.topSwallowsKeys()) {
+            // Text input has priority: let the TextField handle every key.
             return false;
         }
 
@@ -439,10 +440,16 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         if (event->type() == QEvent::TouchBegin) {
             if (touch->points().isEmpty()) return false;
             InputScope* scope = InputScope::topmostAt(touch->points().first().position());
-            if (!scope || !scope->capturesPointer()) return false;
+            if (!scope || !scope->capturesPointer()) {
+                // 没有组件接管（例如菜单/对话框覆盖时）：不要吞掉后续的 End，
+                // 否则 QML 控件只能收到 Begin，永远无法完成一次点击。
+                gestureScope_ = nullptr;
+                return false;
+            }
             if (!scope->capturesTrigger(QStringLiteral("Primary"))
                 && !scope->capturesTrigger(QStringLiteral("DoubleTap"))
                 && !scope->capturesTrigger(QStringLiteral("LongPress"))) {
+                gestureScope_ = nullptr;
                 return false;
             }
             gestureScope_ = scope;
@@ -475,6 +482,9 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         }
         if (event->type() == QEvent::TouchCancel) {
             gestures_.reset();
+            gestureScope_ = nullptr;
+        } else if (event->type() == QEvent::TouchEnd) {
+            // 一次触摸序列结束；下一个序列重新做作用域命中测试
             gestureScope_ = nullptr;
         }
         return true;

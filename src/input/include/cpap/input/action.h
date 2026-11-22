@@ -12,7 +12,7 @@ namespace cpap {
 enum class ActionId {
     None = 0,
     // 应用
-    AppOpen, AppQuit, AppSettings, AppAbout, AppFullscreen,
+    AppOpen, AppOpenUrl, AppQuit, AppSettings, AppAbout, AppFullscreen,
     // 播放
     PlaybackToggle, PlaybackStop,
     PlaybackSeekBackSmall, PlaybackSeekFwdSmall,

@@ -38,6 +38,8 @@
 | [16](16-android.md) §3 | 平台能力（窗口外壳/原生视频） | `src/platform/platform_capabilities.*`、`app.windowChromeAvailable` | ✅ |
 | [16](16-android.md) §2 | Android 命令行工具链 | `scripts/bootstrap-android.ps1`、`scripts/fetch-qt-android.ps1` | ✅ |
 | [16](16-android.md) §2 | Android APK 构建 | `scripts/build-android.ps1`、`android/AndroidManifest.xml` | ✅ |
+| [16](16-android.md) §3 | Android 视频输出（libmpv GLES FBO） | `mpv_video_item.cpp`、`mpv_player.cpp` | ✅ |
+| [16](16-android.md) §4 | 预编译 libmpv + libc++ 替换 | `scripts/fetch-mpv-android.ps1`、`build-android.ps1` | ✅ |
 | [16](16-android.md) §4 | 返回键 / 窄屏布局 | `Key::Back`、`MpcControlBar.compact`、`Main.qml` | ✅ |
 
 ## 2. 自动化检查

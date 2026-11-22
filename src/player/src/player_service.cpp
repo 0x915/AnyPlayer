@@ -65,7 +65,8 @@ void PlayerService::pushStatus(const PlayerStatus& next) {
     status_.revision = previous.revision + 1;
 
     if (previous.state != next.state) {
-        qInfo() << "[cpap] state" << toString(next.state) << "pos" << next.positionMs;
+        qInfo() << "[cpap] state" << toString(next.state) << "pos" << next.positionMs
+                << (next.errorDetail.empty() ? "" : next.errorDetail.c_str());
     }
     if (next.state == PlaybackState::Playing
         && next.positionMs / 1000 != previous.positionMs / 1000) {
@@ -117,6 +118,7 @@ void PlayerService::open(const QUrl& url) {
     std::string error;
     const bool ok = backend_->open(local.toStdString(), &error);
     if (!ok) {
+        qInfo() << "[cpap] backend open failed:" << QString::fromStdString(error);
         PlayerStatus failed = backend_->status();
         failed.state = PlaybackState::Error;
         failed.error = ErrorCode::FileNotFound;

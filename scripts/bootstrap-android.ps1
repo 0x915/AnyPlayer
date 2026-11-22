@@ -125,6 +125,10 @@ if (Test-Path $wrapper) {
     [IO.File]::WriteAllText($wrapper, $text)
 }
 
+# ---------- libmpv（预编译，含 libc++_shared） ----------
+Write-Step "获取 Android libmpv"
+& (Join-Path $PSScriptRoot "fetch-mpv-android.ps1") -Abi $Abi -RepoRoot $repo
+
 # ---------- 结果 ----------
 $ndkRoot = Join-Path $sdk "ndk\$NdkVersion"
 Write-Step "完成"

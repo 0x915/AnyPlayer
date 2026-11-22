@@ -6,6 +6,7 @@
 #include "cpap/core/log.h"
 
 #include <QFileInfo>
+#include <QDebug>
 #include <QMetaObject>
 #include <QString>
 #include <QThread>
@@ -152,16 +153,17 @@ bool MpvPlayer::finishInit(bool flushPending) {
     if (!mpv_) return false;
 
     if (mpv_initialize(mpv_) < 0) {
-        cpap::logMessage(cpap::LogLevel::Error, "mpv", "mpv_initialize failed");
+        qWarning() << "[cpap] mpv_initialize failed";
         return false;
     }
     initialized_ = true;
+    qInfo() << "[cpap] mpv_initialize ok";
 
     mpv_set_wakeup_callback(mpv_, [](void* ctx) {
         auto* self = static_cast<MpvPlayer*>(ctx);
         QMetaObject::invokeMethod(self, [self] { self->processEvents(); }, Qt::QueuedConnection);
     }, this);
-    mpv_request_log_messages(mpv_, "warn");
+    mpv_request_log_messages(mpv_, "info");
 
     // 应用初始化前缓存的命令
     setVolume(pendingVolume_);
@@ -188,6 +190,7 @@ bool MpvPlayer::finishInit(bool flushPending) {
 }
 
 bool MpvPlayer::open(std::string_view url, std::string* error) {
+    qInfo() << "[cpap] mpv open enter";
     if (!mpv_) {
         if (error) *error = "libmpv 未初始化";
         return false;
@@ -206,6 +209,8 @@ bool MpvPlayer::open(std::string_view url, std::string* error) {
     publish();
 
     if (!initialized_ || (!nativeMode_ && !renderReady_)) {
+        qInfo() << "[cpap] mpv defer open initialized" << initialized_
+                << "renderReady" << renderReady_;
         pendingOpen_ = true;
         pendingUrl_ = std::string(url);
         pendingPaused_ = false;
@@ -221,11 +226,15 @@ bool MpvPlayer::loadFile(std::string_view url, std::string* error) {
     const std::string file(url);
     cmd[1] = file.c_str();
     const int rc = mpv_command(mpv_, cmd);
+    qInfo() << "[cpap] loadfile rc" << rc << QString::fromStdString(file);
     if (rc < 0) {
         if (error) *error = mpv_error_string(rc);
         status_.state = PlaybackState::Error;
         status_.error = ErrorCode::Internal;
         status_.errorDetail = error ? *error : "";
+        cpap::logMessage(cpap::LogLevel::Error, "mpv",
+                         (std::string("loadfile failed: ") + status_.errorDetail
+                          + " (" + std::to_string(rc) + ")").c_str());
         publish();
         return false;
     }
@@ -425,6 +434,9 @@ void MpvPlayer::processEvents() {
                 status_.state = PlaybackState::Error;
                 status_.error = ErrorCode::UnsupportedFormat;
                 status_.errorDetail = mpv_error_string(event->error);
+                cpap::logMessage(cpap::LogLevel::Error, "mpv",
+                                 (std::string("file-loaded error: ") + status_.errorDetail
+                                  + " (" + std::to_string(event->error) + ")").c_str());
             } else {
                 status_.state = PlaybackState::Playing;
                 status_.error = ErrorCode::None;
@@ -439,6 +451,9 @@ void MpvPlayer::processEvents() {
                 status_.state = PlaybackState::Error;
                 status_.error = ErrorCode::UnsupportedFormat;
                 status_.errorDetail = mpv_error_string(end->error);
+                cpap::logMessage(cpap::LogLevel::Error, "mpv",
+                                 (std::string("end-file error: ") + status_.errorDetail
+                                  + " (" + std::to_string(end->error) + ")").c_str());
             }
             break;
         }
@@ -449,7 +464,7 @@ void MpvPlayer::processEvents() {
                 line += msg->level ? msg->level : "?";
                 line += "] ";
                 line += msg->text ? msg->text : "";
-                cpap::logMessage(cpap::LogLevel::Debug, "mpv", line.c_str());
+                qInfo().noquote() << QString::fromStdString(line).trimmed();
             }
             break;
         }

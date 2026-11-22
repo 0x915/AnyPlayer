@@ -175,6 +175,8 @@ ApplicationWindow {
                     anchors.fill: parent
                     scopeId: "video"
                     capturesPointer: app.player.hasMedia
+                                     && !app.contextMenuOpen
+                                     && !app.dialogOpen
                     capturesKeys: false
                     propagateUnhandled: false
                     bindings: [
@@ -463,12 +465,15 @@ ApplicationWindow {
     Dialog {
         id: openUrlDialog
         modal: true
-        popupType: Popup.Window
+        // Android 没有独立窗口：Popup.Window 会让 IME 定位到错误的坐标
+        popupType: app.windowChromeAvailable ? Popup.Window : Popup.Item
         title: qsTr("打开地址")
         anchors.centerIn: Overlay.overlay
         width: 480
         padding: 16
         closePolicy: Popup.CloseOnEscape
+        // 不使用 Basic 样式的白色标题栏
+        header: null
         background: Rectangle {
             color: Mpc.menuBg
             radius: 8
@@ -520,12 +525,13 @@ ApplicationWindow {
     Dialog {
         id: aboutDialog
         modal: true
-        popupType: Popup.Window
+        popupType: app.windowChromeAvailable ? Popup.Window : Popup.Item
         title: qsTr("关于 cpAnyPlayer")
         anchors.centerIn: Overlay.overlay
         width: 460
         padding: 20
         closePolicy: Popup.CloseOnEscape
+        header: null
         background: Rectangle {
             color: Mpc.menuBg
             radius: 8

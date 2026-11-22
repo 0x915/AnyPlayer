@@ -27,6 +27,7 @@ class AppController : public QObject {
     Q_PROPERTY(bool controlsVisible READ controlsVisible NOTIFY controlsVisibleChanged)
     Q_PROPERTY(bool focusVisible READ focusVisible NOTIFY focusVisibleChanged)
     Q_PROPERTY(bool contextMenuOpen READ contextMenuOpen NOTIFY contextMenuOpenChanged)
+    Q_PROPERTY(bool dialogOpen READ dialogOpen NOTIFY dialogOpenChanged)
     Q_PROPERTY(bool hasTouch READ hasTouch NOTIFY deviceProfileChanged)
     Q_PROPERTY(bool hasPointer READ hasPointer NOTIFY deviceProfileChanged)
     Q_PROPERTY(bool hasGamepad READ hasGamepad NOTIFY deviceProfileChanged)
@@ -52,6 +53,7 @@ public:
     bool controlsVisible() const { return controlsVisible_; }
     bool focusVisible() const { return focusVisible_; }
     bool contextMenuOpen() const { return contextMenuOpen_; }
+    bool dialogOpen() const { return dialogOpen_; }
     bool hasTouch() const;
     bool hasPointer() const;
     bool hasGamepad() const;
@@ -117,6 +119,7 @@ signals:
     void controlsVisibleChanged();
     void focusVisibleChanged();
     void contextMenuOpenChanged();
+    void dialogOpenChanged();
     void deviceProfileChanged();
     void toastChanged();
     void confirmRequested();
@@ -153,6 +156,7 @@ private:
     bool controlsVisible_ = true;
     bool focusVisible_ = false;
     bool contextMenuOpen_ = false;
+    bool dialogOpen_ = false;
     QString toast_;
     bool videoAvailable_ = false;
     QObject* videoSource_ = nullptr;

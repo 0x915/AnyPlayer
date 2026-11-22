@@ -2,6 +2,7 @@
 #include "cpap/backend/mpv/mpv_video_item.h"
 
 #include "cpap/backend/mpv/mpv_player.h"
+#include "cpap/core/log.h"
 
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
@@ -43,6 +44,8 @@ void MpvVideoItem::setSource(QObject* source) {
     if (sourceObject_ == source) return;
     sourceObject_ = source;
     player_ = qobject_cast<MpvPlayer*>(source);
+    // FBO 路径也必须在创建渲染上下文前初始化 mpv（render API 模式）。
+    if (player_) player_->initializeRenderApi();
     emit sourceChanged();
     emit hasVideoChanged();
     update();
@@ -85,6 +88,7 @@ void MpvRenderer::ensureContext() {
         ctx_ = nullptr;
         return;
     }
+    qInfo() << "[cpap] mpv render context created";
 
     if (item_ && item_->player()) {
         item_->player()->setRenderContextReady(true);
@@ -100,7 +104,11 @@ void MpvRenderer::ensureContext() {
 
 void MpvRenderer::synchronize(QQuickFramebufferObject* item) {
     auto* videoItem = static_cast<MpvVideoItem*>(item);
-    size_ = QSize(static_cast<int>(videoItem->width()), static_cast<int>(videoItem->height()));
+    // FBO 是物理像素；mpv 的 viewport 必须与 FBO 尺寸一致，否则只画左上角一块。
+    const qreal dpr = videoItem->window()
+        ? videoItem->window()->effectiveDevicePixelRatio() : 1.0;
+    size_ = QSize(qRound(videoItem->width() * dpr),
+                  qRound(videoItem->height() * dpr));
     if (!mpv_ && videoItem->player()) {
         mpv_ = videoItem->player()->handle();
     }

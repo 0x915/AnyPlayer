@@ -31,7 +31,7 @@
 | 文本输入（IME） | ✅ 使用 Qt 控件 |
 | 拖放文件播放 | ✅ |
 | 无 libmpv 时启动（Null 后端） | ✅ |
-| Android APK（NullPlayer，交互面验证） | ✅ 命令行构建，待设备安装验证 |
+| Android APK（libmpv + GLES 输出） | ✅ 已在 x86_64 虚拟机验证真实播放 |
 
 ## 快速开始
 
@@ -70,7 +70,8 @@ adb connect <VM_IP>:<PORT>
 pwsh .\scripts\build-android.ps1 -Abi x86_64 -Install
 ```
 
-详见 [doc/16-android.md](doc/16-android.md)。首版为 `NullPlayer`，只验证 UI / 输入 / IME / 生命周期。
+详见 [doc/16-android.md](doc/16-android.md)。Android 使用 libmpv + GLES FBO 输出真实画面；
+HDR 与零拷贝硬解仍待真机适配。
 
 也可以手动：
 
