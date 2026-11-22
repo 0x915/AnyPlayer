@@ -23,6 +23,7 @@
 | 13 | [设计评审报告](13-design-review.md) | **冲突检查结论**、已修正项、遗留风险 | 所有人 |
 | 14 | [术语表](14-glossary.md) | 名词定义 | 所有人 |
 | 15 | [文档到代码映射](15-implementation-map.md) | 每条契约的实现位置与状态 | 所有人 |
+| 16 | [Android 首版](16-android.md) | 命令行工具链、NullPlayer APK、验收清单 | 客户端 / 构建 |
 
 ## 三条不可违反的规则
 
@@ -35,7 +36,7 @@
 | 版本 | 范围 | 状态 |
 |---|---|---|
 | v0.1 | Windows 桌面：原生窗口 + HDR、画面滤镜、深色 UI、侧栏 | 开发中 |
-| v0.2 | Android：SurfaceView + 触摸手势 + 音频焦点 | 规划 |
+| v0.2 | Android：NullPlayer APK（UI/输入/IME）、SurfaceView + 音频焦点 | 进行中 |
 | v0.3 | Linux：Wayland/X11 + PipeWire | 规划 |
 | v1.0 | 三平台一致性验收 + Linux HDR | 规划 |
 

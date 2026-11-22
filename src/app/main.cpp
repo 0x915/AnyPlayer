@@ -134,6 +134,24 @@ int main(int argc, char** argv) {
     if (args.contains(QStringLiteral("--fullscreen"))) {
         QTimer::singleShot(800, &controller, [&controller] { controller.toggleFullscreen(); });
     }
+    // 诊断：按指定尺寸摆放窗口（验证手机竖屏/横屏布局）
+    const int sizeIndex = args.indexOf(QStringLiteral("--size"));
+    if (sizeIndex >= 0 && sizeIndex + 1 < args.size()) {
+        const QString spec = args.at(sizeIndex + 1);
+        const QStringList parts = spec.split(QLatin1Char('x'));
+        if (parts.size() == 2 && parts[0].toInt() > 0 && parts[1].toInt() > 0) {
+            const int w = parts[0].toInt();
+            const int h = parts[1].toInt();
+            QTimer::singleShot(300, &engine, [&engine, &controller, w, h] {
+                if (auto* win = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+                    win->setMinimumSize(QSize(0, 0));
+                    win->resize(w, h);
+                }
+                if (w < 720)
+                    controller.setSidePanelVisible(false);
+            });
+        }
+    }
     if (args.contains(QStringLiteral("--maximize"))) {
         QTimer::singleShot(800, &engine, [&engine] {
             if (auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().first()))

@@ -48,6 +48,7 @@ bool ContextStack::topSwallowsKeys() const {
 bool isTextInputWhitelisted(Key key) {
     switch (key) {
     case Key::Escape:
+    case Key::Back:
     case Key::Enter:
     case Key::Tab:
         return true;

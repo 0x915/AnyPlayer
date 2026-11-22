@@ -17,7 +17,7 @@
 | [05](05-actions-and-bindings.md) §2 | `ActionId` | `src/input/include/cpap/input/action.h` | ✅ |
 | [05](05-actions-and-bindings.md) §3 | 上下文栈 | `context_stack.cpp` | ✅ |
 | [05](05-actions-and-bindings.md) §5 | 默认绑定 | `default_bindings.cpp` | ✅ |
-| [05](05-actions-and-bindings.md) §5.2 | 左键 = 播放/暂停 | `PointerTrigger{Primary,1}` | ✅ |
+| [05](05-actions-and-bindings.md) §5.2 | 左键 = 播放/暂停 | `Main.qml` 视频 `InputScope.bindings` | ✅ |
 | [06](06-video-effect.md) §2 | `IVideoPresenter` | `src/player/include/cpap/player/video_presenter.h` | ✅ |
 | [06](06-video-effect.md) §3 | **原生窗口 + HDR** | `mpv_native_video_item.cpp`、`mpv_native_video_presenter.cpp` | ✅ |
 | [06](06-video-effect.md) §4 | FBO 回退 | `mpv_video_item.cpp` | ✅ |
@@ -35,6 +35,10 @@
 | [09](09-ui-spec.md) §6 | 选项窗口（含画面页） | `OptionsDialog.qml` | ✅ |
 | [09](09-ui-spec.md) §9 | 动作目录 | `AppController::actionCatalog()` | ✅ |
 | [10](10-build-release.md) | 构建 | `CMakeLists.txt`、`scripts/` | ✅ |
+| [16](16-android.md) §3 | 平台能力（窗口外壳/原生视频） | `src/platform/platform_capabilities.*`、`app.windowChromeAvailable` | ✅ |
+| [16](16-android.md) §2 | Android 命令行工具链 | `scripts/bootstrap-android.ps1`、`scripts/fetch-qt-android.ps1` | ✅ |
+| [16](16-android.md) §2 | Android APK 构建 | `scripts/build-android.ps1`、`android/AndroidManifest.xml` | ✅ |
+| [16](16-android.md) §4 | 返回键 / 窄屏布局 | `Key::Back`、`MpcControlBar.compact`、`Main.qml` | ✅ |
 
 ## 2. 自动化检查
 
@@ -42,7 +46,7 @@
 |---|---|---|
 | 业务代码无平台判断 | `scripts/check-no-platform.ps1` | ✅ |
 | 输入契约单测 | `tests/test_input.cpp`（14 组） | ✅ |
-| 组件输入作用域测试 | `tests/test_input_scope.cpp`（7 组，offscreen） | ✅ |
+| 组件输入作用域测试 | `tests/test_input_scope.cpp`（8 组，offscreen） | ✅ |
 | QML 语法 | `qmllint` + `.qmllint.ini` | ✅ |
 | 状态去重 | `PlayerService::pushStatus` | ✅ |
 | 手势：鼠标长按不开菜单 | `testMouseLongPressDoesNotOpenMenu` | ✅ |

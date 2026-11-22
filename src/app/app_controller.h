@@ -37,6 +37,7 @@ class AppController : public QObject {
     Q_PROPERTY(int autohideMs READ autohideMs WRITE setAutohideMs NOTIFY autohideMsChanged)
     Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
     Q_PROPERTY(bool nativeVideo READ nativeVideo CONSTANT)
+    Q_PROPERTY(bool windowChromeAvailable READ windowChromeAvailable CONSTANT)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
     Q_PROPERTY(bool videoAvailable READ videoAvailable CONSTANT)
     Q_PROPERTY(QObject* videoSource READ videoSource NOTIFY videoSourceChanged)
@@ -63,6 +64,7 @@ public:
     void setAutohideMs(int ms);
     QPointF pointerPos() const { return pointerPos_; }
     bool nativeVideo() const;
+    bool windowChromeAvailable() const;
     QString backendName() const;
     bool videoAvailable() const { return videoAvailable_; }
     QObject* videoSource() const { return videoSource_; }

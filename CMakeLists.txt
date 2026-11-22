@@ -17,6 +17,12 @@ option(CPAP_WITH_SDL3         "Build the SDL3 gamepad source"     OFF)
 option(CPAP_BUILD_TESTS       "Build unit tests"                  ON)
 option(CPAP_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
+if (ANDROID)
+    # Android 首版使用 NullPlayer 验证 UI/输入；libmpv / SDL3 的 Android 构建后续接入
+    set(CPAP_WITH_MPV OFF CACHE BOOL "" FORCE)
+    set(CPAP_WITH_SDL3 OFF CACHE BOOL "" FORCE)
+endif()
+
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick QuickControls2)
 qt_standard_project_setup()
 

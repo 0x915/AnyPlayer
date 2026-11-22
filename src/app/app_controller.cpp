@@ -5,6 +5,8 @@
 #include "cpap/player/player_service.h"
 #include "cpap/player/video_presenter.h"
 
+#include "platform_capabilities.h"
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDebug>
@@ -150,6 +152,10 @@ bool AppController::nativeVideo() const {
     return presenter_ && presenter_->nativeWindow();
 }
 
+bool AppController::windowChromeAvailable() const {
+    return hasDesktopWindowChrome();
+}
+
 int AppController::autohideMs() const {
     return settings_->get(QStringLiteral("ui/autohideMs"), 3000).toInt();
 }
@@ -199,7 +205,8 @@ void AppController::saveResumePosition() {
     if (st.durationMs > 0 && position >= st.durationMs - 3000) {
         position = 0; // 已接近结尾，下次从头播放
     }
-    settings_->set(resumeKey(currentUrl_), position);
+    settings_->set(resumeKey(currentUrl_),
+                   QVariant::fromValue<qlonglong>(static_cast<qlonglong>(position)));
 }
 
 void AppController::applySubtitleStyle(int fontSize, bool visible) {

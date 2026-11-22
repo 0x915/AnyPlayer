@@ -422,3 +422,34 @@ ImGui 自绘：无无障碍、无 IME 候选窗，违背核心命题。
 | 现代深色主题 | 与目标用户习惯不符 |
 | 自绘图标集 | 增加资源与跨平台字体风险 |
 | 移动端独立视觉 | 破坏“同一套交互”原则 |
+
+---
+
+## ADR-019 · Android 首版使用 NullPlayer 验证交互面
+
+**背景**
+libmpv 在 Android 上需要 NDK 交叉编译 mpv/FFmpeg/libplacebo，并接入
+`SurfaceView`/`ANativeWindow`/AAudio/HDR dataspace，周期长、风险集中。
+而交互面（QML、InputScope、IME、生命周期）与视频后端无关，可以先独立验证。
+
+**决策**
+- 首版 Android 固定 `CPAP_WITH_MPV=OFF`，使用 `NullPlayer` + `NullVideoPresenter`；
+- 平台差异只通过 `platform_capabilities` 暴露能力：
+  `windowChromeAvailable=false` 隐藏自绘标题栏/窗口按钮/缩放边缘；
+- 窄屏自动降级：工具栏 `compact`、侧栏宽度 `min(320, 75%)`、手机首屏关闭侧栏；
+- 新增 `android/AndroidManifest.xml`（应用名、视频/音频 VIEW intent）；
+- 工具链全部命令行：JDK 17 zip + cmdline-tools + NDK + Gradle + Qt Android kit；
+- `scripts/bootstrap-android.ps1` 安装，`scripts/build-android.ps1` 构建 Debug APK。
+
+**后果**
+- 在真实设备/虚拟机上先验证 UI、输入作用域、IME、返回键、旋转与生命周期；
+- APK 体积约 22 MB（Qt 运行时），不含 mpv；
+- 视频区域首版为空态，播放控制按钮不会崩溃，但看不到画面；
+- 下一阶段再接 libmpv，替换 Presenter，不动交互层。
+
+**被否**
+| 方案 | 原因 |
+|---|---|
+| 先交叉编译 libmpv 再做 UI 验证 | 反馈周期长，输入/IME 问题会被视频问题掩盖 |
+| 安装 Android Studio | 用户不需要 IDE；命令行工具链足够 |
+| 为 Android 单独写一套 QML | 违反“交互面一致” |

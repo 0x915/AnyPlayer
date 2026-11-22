@@ -11,6 +11,8 @@ Rectangle {
     color: Mpc.face
     implicitHeight: 44
     readonly property bool hovered: hoverHandler.hovered
+    // 窄屏（手机竖屏）只保留核心按钮，避免工具栏溢出
+    readonly property bool compact: root.width < 640
 
     HoverHandler { id: hoverHandler }
 
@@ -40,11 +42,13 @@ Rectangle {
         MpcIconButton {
             iconSource: "qrc:/icons/rewind.svg"
             toolTip: qsTr("后退 30 秒")
+            visible: !root.compact
             onClicked: app.player.seekBy(-30000)
         }
         MpcIconButton {
             iconSource: "qrc:/icons/prev.svg"
             toolTip: qsTr("后退 5 秒")
+            visible: !root.compact
             onClicked: app.player.seekBy(-5000)
         }
         MpcIconButton {
@@ -61,11 +65,13 @@ Rectangle {
         MpcIconButton {
             iconSource: "qrc:/icons/next.svg"
             toolTip: qsTr("前进 5 秒")
+            visible: !root.compact
             onClicked: app.player.seekBy(5000)
         }
         MpcIconButton {
             iconSource: "qrc:/icons/forward.svg"
             toolTip: qsTr("前进 30 秒")
+            visible: !root.compact
             onClicked: app.player.seekBy(30000)
         }
 
@@ -75,7 +81,7 @@ Rectangle {
             text: Mpc.time(app.player.positionMs) + " / " + Mpc.time(app.player.durationMs)
             color: Mpc.textDim
             font.pixelSize: Mpc.fontSmallPx
-            width: 104
+            width: root.compact ? 88 : 104
             horizontalAlignment: Text.AlignLeft
         }
 
@@ -89,6 +95,7 @@ Rectangle {
         MpcSlider {
             id: volumeSlider
             Layout.preferredWidth: 92
+            visible: !root.compact
             from: 0
             to: 100
             implicitHeight: 18
@@ -104,6 +111,7 @@ Rectangle {
             color: Mpc.textDim
             font.pixelSize: Mpc.fontSmallPx
             width: 38
+            visible: !root.compact
         }
 
         Item { width: 6 }

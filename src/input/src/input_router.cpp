@@ -107,6 +107,8 @@ Key mapKey(int qtKey) {
     case Qt::Key_VolumeDown: return Key::VolumeDown;
     case Qt::Key_VolumeMute: return Key::VolumeMute;
     case Qt::Key_Menu: return Key::Menu;
+    case Qt::Key_Back: return Key::Back;
+    case Qt::Key_Forward: return Key::Forward;
     case Qt::Key_Print: return Key::PrintScreen;
     default: return Key::Unknown;
     }

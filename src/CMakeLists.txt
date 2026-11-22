@@ -134,6 +134,12 @@ qt_add_executable(cpap_app
     app/settings_store.h
 )
 
+target_include_directories(cpap_app PRIVATE platform)
+target_sources(cpap_app PRIVATE
+    platform/platform_capabilities.cpp
+    platform/platform_capabilities.h
+)
+
 target_link_libraries(cpap_app PRIVATE
     cpap_input_qt
     cpap_player
@@ -144,6 +150,18 @@ target_link_libraries(cpap_app PRIVATE
 target_compile_definitions(cpap_app PRIVATE
     CPAP_VERSION="${PROJECT_VERSION}"
 )
+
+if (ANDROID)
+    set_target_properties(cpap_app PROPERTIES
+        QT_ANDROID_PACKAGE_NAME "org.cpap.anyplayer"
+        QT_ANDROID_APP_NAME "cpAnyPlayer"
+        QT_ANDROID_VERSION_CODE 1
+        QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+        QT_ANDROID_MIN_SDK_VERSION 26
+        QT_ANDROID_TARGET_SDK_VERSION 35
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_SOURCE_DIR}/android"
+    )
+endif()
 
 if (CPAP_MPV_ENABLED)
     target_link_libraries(cpap_app PRIVATE cpap_backend_mpv)

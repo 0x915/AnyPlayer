@@ -23,6 +23,7 @@ void addGlobal(ActionMap& m) {
     m.add(ContextId::Global, key(ContextId::Global, Key::Q, mod::Ctrl, ActionId::AppQuit));
     m.add(ContextId::Global, key(ContextId::Global, Key::F4, mod::Alt, ActionId::AppQuit));
     m.add(ContextId::Global, key(ContextId::Global, Key::Escape, mod::None, ActionId::UiBack));
+    m.add(ContextId::Global, key(ContextId::Global, Key::Back, mod::None, ActionId::UiBack));
     m.add(ContextId::Global, key(ContextId::Global, Key::F11, mod::None, ActionId::AppFullscreen));
     m.add(ContextId::Global, key(ContextId::Global, Key::Enter, mod::Alt, ActionId::AppFullscreen));
     m.add(ContextId::Global, key(ContextId::Global, Key::MediaPlayPause, mod::None, ActionId::PlaybackToggle));
@@ -47,6 +48,7 @@ void addPlayer(ActionMap& m) {
     m.add(P, key(P, Key::RightBracket, mod::None, ActionId::PlaybackSpeedUp));
     m.add(P, key(P, Key::F, mod::None, ActionId::AppFullscreen));
     m.add(P, key(P, Key::Escape, mod::None, ActionId::UiBack));
+    m.add(P, key(P, Key::Back, mod::None, ActionId::UiBack));
     m.add(P, key(P, Key::F10, mod::Shift, ActionId::UiContextMenu));
     m.add(P, key(P, Key::C, mod::None, ActionId::TrackToggleSubtitle));
     m.add(P, key(P, Key::V, mod::None, ActionId::TrackNextSubtitle));
@@ -95,6 +97,7 @@ void addPlayerControlsVisible(ActionMap& m) {
 void addDialog(ActionMap& m) {
     constexpr auto C = ContextId::Dialog;
     m.add(C, key(C, Key::Escape, mod::None, ActionId::UiBack));
+    m.add(C, key(C, Key::Back, mod::None, ActionId::UiBack));
     m.add(C, key(C, Key::Enter, mod::None, ActionId::UiConfirm));
     m.add(C, key(C, Key::Tab, mod::None, ActionId::UiFocusNext));
     m.add(C, key(C, Key::Tab, mod::Shift, ActionId::UiFocusPrev));

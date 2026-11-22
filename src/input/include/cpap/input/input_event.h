@@ -48,6 +48,7 @@ enum class Key {
     LeftBracket, RightBracket, Minus, Equal, Backquote,
     MediaPlayPause, MediaStop, MediaNext, MediaPrev,
     VolumeUp, VolumeDown, VolumeMute, Menu,
+    Back, Forward,
     PrintScreen,
 };
 

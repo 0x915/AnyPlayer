@@ -13,14 +13,16 @@ ApplicationWindow {
     visible: true
     width: 1200
     height: 720
-    minimumWidth: 640
-    minimumHeight: 400
+    minimumWidth: app.windowChromeAvailable ? 640 : 0
+    minimumHeight: app.windowChromeAvailable ? 400 : 0
     color: Mpc.bg
-    flags: Qt.Window | Qt.FramelessWindowHint
+    flags: app.windowChromeAvailable ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
     title: app.player.hasMedia ? (app.player.title + " - cpAnyPlayer") : "cpAnyPlayer"
 
     property bool maximized: false
     property rect normalGeometry: Qt.rect(0, 0, 1200, 720)
+    readonly property bool windowResizable:
+        app.windowChromeAvailable && !window.maximized && !app.fullscreen
 
     function toggleMaximize() {
         if (window.maximized) {
@@ -81,7 +83,7 @@ ApplicationWindow {
             id: titleBar
             Layout.fillWidth: true
             Layout.preferredHeight: 36
-            visible: !app.fullscreen
+            visible: !app.fullscreen && app.windowChromeAvailable
             color: Mpc.face
 
             DragHandler {
@@ -203,7 +205,9 @@ ApplicationWindow {
                     }
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: qsTr("将文件拖放到此处，或点击打开文件")
+                        text: app.windowChromeAvailable
+                              ? qsTr("将文件拖放到此处，或点击打开文件")
+                              : qsTr("点击下方按钮打开文件")
                         color: Mpc.textDim
                         font.pixelSize: Mpc.fontPx
                     }
@@ -214,6 +218,7 @@ ApplicationWindow {
                     }
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
+                        visible: app.windowChromeAvailable
                         text: qsTr("右键查看更多命令")
                         color: "#6E6E6E"
                         font.pixelSize: Mpc.fontSmallPx
@@ -236,7 +241,7 @@ ApplicationWindow {
             // 右侧面板（容器）
             SidePanel {
                 id: sidePanel
-                Layout.preferredWidth: 320
+                Layout.preferredWidth: Math.min(320, parent.width * 0.75)
                 Layout.fillHeight: true
                 visible: app.sidePanelVisible && !app.fullscreen
                 onCloseRequested: app.sidePanelVisible = false
@@ -300,7 +305,7 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         width: 5
         cursorShape: Qt.SizeHorCursor
-        enabled: !window.maximized && !app.fullscreen
+        enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.LeftEdge)
     }
     MouseArea {
@@ -310,7 +315,7 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         width: 5
         cursorShape: Qt.SizeHorCursor
-        enabled: !window.maximized && !app.fullscreen
+        enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.RightEdge)
     }
     MouseArea {
@@ -320,7 +325,7 @@ ApplicationWindow {
         anchors.top: parent.top
         height: 5
         cursorShape: Qt.SizeVerCursor
-        enabled: !window.maximized && !app.fullscreen
+        enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.TopEdge)
     }
     MouseArea {
@@ -330,7 +335,7 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         height: 5
         cursorShape: Qt.SizeVerCursor
-        enabled: !window.maximized && !app.fullscreen
+        enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.BottomEdge)
     }
     MouseArea {
@@ -340,7 +345,7 @@ ApplicationWindow {
         width: 10
         height: 10
         cursorShape: Qt.SizeFDiagCursor
-        enabled: !window.maximized && !app.fullscreen
+        enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.LeftEdge | Qt.TopEdge)
     }
     MouseArea {
@@ -350,7 +355,7 @@ ApplicationWindow {
         width: 10
         height: 10
         cursorShape: Qt.SizeBDiagCursor
-        enabled: !window.maximized && !app.fullscreen
+        enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.RightEdge | Qt.TopEdge)
     }
     MouseArea {
@@ -360,7 +365,7 @@ ApplicationWindow {
         width: 10
         height: 10
         cursorShape: Qt.SizeBDiagCursor
-        enabled: !window.maximized && !app.fullscreen
+        enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.LeftEdge | Qt.BottomEdge)
     }
     MouseArea {
@@ -370,7 +375,7 @@ ApplicationWindow {
         width: 10
         height: 10
         cursorShape: Qt.SizeFDiagCursor
-        enabled: !window.maximized && !app.fullscreen
+        enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
     }
 
@@ -591,7 +596,10 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        window.restoreWindowGeometry()
+        if (app.windowChromeAvailable)
+            window.restoreWindowGeometry()
+        else
+            app.sidePanelVisible = false   // 手机首屏优先显示画面
         if (app.fullscreen)
             hideTimer.restart()
     }
