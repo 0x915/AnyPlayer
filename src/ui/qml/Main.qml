@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
+import Cpap 1.0
 import "components"
 import "dialogs"
 import "theme/MpcTheme.js" as Mpc
@@ -138,6 +139,13 @@ ApplicationWindow {
                     onClicked: window.close()
                 }
             }
+
+            // 标题栏输入槽（当前由 DragHandler/MouseArea 处理，保留给未来绑定）
+            InputScope {
+                anchors.fill: parent
+                scopeId: "titlebar"
+                capturesPointer: false
+            }
         }
 
         RowLayout {
@@ -158,6 +166,26 @@ ApplicationWindow {
 
                 VideoSurface {
                     anchors.fill: parent
+                }
+
+                // 视频区域：组件级输入作用域（默认不向父级冒泡）
+                InputScope {
+                    anchors.fill: parent
+                    scopeId: "video"
+                    capturesPointer: app.player.hasMedia
+                    capturesKeys: false
+                    propagateUnhandled: false
+                    bindings: [
+                        { trigger: "Primary",    action: "Playback.Toggle" },
+                        { trigger: "DoubleTap",  action: "App.Fullscreen" },
+                        { trigger: "Secondary",  action: "Ui.ContextMenu" },
+                        { trigger: "LongPress",  action: "Ui.ContextMenu" },
+                        { trigger: "WheelUp",    action: "Playback.VolumeUp" },
+                        { trigger: "WheelDown",  action: "Playback.VolumeDown" }
+                    ]
+                    onTriggered: function (action, trigger, pos) {
+                        app.triggerAction(action, pos)
+                    }
                 }
 
                 // 无媒体时的提示（原生窗口此时隐藏）
@@ -203,15 +231,6 @@ ApplicationWindow {
                             app.openUrl(drop.urls[0])
                     }
                 }
-
-                function syncVideoRect() {
-                    const p = mapToItem(null, 0, 0)
-                    app.updateVideoGeometry(p.x, p.y, width, height)
-                }
-
-                onWidthChanged: syncVideoRect()
-                onHeightChanged: syncVideoRect()
-                Component.onCompleted: syncVideoRect()
             }
 
             // 右侧面板（容器）
@@ -254,6 +273,13 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
+            }
+
+            // 进度条输入槽（滑块自身处理；未来可在这里绑定滚轮/右键）
+            InputScope {
+                anchors.fill: parent
+                scopeId: "seekbar"
+                capturesPointer: false
             }
         }
 

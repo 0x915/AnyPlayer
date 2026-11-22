@@ -76,6 +76,46 @@ UI 用它决定 **提示什么、多大点击区域**，**不决定功能是否�
 | 最后输入变为触摸 | 隐藏焦点环，隐藏 hover 类提示 |
 | 所有指针设备移除 | 不隐藏任何功能，只改变提示文案 |
 
+### 2.3 组件级输入作用域（InputScope）
+
+**默认规则：组件消费自己的输入，不向父级/窗口冒泡。**
+
+```qml
+InputScope {
+    anchors.fill: parent
+    scopeId: "video"
+    capturesPointer: app.player.hasMedia
+    capturesKeys: false
+    propagateUnhandled: false          // 默认 false
+    bindings: [
+        { trigger: "Primary",   action: "Playback.Toggle" },
+        { trigger: "DoubleTap", action: "App.Fullscreen" },
+        { trigger: "Secondary", action: "Ui.ContextMenu" },
+        { trigger: "WheelUp",   action: "Playback.VolumeUp" }
+    ]
+    onTriggered: (action, trigger, pos) => app.triggerAction(action, pos)
+}
+```
+
+| 作用域 | capturesPointer | capturesKeys | 默认绑定 |
+|---|---|---|---|
+| `video` | `hasMedia` | false | 单击 / 双击 / 右键 / 长按 / 滚轮 |
+| `titlebar` | false | false | 槽位（拖动/双击由 QML 处理） |
+| `toolbar` | false | false | 槽位（按钮自行处理） |
+| `seekbar` | false | false | 槽位（滑块自行处理） |
+| `sidepanel` | false | false | 槽位（内容自行处理） |
+| 菜单 / 对话框 | 独立窗口 | — | 自身处理 |
+
+规则：
+1. 指针按下时取**场景坐标下最上层**的 `InputScope`；
+2. `capturesPointer=true` → 该组件拥有事件，命中绑定则发 `triggered`，未命中且
+   `propagateUnhandled=false` 时**消费但不冒泡**；
+3. `capturesPointer=false` 或未命中任何作用域 → 事件交给 QML 控件，
+   **不进入全局动作表**；
+4. 全局 ActionMap 只保留键盘/手柄；文本输入仍最高优先；
+5. 未来给组件加行为，只需在 `InputScope.bindings` 里加一条
+   `{ trigger, action }`，或在 `onTriggered` 里接自定义回调。
+
 ## 3. 手势合成
 
 **手势识别是框架/交互层的职责，三个平台共用一份实现。**

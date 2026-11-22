@@ -11,16 +11,6 @@ Binding key(ContextId ctx, Key k, Modifiers mods, ActionId a) {
     return Binding{KeyTrigger{k, mods, 0}, a};
 }
 
-Binding pointer(ContextId ctx, PointerButton b, uint8_t taps, ActionId a) {
-    (void)ctx;
-    return Binding{PointerTrigger{b, taps}, a};
-}
-
-Binding wheel(ContextId ctx, int dir, ActionId a) {
-    (void)ctx;
-    return Binding{WheelTrigger{dir}, a};
-}
-
 Binding pad(ContextId ctx, GamepadButton b, ActionId a) {
     (void)ctx;
     return Binding{GamepadTrigger{b}, a};
@@ -61,12 +51,6 @@ void addPlayer(ActionMap& m) {
     m.add(P, key(P, Key::C, mod::None, ActionId::TrackToggleSubtitle));
     m.add(P, key(P, Key::V, mod::None, ActionId::TrackNextSubtitle));
     m.add(P, key(P, Key::B, mod::None, ActionId::TrackNextAudio));
-
-    m.add(P, pointer(P, PointerButton::Secondary, 1, ActionId::UiContextMenu));
-    m.add(P, pointer(P, PointerButton::Primary, 1, ActionId::PlaybackToggle));
-    m.add(P, pointer(P, PointerButton::Primary, 2, ActionId::AppFullscreen));
-    m.add(P, wheel(P, +1, ActionId::PlaybackVolumeUp));
-    m.add(P, wheel(P, -1, ActionId::PlaybackVolumeDown));
 }
 
 void addPlayerControlsHidden(ActionMap& m) {

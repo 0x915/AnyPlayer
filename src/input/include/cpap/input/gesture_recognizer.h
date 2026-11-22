@@ -21,6 +21,12 @@ public:
 
     void setEmit(Emit callback) { emit_ = std::move(callback); }
 
+    /// 鼠标双击窗口（通常取系统双击间隔 + 余量）；触摸用固定 300ms。
+    void setMouseDoubleClickMs(uint32_t ms) { mouseDoubleClickMs_ = ms; }
+
+    /// 取消尚未派发的单击（例如右键菜单打开时）。
+    void cancelPendingTap() { hasPendingTap_ = false; }
+
     /// 喂入原始指针事件（Mouse/Touch/Pen）。
     void feed(const InputEvent& event);
 
@@ -55,6 +61,7 @@ private:
     bool hasPendingTap_ = false;
     InputEvent pendingTap_{};
     uint64_t pendingTapMs_ = 0;
+    uint32_t mouseDoubleClickMs_ = 400;
 
     bool hasLastSecondary_ = false;
     uint64_t lastSecondaryMs_ = 0;

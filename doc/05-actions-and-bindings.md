@@ -118,6 +118,10 @@ PlayerService（播放控制） | UiActionBus（界面） | Shortcut（快捷键
 
 ### 5.2 Player
 
+> **指针绑定不在全局 ActionMap 中**：单击/双击/右键/长按/滚轮定义在
+> `InputScope(scopeId="video")` 的 `bindings` 里（见 [02](02-interaction-model.md) §2.3）。
+> 下表是视频作用域的默认绑定；全局 ActionMap 只保留键盘与手柄。
+
 | 触发 | 动作 | 备注 |
 |---|---|---|
 | `Space` / `K` | `PlaybackToggle` | |

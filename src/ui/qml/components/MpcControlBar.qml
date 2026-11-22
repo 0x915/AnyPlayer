@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Cpap 1.0
 import "../theme/MpcTheme.js" as Mpc
 
 // 现代 MPC-HC 底部工具栏
@@ -124,5 +125,12 @@ Rectangle {
             toolTip: qsTr("选项（Ctrl+,）")
             onClicked: app.requestOptions()
         }
+    }
+
+    // 工具栏输入槽（按钮自行处理；未来可绑定滚轮/右键）
+    InputScope {
+        anchors.fill: parent
+        scopeId: "toolbar"
+        capturesPointer: false
     }
 }

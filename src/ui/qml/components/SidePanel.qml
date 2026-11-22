@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Cpap 1.0
 import "../components"
 import "../theme/MpcTheme.js" as Mpc
 
@@ -68,5 +69,12 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
         }
+    }
+
+    // 侧栏输入槽（内容自行处理；未来可绑定列表滚动/右键菜单）
+    InputScope {
+        anchors.fill: parent
+        scopeId: "sidepanel"
+        capturesPointer: false
     }
 }

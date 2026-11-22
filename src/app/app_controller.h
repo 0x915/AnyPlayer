@@ -82,7 +82,6 @@ public slots:
     void openContextMenu();
     void closeContextMenu();
     void showToast(const QString& text);
-    void setVideoRect(qreal x, qreal y, qreal w, qreal h);
     void setTextInputActive(bool active);
     void setDialogOpen(bool open);
     void setControlsVisible(bool visible);
@@ -92,8 +91,8 @@ public slots:
     void requestOptions();
     void requestOptionsAt(int page);
 
-    /// 由 QML 的视频槽位在尺寸变化时调用
-    Q_INVOKABLE void updateVideoGeometry(qreal x, qreal y, qreal w, qreal h);
+    /// 由组件级 InputScope 命中绑定后调用
+    Q_INVOKABLE void triggerAction(const QString& action, QPointF scenePos);
 
     /// 应用字幕字号/可见性（设置对话框调用）
     Q_INVOKABLE void applySubtitleStyle(int fontSize, bool visible);

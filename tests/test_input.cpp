@@ -104,39 +104,22 @@ void testGlobalEscape() {
     CHECK(map.match(keyEvent(Key::Escape), ctx) == ActionId::UiBack);
 }
 
-void testWheelAndPointer() {
+void testPlayerKeys() {
     ActionMap map = ActionMap::createDefault();
     ContextStack ctx;
     ctx.push(ContextId::Player);
 
-    InputEvent wheel;
-    wheel.device = DeviceClass::Mouse;
-    wheel.phase = InputPhase::Scroll;
-    wheel.scrollY = 1.0f;
-    CHECK(map.match(wheel, ctx) == ActionId::PlaybackVolumeUp);
+    CHECK(map.match(keyEvent(Key::Space), ctx) == ActionId::PlaybackToggle);
+    CHECK(map.match(keyEvent(Key::Left), ctx) == ActionId::PlaybackSeekBackSmall);
+    CHECK(map.match(keyEvent(Key::Right, mod::Ctrl), ctx) == ActionId::PlaybackSeekFwdLarge);
+    CHECK(map.match(keyEvent(Key::Escape), ctx) == ActionId::UiBack);
 
-    wheel.scrollY = -1.0f;
-    CHECK(map.match(wheel, ctx) == ActionId::PlaybackVolumeDown);
-
-    InputEvent secondary;
-    secondary.device = DeviceClass::Touch;
-    secondary.phase = InputPhase::Press;
-    secondary.button = PointerButton::Secondary;
-    CHECK(map.match(secondary, ctx) == ActionId::UiContextMenu);
-
-    InputEvent doubleTap;
-    doubleTap.device = DeviceClass::Mouse;
-    doubleTap.phase = InputPhase::Press;
-    doubleTap.button = PointerButton::Primary;
-    doubleTap.tapCount = 2;
-    CHECK(map.match(doubleTap, ctx) == ActionId::AppFullscreen);
-
-    InputEvent singleTap;
-    singleTap.device = DeviceClass::Mouse;
-    singleTap.phase = InputPhase::Press;
-    singleTap.button = PointerButton::Primary;
-    singleTap.tapCount = 1;
-    CHECK(map.match(singleTap, ctx) == ActionId::PlaybackToggle);
+    InputEvent pad;
+    pad.device = DeviceClass::Gamepad;
+    pad.phase = InputPhase::Press;
+    pad.gamepadButton = GamepadButton::South;
+    ctx.push(ContextId::PlayerControlsHidden);
+    CHECK(map.match(pad, ctx) == ActionId::PlaybackToggle);
 }
 
 void testLongPressSynthesis() {
@@ -223,6 +206,7 @@ void testDoubleTap() {
 void testSingleTapDelayed() {
     std::vector<InputEvent> emitted;
     GestureRecognizer recognizer;
+    recognizer.setMouseDoubleClickMs(300);
     recognizer.setEmit([&](const InputEvent& e) { emitted.push_back(e); });
 
     InputEvent press;
@@ -268,6 +252,59 @@ void testMouseLongPressDoesNotOpenMenu() {
     CHECK(emitted.empty());
 }
 
+void testMouseDoubleClickWindow() {
+    std::vector<InputEvent> emitted;
+    GestureRecognizer recognizer;
+    recognizer.setMouseDoubleClickMs(560);
+    recognizer.setEmit([&](const InputEvent& e) { emitted.push_back(e); });
+
+    auto tap = [&](uint64_t t) {
+        InputEvent press;
+        press.device = DeviceClass::Mouse;
+        press.phase = InputPhase::Press;
+        press.button = PointerButton::Primary;
+        press.x = 30;
+        press.y = 30;
+        press.timeMs = t;
+        recognizer.feed(press);
+        InputEvent release = press;
+        release.phase = InputPhase::Release;
+        release.timeMs = t + 40;
+        recognizer.feed(release);
+    };
+
+    tap(1000);
+    recognizer.poll(1300);      // 560ms 窗口内，不应提前发出单击
+    CHECK(emitted.empty());
+
+    tap(1400);                  // 400ms 后：双击
+    CHECK(emitted.size() == 1);
+    if (!emitted.empty()) CHECK(emitted[0].tapCount == 2);
+}
+
+void testCancelPendingTap() {
+    std::vector<InputEvent> emitted;
+    GestureRecognizer recognizer;
+    recognizer.setEmit([&](const InputEvent& e) { emitted.push_back(e); });
+
+    InputEvent press;
+    press.device = DeviceClass::Mouse;
+    press.phase = InputPhase::Press;
+    press.button = PointerButton::Primary;
+    press.x = 5;
+    press.y = 5;
+    press.timeMs = 0;
+    recognizer.feed(press);
+    InputEvent release = press;
+    release.phase = InputPhase::Release;
+    release.timeMs = 30;
+    recognizer.feed(release);
+
+    recognizer.cancelPendingTap();
+    recognizer.poll(2000);
+    CHECK(emitted.empty());
+}
+
 void testClamps() {
     CHECK(clampPosition(-5, 1000) == 0);
     CHECK(clampPosition(1500, 1000) == 1000);
@@ -294,12 +331,14 @@ int main() {
     testTextInputSwallow();
     testContextPriority();
     testGlobalEscape();
-    testWheelAndPointer();
+    testPlayerKeys();
     testLongPressSynthesis();
     testLongPressCancelledByMove();
     testDoubleTap();
     testSingleTapDelayed();
     testMouseLongPressDoesNotOpenMenu();
+    testMouseDoubleClickWindow();
+    testCancelPendingTap();
     testClamps();
     testStateEquality();
 

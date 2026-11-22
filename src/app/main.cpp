@@ -4,6 +4,7 @@
 #include "cpap/backend/null/null_player.h"
 #include "cpap/backend/null/null_video_presenter.h"
 #include "cpap/input/input_router.h"
+#include "cpap/input/input_scope.h"
 #include "cpap/player/player_service.h"
 
 #ifdef CPAP_WITH_MPV
@@ -104,6 +105,7 @@ int main(int argc, char** argv) {
                                                     QStringLiteral("由 main 提供"));
     qmlRegisterUncreatableType<cpap::SettingsStore>("Cpap", 1, 0, "SettingsStore",
                                                     QStringLiteral("由 AppController 提供"));
+    qmlRegisterType<cpap::InputScope>("Cpap", 1, 0, "InputScope");
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("app"), &controller);

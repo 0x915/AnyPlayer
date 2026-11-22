@@ -72,8 +72,10 @@ void GestureRecognizer::feed(const InputEvent& event) {
             tap.button = PointerButton::Primary;
             tap.tapCount = 1;
 
+            const uint32_t doubleMs = (device_ == DeviceClass::Mouse)
+                ? mouseDoubleClickMs_ : kDoubleTapMs;
             const bool isDouble = hasPendingTap_
-                && (event.timeMs - pendingTapMs_) <= kDoubleTapMs
+                && (event.timeMs - pendingTapMs_) <= doubleMs
                 && distance(pendingTap_.x, pendingTap_.y, event.x, event.y)
                        <= kDoubleTapDistanceDp;
 
@@ -109,12 +111,16 @@ void GestureRecognizer::feed(const InputEvent& event) {
 }
 
 void GestureRecognizer::poll(uint64_t nowMs) {
-    // 延迟派发单击
-    if (hasPendingTap_ && nowMs - pendingTapMs_ >= kDoubleTapMs) {
-        InputEvent tap = pendingTap_;
-        tap.timeMs = pendingTapMs_;
-        hasPendingTap_ = false;
-        emitEvent(tap);
+    // 延迟派发单击（鼠标使用系统双击间隔，触摸使用 300ms）
+    if (hasPendingTap_) {
+        const uint32_t doubleMs = (pendingTap_.device == DeviceClass::Mouse)
+            ? mouseDoubleClickMs_ : kDoubleTapMs;
+        if (nowMs - pendingTapMs_ >= doubleMs) {
+            InputEvent tap = pendingTap_;
+            tap.timeMs = pendingTapMs_;
+            hasPendingTap_ = false;
+            emitEvent(tap);
+        }
     }
 
     // 长按只对触摸/笔生效

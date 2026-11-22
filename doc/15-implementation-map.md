@@ -8,6 +8,7 @@
 |---|---|---|---|
 | [02](02-interaction-model.md) §2 | `InputEvent` | `src/input/include/cpap/input/input_event.h` | ✅ |
 | [02](02-interaction-model.md) §2.1 | `DeviceProfile` | 同上 | ✅ |
+| [02](02-interaction-model.md) §2.3 | 组件级输入作用域 | `input_scope.h/.cpp`、各组件 `InputScope` | ✅ |
 | [02](02-interaction-model.md) §3 | 手势阈值 + 单击延迟 | `gesture_recognizer.h/.cpp` | ✅ |
 | [03](03-input-adapters.md) §2 | Qt 适配 | `src/input/src/input_router.cpp` | ✅ |
 | [03](03-input-adapters.md) §3.2 | SDL3 手柄 | `src/input/sdl3/` | ✅（可选编译） |
@@ -41,6 +42,7 @@
 |---|---|---|
 | 业务代码无平台判断 | `scripts/check-no-platform.ps1` | ✅ |
 | 输入契约单测 | `tests/test_input.cpp`（14 组） | ✅ |
+| 组件输入作用域测试 | `tests/test_input_scope.cpp`（7 组，offscreen） | ✅ |
 | QML 语法 | `qmllint` + `.qmllint.ini` | ✅ |
 | 状态去重 | `PlayerService::pushStatus` | ✅ |
 | 手势：鼠标长按不开菜单 | `testMouseLongPressDoesNotOpenMenu` | ✅ |

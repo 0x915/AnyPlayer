@@ -19,7 +19,9 @@ cpap_set_warnings(cpap_input_core)
 # ---- input_qt：Qt 事件适配与派发 ----
 add_library(cpap_input_qt STATIC
     input/src/input_router.cpp
+    input/src/input_scope.cpp
     input/include/cpap/input/input_router.h
+    input/include/cpap/input/input_scope.h
 )
 target_link_libraries(cpap_input_qt PUBLIC cpap_input_core Qt6::Core Qt6::Gui Qt6::Quick)
 cpap_set_warnings(cpap_input_qt)

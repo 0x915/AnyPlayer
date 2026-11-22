@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "cpap/input/input_router.h"
 
+#include "cpap/input/input_scope.h"
+
 #include <QDateTime>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QInputDevice>
 #include <QInputEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QQuickWindow>
+#include <QStyleHints>
 #include <QTimer>
 #include <QTouchEvent>
 #include <QWheelEvent>
+
+#include <cmath>
 
 namespace cpap {
 
@@ -157,12 +163,35 @@ InputRouter::InputRouter(QObject* parent) : QObject(parent) {
     contexts_.reset();
 
     gestures_.setEmit([this](const InputEvent& event) {
-        if (!videoRect_.isEmpty()) {
-            const QPointF p(event.x, event.y);
-            if (!videoRect_.contains(p)) return;
+        InputScope* scope = gestureScope_.data();
+        if (!scope) return;
+
+        QString trigger;
+        if (event.button == PointerButton::Secondary) {
+            trigger = (event.device == DeviceClass::Touch || event.device == DeviceClass::Pen)
+                ? QStringLiteral("LongPress")
+                : QStringLiteral("Secondary");
+            if (scope->actionFor(trigger).isEmpty())
+                trigger = QStringLiteral("Secondary");
+        } else if (event.tapCount >= 2) {
+            trigger = QStringLiteral("DoubleTap");
+        } else {
+            trigger = QStringLiteral("Primary");
         }
-        dispatch(event);
+
+        const QString action = scope->actionFor(trigger);
+        if (!action.isEmpty())
+            emit scope->triggered(action, trigger, QPointF(event.x, event.y));
+
+        // 主键的单击/双击已经派发，作用域结束；长按的 Secondary 在释放后再清
+        if (event.button == PointerButton::Primary)
+            gestureScope_ = nullptr;
     });
+
+    if (auto* hints = QGuiApplication::styleHints()) {
+        gestures_.setMouseDoubleClickMs(
+            static_cast<uint32_t>(hints->mouseDoubleClickInterval()) + 60);
+    }
 
     gestureTimer_ = new QTimer(this);
     gestureTimer_->setInterval(16);
@@ -186,12 +215,8 @@ void InputRouter::setActionMap(ActionMap map) {
     map_ = std::move(map);
 }
 
-void InputRouter::setVideoRect(const QRectF& rect) {
-    videoRect_ = rect;
-}
-
-void InputRouter::feedPointer(const InputEvent& event, bool insideVideo) {
-    if (!insideVideo) return;
+void InputRouter::feedPointer(const InputEvent& event, bool insideScope) {
+    if (!insideScope) return;
     gestures_.feed(event);
 }
 
@@ -270,6 +295,15 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
             return false;
         }
 
+        // 组件级键盘槽：焦点所在组件声明 capturesKeys 时，优先由该组件消费
+        if (ev.phase == InputPhase::Press && window_) {
+            InputScope* keyScope = InputScope::forItem(window_->activeFocusItem());
+            if (keyScope && keyScope->capturesKeys()) {
+                // 预留：Key:<...> 绑定在这里解析；当前没有组件启用
+                return !keyScope->propagateUnhandled();
+            }
+        }
+
         if (ev.phase == InputPhase::Press) {
             const auto action = map_.match(ev, contexts_);
             if (action) {
@@ -303,16 +337,37 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         updateProfileFor(ev);
         emit pointerMoved(ev.x, ev.y);
 
-        const bool insideVideo = videoRect_.contains(mouse->position());
-        feedPointer(ev, insideVideo);
-
-        if (ev.phase == InputPhase::Press) {
-            const auto action = map_.match(ev, contexts_);
-            if (action) {
-                emitAction(*action);
+        // 释放：如果当前有一个组件级手势在进行，交给手势层收尾
+        if (ev.phase == InputPhase::Release) {
+            if (gestureScope_ && ev.button == PointerButton::Primary) {
+                feedPointer(ev, true);
                 return true;
             }
+            return false;
         }
+
+        // 指针按下：由命中的组件作用域决定是否消费，默认不向父级冒泡
+        InputScope* scope = InputScope::topmostAt(mouse->position());
+        if (!scope || !scope->capturesPointer())
+            return false;   // 没有组件声明接管 → 交给 QML 控件自己处理
+
+        if (ev.button == PointerButton::Secondary) {
+            gestures_.cancelPendingTap();
+            const QString action = scope->actionFor(QStringLiteral("Secondary"));
+            if (!action.isEmpty()) {
+                emit scope->triggered(action, QStringLiteral("Secondary"),
+                                      mouse->position());
+                return true;
+            }
+            return !scope->propagateUnhandled();
+        }
+
+        if (mouse->button() == Qt::LeftButton) {
+            gestureScope_ = scope;
+            feedPointer(ev, true);
+            return true;    // 组件拥有这次按下
+        }
+
         return false;
     }
     case QEvent::MouseMove: {
@@ -326,7 +381,8 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         ev.timeMs = stamp(event);
         updateProfileFor(ev);
         emit pointerMoved(ev.x, ev.y);
-        feedPointer(ev, videoRect_.contains(mouse->position()));
+        if (gestureScope_)
+            gestures_.feed(ev);
         return false;
     }
     case QEvent::Wheel: {
@@ -345,20 +401,37 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         ev.timeMs = stamp(event);
         updateProfileFor(ev);
 
-        if (!videoRect_.contains(wheel->position())) return false;
+        InputScope* scope = InputScope::topmostAt(wheel->position());
+        if (!scope || !scope->capturesPointer()) return false;
 
-        const auto action = map_.match(ev, contexts_);
-        if (action) {
-            emitAction(*action);
+        QString trigger;
+        if (std::abs(ev.scrollY) >= std::abs(ev.scrollX)) {
+            trigger = ev.scrollY > 0 ? QStringLiteral("WheelUp") : QStringLiteral("WheelDown");
+        } else {
+            trigger = ev.scrollX > 0 ? QStringLiteral("WheelRight") : QStringLiteral("WheelLeft");
+        }
+
+        const QString action = scope->actionFor(trigger);
+        if (!action.isEmpty()) {
+            emit scope->triggered(action, trigger, wheel->position());
             return true;
         }
-        return false;
+        return !scope->propagateUnhandled();
     }
     case QEvent::TouchBegin:
     case QEvent::TouchUpdate:
     case QEvent::TouchEnd:
     case QEvent::TouchCancel: {
         auto* touch = static_cast<QTouchEvent*>(event);
+
+        if (event->type() == QEvent::TouchBegin) {
+            if (touch->points().isEmpty()) return false;
+            InputScope* scope = InputScope::topmostAt(touch->points().first().position());
+            if (!scope || !scope->capturesPointer()) return false;
+            gestureScope_ = scope;
+        }
+        if (!gestureScope_) return false;
+
         for (const QEventPoint& point : touch->points()) {
             InputEvent ev;
             ev.device = DeviceClass::Touch;
@@ -381,12 +454,13 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
             updateProfileFor(ev);
             if (ev.phase == InputPhase::Press || ev.phase == InputPhase::Move)
                 emit pointerMoved(ev.x, ev.y);
-            feedPointer(ev, videoRect_.contains(QPointF(ev.x, ev.y)));
+            gestures_.feed(ev);
         }
         if (event->type() == QEvent::TouchCancel) {
             gestures_.reset();
+            gestureScope_ = nullptr;
         }
-        return false;
+        return true;
     }
     default:
         break;

@@ -416,14 +416,6 @@ void AppController::showToast(const QString& text) {
     });
 }
 
-void AppController::setVideoRect(qreal x, qreal y, qreal w, qreal h) {
-    updateVideoGeometry(x, y, w, h);
-}
-
-void AppController::updateVideoGeometry(qreal x, qreal y, qreal w, qreal h) {
-    if (router_) router_->setVideoRect(QRectF(x, y, w, h));
-}
-
 void AppController::setTextInputActive(bool active) {
     if (!router_) return;
     if (active) {
@@ -460,6 +452,21 @@ void AppController::requestOptions() {
 
 void AppController::requestOptionsAt(int page) {
     emit optionsRequested(page);
+}
+
+void AppController::triggerAction(const QString& action, QPointF scenePos) {
+    pointerPos_ = scenePos;
+    emit pointerPosChanged();
+    qInfo() << "[cpap] component action" << action << scenePos;
+
+    for (int i = 0; i <= static_cast<int>(ActionId::UiFocusDown); ++i) {
+        const auto id = static_cast<ActionId>(i);
+        if (action == QString::fromLatin1(toString(id))) {
+            handleAction(id);
+            return;
+        }
+    }
+    qWarning() << "[cpap] unknown component action" << action;
 }
 
 void AppController::back() {

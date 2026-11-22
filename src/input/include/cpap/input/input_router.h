@@ -10,12 +10,14 @@
 
 #include <QObject>
 #include <QPointF>
-#include <QRectF>
+#include <QPointer>
 
 class QQuickWindow;
 class QTimer;
 
 namespace cpap {
+
+class InputScope;
 
 /// Qt 事件 → 归一化输入 → 手势 → ActionMap。
 /// 这里只做归一化与派发，不含任何平台判断。
@@ -32,10 +34,6 @@ public:
     const ContextStack& contexts() const { return contexts_; }
 
     const DeviceProfile& profile() const { return profile_; }
-
-    /// 视频区域（窗口坐标），只有落在其中的指针事件才进行手势合成。
-    void setVideoRect(const QRectF& rect);
-    QRectF videoRect() const { return videoRect_; }
 
     /// 由平台手柄适配器回调。
     void onGamepadEvent(const GamepadEvent& event) override;
@@ -62,7 +60,7 @@ private:
     ContextStack contexts_;
     GestureRecognizer gestures_;
     DeviceProfile profile_{};
-    QRectF videoRect_;
+    QPointer<InputScope> gestureScope_;
     QQuickWindow* window_ = nullptr;
     QTimer* gestureTimer_ = nullptr;
 };
