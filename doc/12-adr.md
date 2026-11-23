@@ -507,10 +507,12 @@ Vulkan 是 libplacebo 的一等后端，可以统一三平台的着色器与后�
 **后果**
 - Windows 上 Vulkan 与 D3D11 均输出 `pq|bt.2020` / `hdr10`，硬解分别为
   `nvdec` 与 `d3d11va`；
-- Android 官方预编译 mpv-android **未编译 `androidvk`**，需要自行构建
-  libmpv（Vulkan + shaderc）并接入 SurfaceView；
-- Android 的 Vulkan 渲染目前无法使用零拷贝 MediaCodec（HW+），只能
-  `mediacodec-copy` 或软解，性能需真机评估；
+- Android 官方预编译 mpv-android 没有 `androidvk`；已用 mpv-android PR #596
+  自建 libmpv **v0.41.0**（`vulkan >= 1.3.238`），NDK r29 + shaderc；
+- 在 MuMu（Android 12 / 翻译层 GLES 3.2）上 `gpu-context=androidvk` 已跑通，
+  SDR 输出与 `mediacodec` 零拷贝均正常；
+- HDR10 在 Vulkan 路径下仍待复测（GLES 路径已验证 `yuv420p10` / `outHdr hdr10`）；
+- 中低端设备可能只有 Vulkan 1.2，需要运行时检测并回退 GLES；
 - 在不支持 HDR 的显示设备上，HDR 直通会呈现发灰/发白，这是预期现象。
 
 **被否**

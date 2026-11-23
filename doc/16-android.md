@@ -16,7 +16,7 @@
 | 音频输出 | ✅ | `AO: [aaudio]`（audiotrack 因无 JVM 注册失败后回退） |
 | 硬件解码 | ✅ | `--android-surface` 下为 `mediacodec`（零拷贝，直接写 Surface） |
 | HDR10 直通 | ⚠️ | `yuv420p10` + `outHdr hdr10` 已验证；显示器无 HDR 能力（预期发灰） |
-| Vulkan 输出 | ⏳ | 预编译 libmpv 未包含 `androidvk`，Linux 构建机正在自建 |
+| Vulkan 输出 | ✅ | 自建 libmpv（v0.41.0 + androidvk）；SDR 已验证，HDR 待复测 |
 
 ## 2. 工具链（全部 zip，无安装器）
 
@@ -79,14 +79,23 @@ adb shell am start -n org.cpap.anyplayer/org.qtproject.qt.android.bindings.QtAct
 
 已验证（Android 12 / Adreno 740 翻译层）：
 
-| 项 | 结果 |
-|---|---|
-| Surface 创建 | 2560×1600 |
-| VO | `[gpu-next] 1280x720 mediacodec` |
-| 硬解 | `mediacodec`（零拷贝） |
-| HDR10 | `yuv420p10` + `srcHdr hdr10` / `outHdr hdr10` |
-| 显示 | `mSupportedHdrTypes=[]`（无 HDR，预期发灰） |
-| 音频 | `audiotrack`（注册 JavaVM 后） |
+| 项 | GLES (`--android-surface`) | Vulkan (`--android-vk`) |
+|---|---|---|
+| Surface 创建 | 2560×1600 | 2560×1600 |
+| GPU 上下文 | `android` | `androidvk` ✅ |
+| VO | `[gpu-next] 1280x720 mediacodec` | `[gpu-next] 1280x720 mediacodec` |
+| 硬解 | `mediacodec`（零拷贝） | `mediacodec`（零拷贝） |
+| HDR10 | `yuv420p10` + `outHdr hdr10` | 待复测 |
+| 音频 | `audiotrack` | `audiotrack` |
+
+Vulkan 日志（SDR 样本）：
+
+```
+[cpap] mpv GPU backend: vulkan (androidvk)
+[cpap] vo "gpu-next"
+[cpap] hwdec "mediacodec"
+[mpv/info] VO: [gpu-next] 1280x720 mediacodec
+```
 
 要点：
 
@@ -133,17 +142,43 @@ adb shell am start -n org.cpap.anyplayer/org.qtproject.qt.android.bindings.QtAct
 3. 音频焦点与后台播放；
 4. Android 手柄（`InputDevice`）适配。
 
-### 7.1 Vulkan 路线（阻塞项）
+### 7.1 Vulkan 路线
 
-mpv 上游已提供 `gpu-context=androidvk`（`VK_KHR_android_surface`），但：
+mpv 上游已提供 `gpu-context=androidvk`（`VK_KHR_android_surface`），官方
+mpv-android 预编译**没有**编译该后端，因此需要自建 libmpv。已验证的构建方式：
 
-- **官方预编译 mpv-android 没有编译 `androidvk`**（`libmpv.so` 中不存在该字符串）；
-- 需要自建 libmpv：`-Dvulkan=enabled` + shaderc/libplacebo Vulkan，
-  再配合 `--wid=<Surface>`；
-- 构建脚本（mpv-android PR #596）面向 Linux/Docker，本机没有 WSL 发行版；
-- 维护者确认 Vulkan 渲染 **不支持零拷贝 MediaCodec（HW+）**，
-  只能 `mediacodec-copy` 或软解；
-- 中低端设备可能只有 Vulkan 1.2，需运行时检测并回退 GLES。
+```bash
+# Ubuntu 22.04 / 4 核 / 8 GB
+apt-get install -y build-essential git cmake ninja-build pkg-config \
+    nasm python3-pip openjdk-17-jdk-headless
+python3 -m pip install 'meson>=1.6.1'      # Ubuntu 自带 0.61 太旧
 
-因此 Android Vulkan 需要先解决构建环境（WSL2 Ubuntu / Linux CI），
-再新增 `SurfaceView` + JNI 的 Presenter。Windows 的 Vulkan 路径已可用。
+git clone https://github.com/mpv-android/mpv-android
+cd mpv-android && git fetch origin pull/596/head:pr596 && git checkout pr596
+cd buildscripts && ./download.sh           # SDK + NDK r29 + 依赖源码
+
+# 关键：mpv master 已要求 Vulkan >= 1.4.309，而 NDK r29 是 1.3.275
+git -C deps/mpv fetch --depth 1 origin tag v0.41.0
+git -C deps/mpv checkout v0.41.0           # 要求 >= 1.3.238，且含 androidvk
+rm -rf deps/mpv/_build-x64 deps/*/_build-x64   # 换过 meson 版本必须清缓存
+
+./buildall.sh --arch x86_64 mpv
+# 产物：prefix/x86_64/lib/libmpv.so（NEEDED 含 libvulkan.so）
+```
+
+产物打包：
+
+```bash
+prefix/x86_64/lib/{libmpv,libav*,libsw*}.so
+sdk/android-ndk-r29/.../x86_64-linux-android/libc++_shared.so
+prefix/x86_64/include/mpv/*.h
+```
+
+放到 `third_party/mpv/android/x86_64/lib` 与 `.../include/mpv` 后重新构建 APK；
+`scripts/build-android.ps1` 仍会在 gradle 打包前替换 `libc++_shared.so`。
+
+注意：
+
+- Vulkan 渲染**不支持**零拷贝 MediaCodec（HW+），只能 `mediacodec-copy` 或软解；
+- 中低端设备可能只有 Vulkan 1.2，需要运行时检测并回退 GLES；
+- MuMu 的 GPU 是翻译层，Vulkan 结果仅用于功能验证，不代表真机性能。
