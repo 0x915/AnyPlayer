@@ -160,6 +160,8 @@ if (ANDROID)
     target_sources(cpap_app PRIVATE
         platform/android_jni.cpp
         platform/android_jni.h
+        platform/android_content_uri.cpp
+        platform/android_content_uri.h
         platform/android_video_surface.cpp
         platform/android_video_surface.h
         platform/android_vulkan.cpp

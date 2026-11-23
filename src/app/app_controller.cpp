@@ -173,6 +173,15 @@ void AppController::openUrl(const QUrl& url) {
     saveResumePosition();
     currentUrl_ = url.toString();
 
+    int handle = -1;
+    const QString target = resolvePlayableUrl(url, &handle);
+    if (target.isEmpty()) {
+        showToast(tr("无法读取该文件（权限或格式）"));
+        return;
+    }
+    if (contentHandle_ >= 0) closePlayableHandle(contentHandle_);
+    contentHandle_ = handle;
+
     const bool remember = settings_->get(QStringLiteral("playback/rememberPosition"), true).toBool();
     pendingResumeMs_ = remember
         ? settings_->get(resumeKey(currentUrl_), 0).toLongLong()
@@ -183,9 +192,12 @@ void AppController::openUrl(const QUrl& url) {
     player_->setSubtitleFontSize(settings_->get(QStringLiteral("subtitles/fontSize"), 55).toInt());
     player_->setSubtitleVisible(settings_->get(QStringLiteral("subtitles/visible"), true).toBool());
 
-    qInfo() << "[cpap] open" << url.toString() << "backend=" << player_->backendName()
+    qInfo() << "[cpap] open" << url.toString() << "->" << target
+            << "backend=" << player_->backendName()
             << "resume=" << pendingResumeMs_;
-    player_->open(url);
+    const QUrl playUrl = target.contains(QStringLiteral("://"))
+        ? QUrl(target) : QUrl::fromLocalFile(target);
+    player_->open(playUrl);
     showControls();
 }
 
@@ -453,6 +465,10 @@ void AppController::setDialogOpen(bool open) {
 }
 
 void AppController::quit() {
+    if (contentHandle_ >= 0) {
+        closePlayableHandle(contentHandle_);
+        contentHandle_ = -1;
+    }
     QCoreApplication::quit();
 }
 

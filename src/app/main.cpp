@@ -198,7 +198,9 @@ int main(int argc, char** argv) {
         if (!arg.isEmpty()) { mediaPath = arg; break; }
     }
     if (!mediaPath.isEmpty()) {
-        const QUrl url = QUrl::fromLocalFile(QFileInfo(mediaPath).absoluteFilePath());
+        const QUrl url = mediaPath.contains(QStringLiteral("://"))
+            ? QUrl(mediaPath)
+            : QUrl::fromLocalFile(QFileInfo(mediaPath).absoluteFilePath());
         controller.openUrl(url);
     }
     if (args.contains(QStringLiteral("--options"))) {

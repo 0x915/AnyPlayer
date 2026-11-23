@@ -165,6 +165,7 @@ private:
     bool contextMenuOpen_ = false;
     bool dialogOpen_ = false;
     bool nativeSurfaceMode_ = false;
+    int contentHandle_ = -1;
     QString toast_;
     bool videoAvailable_ = false;
     QObject* videoSource_ = nullptr;

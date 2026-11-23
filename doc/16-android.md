@@ -130,6 +130,22 @@ Vulkan HDR 日志（Android 15）：
    否则 MediaCodec/audiotrack 会报 “No Java virtual machine”；
 4. `--android-surface` 目前是验证模式：SurfaceView 位于 Qt 之上，QML 控件被遮挡。
 
+### 3.3 SAF / content:// URI
+
+系统文件选择器返回的是 `content://` URI，libmpv 不认识该 scheme。
+`AppController::openUrl` 会通过 `ContentResolver.openFileDescriptor()` 拿到 fd，
+把 `/proc/self/fd/N` 交给 mpv，并保持 fd 到下一次打开/退出。
+
+```
+[cpap] open "content://media/external/video/media/32" -> "/proc/self/fd/115"
+[mpv/info] VO: [gpu-next] 1920x1080 yuv420p
+```
+
+注意：
+- SAF 的临时授权只在选择后的会话有效；重启应用后直接恢复 content URI 会失败；
+- MediaStore URI（`content://media/...`）需要 `READ_MEDIA_VIDEO`（已声明）；
+- fd 方案避免把 GB 级视频复制到缓存目录。
+
 ## 4. 预编译 libmpv 的注意点
 
 - mpv-android 的 `libmpv.so` 依赖更新的 `libc++_shared.so`
