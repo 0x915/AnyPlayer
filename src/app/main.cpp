@@ -189,6 +189,10 @@ int main(int argc, char** argv) {
             arg = arg.mid(QStringLiteral("--android-surface:").size());
         else if (arg.startsWith(QStringLiteral("--android-vk:")))
             arg = arg.mid(QStringLiteral("--android-vk:").size());
+        else if (arg.startsWith(QStringLiteral("--android-gles:")))
+            arg = arg.mid(QStringLiteral("--android-gles:").size());
+        else if (arg.startsWith(QStringLiteral("--fbo:")))
+            arg = arg.mid(QStringLiteral("--fbo:").size());
         else if (arg.startsWith(QLatin1Char('-')))
             continue;
         if (!arg.isEmpty()) { mediaPath = arg; break; }

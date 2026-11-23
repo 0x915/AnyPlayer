@@ -69,16 +69,21 @@ SurfaceView(Surface) → mpv --wid
   → 直接渲染到 Surface，hwdec=mediacodec 零拷贝
 ```
 
-Android 默认就走这条路；不需要额外参数：
+Android 默认走这条路；不需要额外参数：
 
 ```powershell
 adb shell am start -n org.cpap.anyplayer/org.qtproject.qt.android.bindings.QtActivity \
   --es applicationArguments "/data/user/0/org.cpap.anyplayer/files/sample.mp4"
-# Vulkan（需要带 androidvk 的 libmpv）
-  --es applicationArguments "--android-vk:/data/user/0/org.cpap.anyplayer/files/sample.mp4"
-# 回退到 QML FBO 路径（调试）
-  --es applicationArguments "--fbo:/data/user/0/org.cpap.anyplayer/files/sample.mp4"
 ```
+
+后端选择：
+
+| 参数 | 行为 |
+|---|---|
+| 无 | 有 Vulkan 设备时用 `androidvk`，否则 GLES |
+| `--android-vk:<path>` | 强制 Vulkan |
+| `--android-gles:<path>` | 强制 GLES（零拷贝 `mediacodec`） |
+| `--fbo:<path>` | 回退到 QML FBO 路径（`mediacodec-copy`） |
 
 **合成方式**（视频在下、QML 控件在上）：
 
