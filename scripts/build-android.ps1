@@ -68,11 +68,13 @@ if ($Clean -and (Test-Path $buildPath)) {
 Write-Host "==> 配置（ABI=$Abi）" -ForegroundColor Cyan
 # 默认 Debug：APK 使用调试签名，可直接 adb install；Release 产物未签名。
 $buildType = if ($Release) { "Release" } else { "Debug" }
+# Qt/CMake 用 arm64-v8a；依赖目录用 arm64_v8a
+$androidAbi = if ($Abi -eq "arm64_v8a") { "arm64-v8a" } else { $Abi }
 & $qtCmake -S $repo -B $buildPath -G Ninja `
     "-DQT_HOST_PATH=$qtHost" `
     "-DANDROID_SDK_ROOT=$sdk" `
     "-DANDROID_NDK_ROOT=$ndkRoot" `
-    "-DANDROID_ABI=$Abi" `
+    "-DANDROID_ABI=$androidAbi" `
     "-DANDROID_PLATFORM=android-26" `
     "-DCPAP_WITH_MPV=ON" `
     "-DCPAP_BUILD_TESTS=OFF" `

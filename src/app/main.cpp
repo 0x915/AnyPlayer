@@ -24,6 +24,7 @@
 #ifdef Q_OS_ANDROID
 #include "android_jni.h"
 #include "android_video_surface.h"
+#include "android_vulkan.h"
 #endif
 
 #include <QDebug>
@@ -101,8 +102,12 @@ int main(int argc, char** argv) {
     };
     // Android 默认走原生视频平面（SurfaceView + 零拷贝）；--fbo 可回退到 FBO。
     const bool wantAndroidSurface = !hasFlag(QStringLiteral("--fbo"));
-    const bool wantAndroidVulkan = hasFlag(QStringLiteral("--android-vk"))
+    bool wantAndroidVulkan = hasFlag(QStringLiteral("--android-vk"))
         || qgetenv("CPAP_MPV_GPU").toLower() == "vulkan";
+    if (!wantAndroidVulkan && !hasFlag(QStringLiteral("--android-gles"))
+        && cpap::androidVulkanAvailable()) {
+        wantAndroidVulkan = true;
+    }
     if (wantAndroidSurface) {
         const auto surface = cpap::createAndroidVideoSurface();
         if (surface.wid) {

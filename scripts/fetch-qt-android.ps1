@@ -55,6 +55,13 @@ foreach ($a in $archives) {
     if (-not (Test-Path $file) -or (Get-Item $file).Length -lt 100000) {
         Write-Host "==> 下载 $a"
         curl.exe -L -s -S --retry 5 -o $file ($repo + $prefix + $a)
+        # 部分镜像有索引但缺少归档（尤其 arm64）；回退到官方源
+        if ((Get-Item $file -ErrorAction SilentlyContinue).Length -lt 100000) {
+            $official = "https://download.qt.io/online/qtsdkrepository/all_os/android/qt6_${qtNoDots}/qt6_${qtNoDots}_$Abi/"
+            Write-Host "==> 镜像不可用，改用官方源"
+            curl.exe -L -s -S --retry 5 -o $file ($official + $prefix + $a)
+        }
+        if ((Get-Item $file).Length -lt 100000) { throw "下载失败: $a" }
     }
     Write-Host "==> 解压 $a"
     & $sevenZip x -y -o"$dest" $file | Out-Null

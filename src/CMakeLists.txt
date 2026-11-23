@@ -54,10 +54,13 @@ if (CPAP_WITH_MPV)
     # HINTS 里的第三方库不会被搜到；这里直接指定预编译目录。
     if (ANDROID)
         set(_cpap_mpv_root "${CMAKE_SOURCE_DIR}/third_party/mpv/android")
+        # Qt 的 ANDROID_ABI 是 arm64-v8a；目录命名用 arm64_v8a
+        set(_cpap_mpv_abi "${ANDROID_ABI}")
+        string(REPLACE "-" "_" _cpap_mpv_abi "${_cpap_mpv_abi}")
         if (EXISTS "${_cpap_mpv_root}/include/mpv/client.h"
-            AND EXISTS "${_cpap_mpv_root}/${ANDROID_ABI}/lib/libmpv.so")
+            AND EXISTS "${_cpap_mpv_root}/${_cpap_mpv_abi}/lib/libmpv.so")
             set(CPAP_MPV_INCLUDE_DIR "${_cpap_mpv_root}/include")
-            set(CPAP_MPV_LIBRARY "${_cpap_mpv_root}/${ANDROID_ABI}/lib/libmpv.so")
+            set(CPAP_MPV_LIBRARY "${_cpap_mpv_root}/${_cpap_mpv_abi}/lib/libmpv.so")
         endif()
     endif()
 
@@ -159,6 +162,8 @@ if (ANDROID)
         platform/android_jni.h
         platform/android_video_surface.cpp
         platform/android_video_surface.h
+        platform/android_vulkan.cpp
+        platform/android_vulkan.h
     )
 endif()
 
@@ -192,7 +197,7 @@ if (CPAP_MPV_ENABLED)
     if (ANDROID)
         # 预编译 libmpv 及其 FFmpeg 依赖；libplayer.so 是 mpv-android 的 JNI 包装，不需要
         file(GLOB CPAP_MPV_RUNTIME_LIBS
-            "${CMAKE_SOURCE_DIR}/third_party/mpv/android/${ANDROID_ABI}/lib/*.so")
+            "${CMAKE_SOURCE_DIR}/third_party/mpv/android/${_cpap_mpv_abi}/lib/*.so")
         list(FILTER CPAP_MPV_RUNTIME_LIBS EXCLUDE REGEX "/libplayer\\.so$")
         # 包含 mpv-android 自带的 libc++_shared.so：它由更新的 NDK 构建，
         # 我们 NDK 26 的 libc++ 缺少 libmpv 需要的 __from_chars_floating_point 符号。
