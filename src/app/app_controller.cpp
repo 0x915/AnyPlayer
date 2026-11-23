@@ -433,6 +433,12 @@ void AppController::setTextInputActive(bool active) {
     }
 }
 
+void AppController::setNativeSurfaceMode(bool enabled) {
+    if (nativeSurfaceMode_ == enabled) return;
+    nativeSurfaceMode_ = enabled;
+    emit nativeSurfaceModeChanged();
+}
+
 void AppController::setDialogOpen(bool open) {
     if (dialogOpen_ != open) {
         dialogOpen_ = open;
@@ -464,6 +470,10 @@ void AppController::requestOptions() {
 
 void AppController::requestOptionsAt(int page) {
     emit optionsRequested(page);
+}
+
+void AppController::updateNativeSurfaceSize(int width, int height) {
+    if (player_) player_->setSurfaceSize(width, height);
 }
 
 void AppController::triggerAction(const QString& action, QPointF scenePos) {

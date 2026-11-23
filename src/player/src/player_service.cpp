@@ -177,6 +177,10 @@ void PlayerService::setSpeed(double speed) {
     if (backend_) backend_->setSpeed(clampSpeed(speed));
 }
 
+void PlayerService::setSurfaceSize(int width, int height) {
+    if (backend_) backend_->setSurfaceSize(width, height);
+}
+
 void PlayerService::cycleAudioTrack() {
     if (backend_) backend_->selectAudioTrack(-2); // -2: 下一轨（后端约定）
 }

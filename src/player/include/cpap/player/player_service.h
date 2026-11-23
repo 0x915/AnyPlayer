@@ -77,6 +77,8 @@ public slots:
     void setVolume(double volume);
     void setMuted(bool muted);
     void setSpeed(double speed);
+    /// 原生视频平面尺寸（像素），无原生平面的后端忽略。
+    void setSurfaceSize(int width, int height);
     void cycleAudioTrack();
     void cycleSubtitleTrack();
     void toggleSubtitle();

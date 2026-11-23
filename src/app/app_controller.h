@@ -28,6 +28,8 @@ class AppController : public QObject {
     Q_PROPERTY(bool focusVisible READ focusVisible NOTIFY focusVisibleChanged)
     Q_PROPERTY(bool contextMenuOpen READ contextMenuOpen NOTIFY contextMenuOpenChanged)
     Q_PROPERTY(bool dialogOpen READ dialogOpen NOTIFY dialogOpenChanged)
+    Q_PROPERTY(bool nativeSurfaceMode READ nativeSurfaceMode WRITE setNativeSurfaceMode
+               NOTIFY nativeSurfaceModeChanged)
     Q_PROPERTY(bool hasTouch READ hasTouch NOTIFY deviceProfileChanged)
     Q_PROPERTY(bool hasPointer READ hasPointer NOTIFY deviceProfileChanged)
     Q_PROPERTY(bool hasGamepad READ hasGamepad NOTIFY deviceProfileChanged)
@@ -54,6 +56,8 @@ public:
     bool focusVisible() const { return focusVisible_; }
     bool contextMenuOpen() const { return contextMenuOpen_; }
     bool dialogOpen() const { return dialogOpen_; }
+    bool nativeSurfaceMode() const { return nativeSurfaceMode_; }
+    void setNativeSurfaceMode(bool enabled);
     bool hasTouch() const;
     bool hasPointer() const;
     bool hasGamepad() const;
@@ -97,6 +101,8 @@ public slots:
 
     /// 由组件级 InputScope 命中绑定后调用
     Q_INVOKABLE void triggerAction(const QString& action, QPointF scenePos);
+    /// 原生视频平面尺寸（物理像素），窗口/旋转变化时调用。
+    Q_INVOKABLE void updateNativeSurfaceSize(int width, int height);
 
     /// 应用字幕字号/可见性（设置对话框调用）
     Q_INVOKABLE void applySubtitleStyle(int fontSize, bool visible);
@@ -120,6 +126,7 @@ signals:
     void focusVisibleChanged();
     void contextMenuOpenChanged();
     void dialogOpenChanged();
+    void nativeSurfaceModeChanged();
     void deviceProfileChanged();
     void toastChanged();
     void confirmRequested();
@@ -157,6 +164,7 @@ private:
     bool focusVisible_ = false;
     bool contextMenuOpen_ = false;
     bool dialogOpen_ = false;
+    bool nativeSurfaceMode_ = false;
     QString toast_;
     bool videoAvailable_ = false;
     QObject* videoSource_ = nullptr;

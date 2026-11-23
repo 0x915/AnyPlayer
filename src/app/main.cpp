@@ -64,6 +64,10 @@ int main(int argc, char** argv) {
 
     // mpv render API 只支持 OpenGL：必须在任何窗口创建前设置。
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+#ifdef Q_OS_ANDROID
+    // 原生视频平面：Qt 表面需要 alpha，才能让下方的视频透出来。
+    QQuickWindow::setDefaultAlphaBuffer(true);
+#endif
 
     // 统一控件外观，避免三平台样式分叉。
     QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -82,6 +86,7 @@ int main(int argc, char** argv) {
 
     std::unique_ptr<cpap::IVideoPresenter> presenter;
     QObject* videoSource = nullptr;
+    bool androidNativeSurface = false;
 
 #ifdef CPAP_WITH_MPV
 #ifdef Q_OS_ANDROID
@@ -94,9 +99,10 @@ int main(int argc, char** argv) {
         }
         return false;
     };
-    const bool wantAndroidSurface = hasFlag(QStringLiteral("--android-surface"))
-        || hasFlag(QStringLiteral("--android-vk"));
-    const bool wantAndroidVulkan = hasFlag(QStringLiteral("--android-vk"));
+    // Android 默认走原生视频平面（SurfaceView + 零拷贝）；--fbo 可回退到 FBO。
+    const bool wantAndroidSurface = !hasFlag(QStringLiteral("--fbo"));
+    const bool wantAndroidVulkan = hasFlag(QStringLiteral("--android-vk"))
+        || qgetenv("CPAP_MPV_GPU").toLower() == "vulkan";
     if (wantAndroidSurface) {
         const auto surface = cpap::createAndroidVideoSurface();
         if (surface.wid) {
@@ -107,6 +113,7 @@ int main(int argc, char** argv) {
                 videoSource = surfaceMpv.get();
                 presenter = std::make_unique<cpap::NullVideoPresenter>();
                 playerService->setBackend(std::move(surfaceMpv), QStringLiteral("libmpv"));
+                androidNativeSurface = true;
             }
         }
     }
@@ -140,6 +147,7 @@ int main(int argc, char** argv) {
     cpap::AppController controller(playerService, &inputRouter);
     controller.setVideoPresenter(presenter.get());
     controller.setVideoSource(videoSource);
+    controller.setNativeSurfaceMode(androidNativeSurface);
 
 #ifdef CPAP_WITH_SDL3
     auto* gamepad = new cpap::Sdl3GamepadSource(&app);

@@ -24,6 +24,9 @@ public:
 
     virtual void setStatusSink(IStatusSink* sink) = 0;
 
+    /// 原生视频平面尺寸变化（像素）；无原生平面的后端忽略。
+    virtual void setSurfaceSize(int width, int height) { (void)width; (void)height; }
+
     // ---- 生命周期 ----
     /// 打开媒体。成功返回 true；失败返回 false 并写入 error（UTF-8）。
     virtual bool open(std::string_view url, std::string* error) = 0;

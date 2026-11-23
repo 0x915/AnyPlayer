@@ -49,7 +49,7 @@ pwsh .\scripts\build-android.ps1 -Abi x86_64 -Install
 
 Android 有两条路径：
 
-### 3.1 默认：libmpv render API + GLES FBO（与 QML 共存）
+### 3.1 回退：libmpv render API + GLES FBO（`--fbo`）
 
 ```
 libmpv（vo=libmpv, gpu-api=opengl）
@@ -59,8 +59,9 @@ libmpv（vo=libmpv, gpu-api=opengl）
 ```
 
 产物：`VO: [libmpv] 1280x720`，硬解 `mediacodec-copy`，UI 可叠加。
+只有在 Surface 创建失败或显式 `--fbo` 时使用。
 
-### 3.2 原生平面：SurfaceView + `--wid`（零拷贝 / HDR / Vulkan）
+### 3.2 默认：SurfaceView + `--wid`（零拷贝 / HDR / Vulkan）
 
 ```
 SurfaceView(Surface) → mpv --wid
@@ -68,18 +69,32 @@ SurfaceView(Surface) → mpv --wid
   → 直接渲染到 Surface，hwdec=mediacodec 零拷贝
 ```
 
-启动方式（调试用，SurfaceView 会覆盖 QML 控件）：
+Android 默认就走这条路；不需要额外参数：
 
 ```powershell
 adb shell am start -n org.cpap.anyplayer/org.qtproject.qt.android.bindings.QtActivity \
-  --es applicationArguments "--android-surface:/data/user/0/org.cpap.anyplayer/files/sample.mp4"
+  --es applicationArguments "/data/user/0/org.cpap.anyplayer/files/sample.mp4"
 # Vulkan（需要带 androidvk 的 libmpv）
   --es applicationArguments "--android-vk:/data/user/0/org.cpap.anyplayer/files/sample.mp4"
+# 回退到 QML FBO 路径（调试）
+  --es applicationArguments "--fbo:/data/user/0/org.cpap.anyplayer/files/sample.mp4"
 ```
+
+**合成方式**（视频在下、QML 控件在上）：
+
+1. 视频 `SurfaceView` 以普通层级加入 `android.R.id.content` 的最底层；
+2. 找到 Qt 的 `QtSurface`，调用 `setZOrderMediaOverlay(true)` 并设为
+   `RGBA_8888`，让 QML 层位于视频之上且保留 alpha；
+3. `QQuickWindow::setDefaultAlphaBuffer(true)`，QML 窗口与视频区背景设为透明；
+4. 工具栏/进度条/侧栏仍是普通 QML，可正常点击；
+5. 窗口尺寸/旋转变化时，QML 调 `updateNativeSurfaceSize()`，
+   mpv 收到新的 `android-surface-size`。
+
+窗口旋转已验证：`2560x1600 → 1600x2560`，mpv 收到并重建 surface 尺寸。
 
 已验证（MuMu Android 12 / 15，Adreno 740 翻译层）：
 
-| 项 | GLES (`--android-surface`) | Vulkan (`--android-vk`) |
+| 项 | GLES（默认） | Vulkan（`--android-vk`） |
 |---|---|---|
 | Surface 创建 | 2560×1600 | 2560×1600 |
 | GPU 上下文 | `android` | `androidvk` ✅ |

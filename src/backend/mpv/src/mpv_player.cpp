@@ -466,6 +466,18 @@ PlayerStatus MpvPlayer::status() const {
     return status_;
 }
 
+void MpvPlayer::setSurfaceSize(int width, int height) {
+    if (!mpv_ || !initialized_ || width <= 0 || height <= 0) return;
+    const std::string size = std::to_string(width) + "x" + std::to_string(height);
+    const int rc = mpv_set_property_string(mpv_, "android-surface-size", size.c_str());
+    if (rc < 0) {
+        qWarning() << "[cpap] android-surface-size failed" << QString::fromStdString(size)
+                   << mpv_error_string(rc);
+    } else {
+        qInfo() << "[cpap] android surface size" << QString::fromStdString(size);
+    }
+}
+
 void MpvPlayer::processEvents() {
     if (!mpv_ || !initialized_) return;
     while (true) {

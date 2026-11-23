@@ -52,6 +52,7 @@ public:
     void setSubtitleVisible(bool visible) override;
     void setSubtitleFontSize(int points) override;
     void setVideoOption(std::string_view name, std::string_view value) override;
+    void setSurfaceSize(int width, int height) override;
     PlayerStatus status() const override;
 
     /// 仅供 MpvRenderer 的渲染上下文使用。
