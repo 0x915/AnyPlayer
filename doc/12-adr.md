@@ -509,9 +509,11 @@ Vulkan 是 libplacebo 的一等后端，可以统一三平台的着色器与后�
   `nvdec` 与 `d3d11va`；
 - Android 官方预编译 mpv-android 没有 `androidvk`；已用 mpv-android PR #596
   自建 libmpv **v0.41.0**（`vulkan >= 1.3.238`），NDK r29 + shaderc；
-- 在 MuMu（Android 12 / 翻译层 GLES 3.2）上 `gpu-context=androidvk` 已跑通，
-  SDR 输出与 `mediacodec` 零拷贝均正常；
-- HDR10 在 Vulkan 路径下仍待复测（GLES 路径已验证 `yuv420p10` / `outHdr hdr10`）；
+- 在 MuMu（Android 12 / 15，翻译层 GPU）上 `gpu-context=androidvk` 已跑通：
+  SDR/HDR10 输出（`yuv420p10`、`outHdr hdr10`）均正常；
+- 同一实例上 GLES 路径可 `mediacodec` 零拷贝；Vulkan 路径因
+  AHardwareBuffer 交错失败（`GraphicBuffer(4x4) failed`）回退软解，
+  真机需复测 Vulkan + MediaCodec 交错；
 - 中低端设备可能只有 Vulkan 1.2，需要运行时检测并回退 GLES；
 - 在不支持 HDR 的显示设备上，HDR 直通会呈现发灰/发白，这是预期现象。
 

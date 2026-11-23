@@ -77,25 +77,30 @@ adb shell am start -n org.cpap.anyplayer/org.qtproject.qt.android.bindings.QtAct
   --es applicationArguments "--android-vk:/data/user/0/org.cpap.anyplayer/files/sample.mp4"
 ```
 
-已验证（Android 12 / Adreno 740 翻译层）：
+已验证（MuMu Android 12 / 15，Adreno 740 翻译层）：
 
 | 项 | GLES (`--android-surface`) | Vulkan (`--android-vk`) |
 |---|---|---|
 | Surface 创建 | 2560×1600 | 2560×1600 |
 | GPU 上下文 | `android` | `androidvk` ✅ |
-| VO | `[gpu-next] 1280x720 mediacodec` | `[gpu-next] 1280x720 mediacodec` |
-| 硬解 | `mediacodec`（零拷贝） | `mediacodec`（零拷贝） |
-| HDR10 | `yuv420p10` + `outHdr hdr10` | 待复测 |
+| VO | `[gpu-next] 1280x720 mediacodec` | `[gpu-next] 1280x720 yuv420p10` |
+| 硬解 | `mediacodec`（零拷贝） | `no`（AHardwareBuffer 交错失败，回退软解） |
+| HDR10 | `yuv420p10` + `outHdr hdr10` | `yuv420p10` + `outHdr hdr10` ✅ |
 | 音频 | `audiotrack` | `audiotrack` |
 
-Vulkan 日志（SDR 样本）：
+Vulkan HDR 日志（Android 15）：
 
 ```
 [cpap] mpv GPU backend: vulkan (androidvk)
-[cpap] vo "gpu-next"
-[cpap] hwdec "mediacodec"
-[mpv/info] VO: [gpu-next] 1280x720 mediacodec
+[cpap] hwdec "no"
+[mpv/info] VO: [gpu-next] 1280x720 yuv420p10
+[cpap] pos 1000 ms hwdec false video 1280 x 720 srcHdr hdr10 outHdr hdr10
 ```
+
+> Android 15 实例上 Vulkan 解码路径会尝试 AHardwareBuffer 交错，
+> 但翻译层返回 `GraphicBuffer(w=4,h=4) failed`，mpv 自动回退软解；
+> 同一实例的 GLES 路径仍然是 `mediacodec` 零拷贝。真机上需重新验证
+> Vulkan + MediaCodec 交错（mpv 的 AImageReader 路径）。
 
 要点：
 
