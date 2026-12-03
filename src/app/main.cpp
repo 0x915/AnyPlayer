@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "app_controller.h"
+#include "platform_capabilities.h"
 
 #include "cpap/backend/null/null_player.h"
 #include "cpap/backend/null/null_video_presenter.h"
@@ -9,6 +10,7 @@
 
 #ifdef CPAP_WITH_MPV
 #include "cpap/backend/mpv/mpv_player.h"
+#include "cpap/backend/mpv/mpv_preview_thumbnailer.h"
 #include "cpap/backend/mpv/mpv_video_item.h"
 #include "cpap/backend/mpv/mpv_video_presenter.h"
 #ifdef Q_OS_WIN
@@ -34,8 +36,10 @@
 #include <QImage>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickImageProvider>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QSGRendererInterface>
 #include <QTimer>
 #include <QtQml>
@@ -72,6 +76,18 @@ int main(int argc, char** argv) {
 
     // 统一控件外观，避免三平台样式分叉。
     QQuickStyle::setStyle(QStringLiteral("Basic"));
+
+    // 渲染 API 设置（重启生效）：auto / vulkan / d3d11。
+    // 必须在创建 mpv 后端之前写入环境变量；命令行 --vk/--gpu 可覆盖。
+    {
+        QSettings startupSettings;
+        const QString gpuApi = startupSettings.value(QStringLiteral("video/gpuApi"),
+                                                     QStringLiteral("auto")).toString().toLower();
+        if (gpuApi == QLatin1String("vulkan"))
+            qputenv("CPAP_MPV_GPU", "vulkan");
+        else if (gpuApi == QLatin1String("d3d11"))
+            qputenv("CPAP_MPV_GPU", "d3d11");
+    }
 
     auto* playerService = new cpap::PlayerService(&app);
 
@@ -148,11 +164,32 @@ int main(int argc, char** argv) {
         playerService->setBackend(std::make_unique<cpap::NullPlayer>(), QStringLiteral("null"));
     }
 
+#ifdef CPAP_WITH_MPV
+    // 进度条缩略图：第二路解码（软件渲染），不影响正在播放的实例
+    {
+        auto* thumbnailer = new cpap::MpvPreviewThumbnailer(&app);
+        QObject::connect(thumbnailer, &cpap::MpvPreviewThumbnailer::frameReady,
+                         playerService,
+                         [playerService](const QImage& image, qint64) {
+                             playerService->deliverPreviewFrame(image);
+                         });
+        playerService->setPreviewBackend(
+            thumbnailer->available(),
+            [thumbnailer](const QString& path) { thumbnailer->openFile(path); },
+            [thumbnailer](qint64 positionMs) { thumbnailer->requestFrame(positionMs); });
+    }
+#endif
+
     cpap::InputRouter inputRouter;
     cpap::AppController controller(playerService, &inputRouter);
     controller.setVideoPresenter(presenter.get());
     controller.setVideoSource(videoSource);
     controller.setNativeSurfaceMode(androidNativeSurface);
+
+    // 平台文件选择器（Android SAF）结果 → 播放
+    cpap::setSystemFilePickedHandler([&controller](const QString& uri) {
+        controller.openUrl(QUrl(uri));
+    });
 
 #ifdef CPAP_WITH_SDL3
     auto* gamepad = new cpap::Sdl3GamepadSource(&app);
@@ -171,12 +208,32 @@ int main(int argc, char** argv) {
     qmlRegisterType<cpap::InputScope>("Cpap", 1, 0, "InputScope");
 
     QQmlApplicationEngine engine;
+    // 进度条缩略图：image://preview/thumb?<revision>
+    struct PreviewImageProvider : QQuickImageProvider {
+        explicit PreviewImageProvider(cpap::PlayerService* service)
+            : QQuickImageProvider(QQuickImageProvider::Image), service_(service) {}
+        QImage requestImage(const QString&, QSize* size, const QSize&) override {
+            const QImage image = service_ ? service_->previewFrame() : QImage();
+            if (size) *size = image.size();
+            return image;
+        }
+        cpap::PlayerService* service_ = nullptr;
+    };
+    engine.addImageProvider(QStringLiteral("preview"),
+                            new PreviewImageProvider(playerService));
+    // 便携部署：Qt QML 模块与 exe 同级（windeployqt 的 qml/ 目录）。
+    // 不依赖 qt.conf，避免覆盖 Qt 默认插件搜索路径（测试需要 offscreen 插件）。
+    engine.addImportPath(QCoreApplication::applicationDirPath() + QStringLiteral("/qml"));
     engine.rootContext()->setContextProperty(QStringLiteral("app"), &controller);
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
     if (engine.rootObjects().isEmpty()) return 1;
 
     if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
         inputRouter.install(window);
+        // 无边框窗口套上系统风格的细边框（与设置等系统对话框一致）
+        if (cpap::hasDesktopWindowChrome()) {
+            cpap::applyNativeWindowFrame(window);
+        }
     }
 
     // 便于自动化冒烟测试：cpap_app.exe <media>
@@ -184,6 +241,12 @@ int main(int argc, char** argv) {
     QString mediaPath;
     for (int i = 1; i < args.size(); ++i) {
         QString arg = args.at(i);
+        // 带值的诊断参数：跳过其值，避免被误当成媒体路径（如 --size 1280x800）
+        if (arg == QLatin1String("--size") || arg == QLatin1String("--grab")
+            || arg == QLatin1String("--gpu")) {
+            ++i;
+            continue;
+        }
         // --android-surface:<path> / --android-vk:<path>
         if (arg.startsWith(QStringLiteral("--android-surface:")))
             arg = arg.mid(QStringLiteral("--android-surface:").size());
@@ -209,8 +272,12 @@ int main(int argc, char** argv) {
     if (args.contains(QStringLiteral("--open-url"))) {
         QTimer::singleShot(600, &controller, [&controller] { controller.requestOpenUrl(); });
     }
+    if (args.contains(QStringLiteral("--pick"))) {
+        QTimer::singleShot(800, &controller, [&controller] { controller.requestOpenFile(); });
+    }
     if (args.contains(QStringLiteral("--options-video"))) {
-        QTimer::singleShot(600, &controller, [&controller] { controller.requestOptionsAt(1); });
+        // 选项树中的“播放 → 输出”页
+        QTimer::singleShot(600, &controller, [&controller] { controller.requestOptionsAt(10); });
     }
     if (args.contains(QStringLiteral("--fullscreen"))) {
         QTimer::singleShot(800, &controller, [&controller] { controller.toggleFullscreen(); });

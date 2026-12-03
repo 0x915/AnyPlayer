@@ -45,6 +45,7 @@ void PlayerService::onStatus(const PlayerStatus& status) {
 void PlayerService::pushStatus(const PlayerStatus& next) {
     const bool stateDidChange = next.state != status_.state;
     const bool positionDidChange = next.positionMs != status_.positionMs;
+    const bool chaptersDidChange = next.chapters != status_.chapters;
     const bool otherDidChange = next.durationMs != status_.durationMs
         || next.volume != status_.volume
         || next.muted != status_.muted
@@ -87,6 +88,7 @@ void PlayerService::pushStatus(const PlayerStatus& next) {
     }
 
     emitFromStatus(next, stateDidChange || otherDidChange);
+    if (chaptersDidChange) emit chaptersChanged();
 
     if (positionDidChange && !(stateDidChange || otherDidChange)) {
         // 位置更新节流：>= 100ms 才发
@@ -111,6 +113,12 @@ void PlayerService::emitFromStatus(const PlayerStatus&, bool force) {
 
 void PlayerService::open(const QUrl& url) {
     if (!backend_) return;
+
+    // 新文件：重新尝试缩略图能力
+    previewFailures_ = 0;
+    previewPath_ = url.isLocalFile() ? url.toLocalFile() : QString();
+    if (previewOpen_ && !previewPath_.isEmpty())
+        previewOpen_(previewPath_);
 
     QString local = url.isLocalFile() ? url.toLocalFile() : url.toString();
     if (local.trimmed().isEmpty()) return;
@@ -143,6 +151,14 @@ void PlayerService::togglePause() {
     }
     const bool paused = status_.state == PlaybackState::Paused;
     backend_->setPaused(!paused);
+}
+
+void PlayerService::setPaused(bool paused) {
+    if (!backend_) return;
+    if (status_.state == PlaybackState::Ended && !paused) {
+        backend_->seekTo(0);
+    }
+    backend_->setPaused(paused);
 }
 
 void PlayerService::stop() {
@@ -209,6 +225,56 @@ void PlayerService::setVideoOption(const QString& name, const QString& value) {
                              std::string_view(v.constData(), static_cast<size_t>(v.size())));
 }
 
+void PlayerService::setPreviewBackend(bool available,
+                                      std::function<void(const QString&)> openFile,
+                                      std::function<void(qint64)> requestFrame) {
+    previewOpen_ = std::move(openFile);
+    previewRequest_ = std::move(requestFrame);
+
+    const bool supported = available && static_cast<bool>(previewRequest_);
+    if (previewSupported_ != supported) {
+        previewSupported_ = supported;
+        emit previewSupportedChanged();
+    }
+    if (supported && !previewPath_.isEmpty())
+        previewOpen_(previewPath_);
+}
+
+void PlayerService::deliverPreviewFrame(const QImage& image) {
+    if (image.isNull()) return;
+
+    QImage scaled = image;
+    if (pendingPreviewHeight_ > 0 && scaled.height() > pendingPreviewHeight_) {
+        scaled = scaled.scaledToHeight(pendingPreviewHeight_, Qt::SmoothTransformation);
+    }
+
+    previewFrame_ = scaled;
+    ++previewRevision_;
+    emit previewFrameChanged();
+}
+
+void PlayerService::requestPreviewAt(int positionMs, int maxHeight) {
+    pendingPreviewHeight_ = maxHeight > 0 ? maxHeight : 72;
+
+    // 优先用第二路解码取「指定时刻」的帧（悬停与拖动都可用）
+    if (previewSupported_ && previewRequest_) {
+        previewRequest_(positionMs);
+        return;
+    }
+
+    // 回退：主实例当前帧（仅在暂停时有意义，例如拖动时）
+    if (!backend_) return;
+
+    const FrameImage frame = backend_->grabFrame();
+    if (!frame.valid()) return;
+
+    // BGRA/BGRX → QImage::Format_RGB32（小端下字节序一致）
+    QImage image(frame.data.data(), frame.width, frame.height, frame.stride,
+                 QImage::Format_RGB32);
+    if (image.isNull()) return;
+    deliverPreviewFrame(image.copy());
+}
+
 QString PlayerService::stateText() const {
     switch (status_.state) {
     case PlaybackState::Idle:      return tr("就绪");
@@ -236,6 +302,18 @@ QString PlayerService::sourceHdr() const {
 
 QString PlayerService::videoInfo() const {
     return formatInfo(status_.media.width, status_.media.height, status_.media.fps);
+}
+
+QVariantList PlayerService::chapters() const {
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(status_.chapters.size()));
+    for (const auto& chapter : status_.chapters) {
+        QVariantMap item;
+        item.insert(QStringLiteral("title"), toQString(chapter.title));
+        item.insert(QStringLiteral("timeMs"), chapter.timeMs);
+        list.append(item);
+    }
+    return list;
 }
 
 QString PlayerService::audioInfo() const {

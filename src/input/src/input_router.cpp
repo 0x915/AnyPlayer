@@ -340,6 +340,19 @@ bool InputRouter::eventFilter(QObject* watched, QEvent* event) {
         updateProfileFor(ev);
         emit pointerMoved(ev.x, ev.y);
 
+        // 窗口边缘留白：无边框窗口的缩放手柄位于最外 6px。
+        // 这里不消费按下事件，交给 QML 的缩放手柄（startSystemResize）。
+        {
+            const qreal margin = 6.0;
+            const qreal w = window_ ? window_->width() : 0.0;
+            const qreal h = window_ ? window_->height() : 0.0;
+            if (w > 0.0 && h > 0.0
+                && (ev.x < margin || ev.y < margin
+                    || ev.x > w - margin || ev.y > h - margin)) {
+                return false;
+            }
+        }
+
         // 释放：如果当前有一个组件级手势在进行，交给手势层收尾
         if (ev.phase == InputPhase::Release) {
             if (gestureScope_ && ev.button == PointerButton::Primary) {

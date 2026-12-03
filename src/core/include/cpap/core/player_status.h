@@ -4,8 +4,16 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace cpap {
+
+struct Chapter {
+    std::string title;
+    int64_t timeMs = 0;
+
+    bool operator==(const Chapter&) const = default;
+};
 
 enum class PlaybackState {
     Idle,
@@ -51,7 +59,6 @@ struct MediaInfo {
 
     bool operator==(const MediaInfo&) const = default;
 };
-
 struct PlayerStatus {
     PlaybackState state = PlaybackState::Idle;
     int64_t positionMs = 0;
@@ -70,6 +77,7 @@ struct PlayerStatus {
     bool subtitleVisible = false;
     int audioTrackCount = 0;
     int subtitleTrackCount = 0;
+    std::vector<Chapter> chapters;
 
     ErrorCode error = ErrorCode::None;
     std::string errorDetail;

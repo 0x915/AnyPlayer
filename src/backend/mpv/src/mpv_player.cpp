@@ -375,6 +375,98 @@ void MpvPlayer::stepFrame(int direction) {
     mpv_command(mpv_, cmd);
 }
 
+// 抓取当前显示帧（screenshot-raw），输出统一为 BGRA/BGRX。
+// 用于进度条拖动时的缩略图；某些 VO/硬件解码组合不支持时返回空。
+FrameImage MpvPlayer::grabFrame() {
+    if (!mpv_ || !initialized_ || !grabFrameSupported_) return {};
+
+    mpv_node result{};
+    const char* args[] = {"screenshot-raw", nullptr};
+    const int rc = mpv_command_ret(mpv_, args, &result);
+    if (rc < 0) {
+        grabFrameSupported_ = false;
+        cpap::logMessage(cpap::LogLevel::Debug, "cpap",
+                         (std::string("screenshot-raw unsupported: ") + mpv_error_string(rc)).c_str());
+        return {};
+    }
+
+    FrameImage frame;
+    std::string format;
+
+    if (result.format == MPV_FORMAT_NODE_MAP) {
+        const mpv_node_list* list = result.u.list;
+        for (int i = 0; list && i < list->num; ++i) {
+            const char* key = list->keys ? list->keys[i] : nullptr;
+            if (!key) continue;
+            const mpv_node& value = list->values[i];
+            if (std::strcmp(key, "w") == 0 && value.format == MPV_FORMAT_INT64) {
+                frame.width = static_cast<int>(value.u.int64);
+            } else if (std::strcmp(key, "h") == 0 && value.format == MPV_FORMAT_INT64) {
+                frame.height = static_cast<int>(value.u.int64);
+            } else if (std::strcmp(key, "stride") == 0 && value.format == MPV_FORMAT_INT64) {
+                frame.stride = static_cast<int>(value.u.int64);
+            } else if (std::strcmp(key, "format") == 0 && value.format == MPV_FORMAT_STRING) {
+                format = value.u.string ? value.u.string : "";
+            } else if (std::strcmp(key, "data") == 0 && value.format == MPV_FORMAT_BYTE_ARRAY) {
+                const mpv_byte_array* ba = value.u.ba;
+                if (ba && ba->data && ba->size > 0) {
+                    frame.data.assign(static_cast<const uint8_t*>(ba->data),
+                                      static_cast<const uint8_t*>(ba->data) + ba->size);
+                }
+            }
+        }
+    }
+
+    mpv_free_node_contents(&result);
+
+    if (!frame.valid()) return {};
+    if (frame.stride <= 0) frame.stride = frame.width * 4;
+
+    // 统一成 BGRA（QImage::Format_RGB32 在小端下即为 B,G,R,A 字节序）
+    const bool packed32 = (format == "bgr0" || format == "bgra"
+                           || format == "rgb0" || format == "rgba");
+    const bool packed24 = (format == "bgr24" || format == "rgb24");
+
+    if (packed32) {
+        const bool swapRedBlue = (format == "rgb0" || format == "rgba");
+        if (swapRedBlue) {
+            for (int y = 0; y < frame.height; ++y) {
+                uint8_t* row = frame.data.data() + static_cast<size_t>(y) * frame.stride;
+                for (int x = 0; x < frame.width; ++x) std::swap(row[x * 4], row[x * 4 + 2]);
+            }
+        }
+        return frame;
+    }
+
+    if (packed24) {
+        const bool swapRedBlue = (format == "rgb24");
+        FrameImage out;
+        out.width = frame.width;
+        out.height = frame.height;
+        out.stride = frame.width * 4;
+        out.data.resize(static_cast<size_t>(out.stride) * out.height);
+        for (int y = 0; y < frame.height; ++y) {
+            const uint8_t* src = frame.data.data() + static_cast<size_t>(y) * frame.stride;
+            uint8_t* dst = out.data.data() + static_cast<size_t>(y) * out.stride;
+            for (int x = 0; x < frame.width; ++x) {
+                const uint8_t b = swapRedBlue ? src[x * 3 + 2] : src[x * 3 + 0];
+                const uint8_t g = src[x * 3 + 1];
+                const uint8_t r = swapRedBlue ? src[x * 3 + 0] : src[x * 3 + 2];
+                dst[x * 4 + 0] = b;
+                dst[x * 4 + 1] = g;
+                dst[x * 4 + 2] = r;
+                dst[x * 4 + 3] = 255;
+            }
+        }
+        return out;
+    }
+
+    grabFrameSupported_ = false;
+    cpap::logMessage(cpap::LogLevel::Debug, "cpap",
+                     ("screenshot-raw unsupported format: " + format).c_str());
+    return {};
+}
+
 void MpvPlayer::setVolume(float volume) {
     const float v = clampVolume(volume);
     pendingVolume_ = v;
@@ -487,6 +579,7 @@ void MpvPlayer::processEvents() {
         switch (event->event_id) {
         case MPV_EVENT_START_FILE:
             status_.state = PlaybackState::Opening;
+            status_.chapters.clear();
             break;
         case MPV_EVENT_FILE_LOADED:
             if (event->error < 0) {
@@ -500,6 +593,7 @@ void MpvPlayer::processEvents() {
                 status_.state = PlaybackState::Playing;
                 status_.error = ErrorCode::None;
                 status_.errorDetail.clear();
+                readChapters();
             }
             break;
         case MPV_EVENT_END_FILE: {
@@ -514,6 +608,7 @@ void MpvPlayer::processEvents() {
                                  (std::string("end-file error: ") + status_.errorDetail
                                   + " (" + std::to_string(end->error) + ")").c_str());
             }
+            status_.chapters.clear();
             break;
         }
         case MPV_EVENT_LOG_MESSAGE: {
@@ -666,6 +761,27 @@ void MpvPlayer::readProperties() {
     status_.audioTrackCount = audioCount;
     status_.subtitleTrackCount = subCount;
     status_.seekable = status_.durationMs > 0;
+}
+
+void MpvPlayer::readChapters() {
+    status_.chapters.clear();
+    if (!mpv_) return;
+
+    int64_t count = 0;
+    if (!getInt(mpv_, "chapter-list/count", &count) || count <= 0) return;
+
+    status_.chapters.reserve(static_cast<size_t>(count));
+    for (int64_t i = 0; i < count; ++i) {
+        const std::string prefix = "chapter-list/" + std::to_string(i) + "/";
+        Chapter chapter;
+        chapter.title = getString(mpv_, (prefix + "title").c_str());
+        double time = 0.0;
+        if (getDouble(mpv_, (prefix + "time").c_str(), &time)) {
+            chapter.timeMs = static_cast<int64_t>(time * 1000.0);
+        }
+        status_.chapters.push_back(std::move(chapter));
+    }
+    qInfo() << "[cpap] chapters" << status_.chapters.size();
 }
 
 } // namespace cpap

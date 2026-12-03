@@ -1,0 +1,2044 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "../components"
+import "../components/options"
+import "../components/ToolbarCatalog.js" as Toolbar
+import "../theme/MpcTheme.js" as Mpc
+
+// MPC-HC 1:1 风格的选项面板。
+// 可被 OptionsDialog（独立窗口）或 Main.qml（内嵌浮动面板）复用。
+Item {
+    id: panel
+
+    property int initialPage: 0
+    property int currentPage: 0
+    // 窄屏（手机）：先显示分类列表，点开某页后只显示该页并可返回
+    property bool showPageOnly: false
+    readonly property bool narrow: width < 520
+    readonly property bool dirty: draft.dirty
+    // 供子控件绑定草稿对象（避免与子控件属性同名造成自引用）
+    readonly property var draftRef: draft
+
+    signal closeRequested()
+    signal applied()
+
+    // 页面索引（与 StackLayout 顺序一致）
+    readonly property var pageOrder: [
+        "player", "toolbar", "toolbarLayout", "theme", "formats", "keys",
+        "mouse", "logo", "web", "playback", "output", "shaders", "fullscreen",
+        "subtitles", "subStyle", "subMisc", "audio", "internalFilters",
+        "externalFilters", "tweaks", "misc", "advanced"
+    ]
+
+    readonly property var scaleValues: ["ewa_lanczossharp", "spline36", "bicubic", "nearest"]
+    readonly property var scaleLabels: ["EWA Lanczos Sharp", "Spline36", "Bicubic", "Nearest"]
+    readonly property var dscaleValues: ["hermite", "catmull_rom", "mitchell", "lanczos", "spline36"]
+    readonly property var dscaleLabels: ["Hermite", "Catmull-Rom", "Mitchell", "Lanczos", "Spline36"]
+    readonly property var cscaleValues: ["bilinear", "bicubic", "spline36", "ewa_lanczos"]
+    readonly property var cscaleLabels: ["Bilinear", "Bicubic", "Spline36", "EWA Lanczos"]
+    readonly property var toneValues: ["bt.2390", "spline", "mobius", "clip"]
+    readonly property var toneLabels: ["BT.2390", "Spline", "Mobius", "Clip"]
+    readonly property var ditherValues: ["fruit", "ordered", "no"]
+    readonly property var ditherLabels: ["Fruit", "Ordered", qsTr("关闭")]
+
+    readonly property var treeNodes: [
+        { key: "player", label: qsTr("播放器"), expanded: true, children: [
+            { page: 0, label: qsTr("常规") },
+            { page: 1, label: qsTr("工具栏") },
+            { page: 2, label: qsTr("工具栏布局") },
+            { page: 3, label: qsTr("主题") },
+            { page: 4, label: qsTr("格式") },
+            { page: 5, label: qsTr("快捷键") },
+            { page: 6, label: qsTr("鼠标") },
+            { page: 7, label: qsTr("标志") },
+            { page: 8, label: qsTr("Web 界面") }
+        ]},
+        { key: "playback", label: qsTr("播放"), expanded: true, children: [
+            { page: 9, label: qsTr("播放") },
+            { page: 10, label: qsTr("输出") },
+            { page: 11, label: qsTr("着色器") },
+            { page: 12, label: qsTr("全屏") }
+        ]},
+        { key: "subtitles", label: qsTr("字幕"), expanded: true, children: [
+            { page: 13, label: qsTr("字幕") },
+            { page: 14, label: qsTr("默认样式") },
+            { page: 15, label: qsTr("其它") }
+        ]},
+        { key: "filters", label: qsTr("滤镜"), expanded: true, children: [
+            { page: 16, label: qsTr("音频切换器") },
+            { page: 17, label: qsTr("内置滤镜") },
+            { page: 18, label: qsTr("外部滤镜") }
+        ]},
+        { key: "tweaks", label: qsTr("微调"), page: 19 },
+        { key: "misc", label: qsTr("其它"), page: 20 },
+        { key: "advanced", label: qsTr("高级"), page: 21 }
+    ]
+
+    function pageTitle(p) {
+        const names = [
+            qsTr("常规"), qsTr("工具栏"), qsTr("工具栏布局"), qsTr("主题"),
+            qsTr("格式"), qsTr("快捷键"), qsTr("鼠标"), qsTr("标志"), qsTr("Web 界面"),
+            qsTr("播放"), qsTr("输出"), qsTr("着色器"), qsTr("全屏"),
+            qsTr("字幕"), qsTr("默认样式"), qsTr("其它"),
+            qsTr("音频切换器"), qsTr("内置滤镜"), qsTr("外部滤镜"),
+            qsTr("微调"), qsTr("其它"), qsTr("高级")
+        ]
+        return names[p] !== undefined ? names[p] : ""
+    }
+
+    function selectPage(page) {
+        const p = Math.max(0, Math.min(pageOrder.length - 1, page))
+        currentPage = p
+        tree.revealPage(p)
+        if (narrow)
+            showPageOnly = true
+    }
+
+    function narrowBack() {
+        showPageOnly = false
+        tree.forceActiveFocus()
+    }
+
+    function layoutSummary() {
+        const list = Toolbar.ids(draft.toolbarLayout)
+        const parts = []
+        for (let i = 0; i < list.length; ++i)
+            parts.push(Toolbar.label(list[i]))
+        return parts.join("  ·  ")
+    }
+
+    function openAt(page) {
+        loadDraft()
+        const p = Math.max(0, Math.min(pageOrder.length - 1, page))
+        currentPage = p
+        tree.revealPage(p)
+        showPageOnly = narrow && page > 0
+        // 初始焦点放在树，避免 Enter 误触关闭按钮；已进入具体页面时不抢焦点。
+        // 仅当所在窗口已经处于激活状态时才抢焦点，避免设置窗口抢主窗口的全局焦点。
+        Qt.callLater(function () {
+            if (panel.narrow && panel.showPageOnly)
+                return
+            const win = panel.Window.window
+            if (win && win.active)
+                tree.forceActiveFocus()
+        })
+    }
+
+    // ---------------- 草稿 ----------------
+    QtObject {
+        id: draft
+
+        property bool dirty: false
+        function touch() { dirty = true }
+
+        // 播放器 / 窗口
+        property bool rememberPosition: true
+        property bool rememberWindowPos: true
+        property bool rememberWindowSize: true
+        property bool titleBarFileName: true
+
+        // 工具栏
+        property string toolbarLayout: ""
+
+        // 播放
+        property int seekSmall: 5000
+        property int seekLarge: 30000
+        property int volumeStep: 5
+
+        // 视频
+        property string scale: "ewa_lanczossharp"
+        property string dscale: "hermite"
+        property string cscale: "bilinear"
+        property string toneMapping: "bt.2390"
+        property string dither: "fruit"
+        property real antiring: 0.6
+        property real sharpen: 0.2
+        property real gamma: 0
+        property real contrast: 0
+        property real brightness: 0
+        property real saturation: 0
+        property bool deband: true
+        property int debandIterations: 2
+        property bool interpolation: false
+        property bool deinterlace: true
+        property bool sigmoidUpscaling: true
+        property bool correctDownscaling: true
+        property bool linearDownscaling: true
+        property string shaders: ""
+        property int debandThreshold: 32
+        property real debandGrain: 0
+        property string gpuApi: "auto"
+        property string targetTrc: "auto"
+        property real hue: 0
+
+        // 全屏
+        property int autohideMs: 3000
+
+        // 字幕
+        property bool subtitleVisible: true
+        property int subtitleFontSize: 55
+
+        // 音频
+        property int defaultVolume: 100
+        property bool mutedOnStart: false
+
+        // 界面模式
+        property string uiMode: "window"
+        property bool webEnabled: false
+        property bool assStyle: true
+    }
+
+    function loadDraft() {
+        draft.rememberPosition = app.settings.get("playback/rememberPosition", true)
+        draft.rememberWindowPos = app.settings.get("ui/rememberWindowPos", true)
+        draft.rememberWindowSize = app.settings.get("ui/rememberWindowSize", true)
+        draft.titleBarFileName = app.settings.get("ui/titleBarFileName", true)
+
+        draft.toolbarLayout = app.settings.get("ui/toolbar/layout", Toolbar.defaultLayout)
+
+        draft.seekSmall = app.settings.get("playback/seekSmall", 5000)
+        draft.seekLarge = app.settings.get("playback/seekLarge", 30000)
+        draft.volumeStep = app.settings.get("playback/volumeStep", 5)
+
+        draft.scale = app.settings.get("video/scale", "ewa_lanczossharp")
+        draft.dscale = app.settings.get("video/dscale", "hermite")
+        draft.cscale = app.settings.get("video/cscale", "bilinear")
+        draft.toneMapping = app.settings.get("video/toneMapping", "bt.2390")
+        draft.dither = app.settings.get("video/dither", "fruit")
+        draft.antiring = app.settings.get("video/antiring", 0.6)
+        draft.sharpen = app.settings.get("video/sharpen", 0.2)
+        draft.gamma = app.settings.get("video/gamma", 0)
+        draft.contrast = app.settings.get("video/contrast", 0)
+        draft.brightness = app.settings.get("video/brightness", 0)
+        draft.saturation = app.settings.get("video/saturation", 0)
+        draft.deband = app.settings.get("video/deband", true)
+        draft.debandIterations = app.settings.get("video/debandIterations", 2)
+        draft.interpolation = app.settings.get("video/interpolation", false)
+        draft.deinterlace = app.settings.get("video/deinterlace", true)
+        draft.sigmoidUpscaling = app.settings.get("video/sigmoidUpscaling", true)
+        draft.correctDownscaling = app.settings.get("video/correctDownscaling", true)
+        draft.linearDownscaling = app.settings.get("video/linearDownscaling", true)
+        draft.shaders = app.settings.get("video/glslShaders", "")
+        draft.debandThreshold = app.settings.get("video/debandThreshold", 32)
+        draft.debandGrain = app.settings.get("video/debandGrain", 0)
+        draft.gpuApi = app.settings.get("video/gpuApi", "auto")
+        draft.targetTrc = app.settings.get("video/targetTrc", "auto")
+        draft.hue = app.settings.get("video/hue", 0)
+
+        draft.autohideMs = app.settings.get("ui/autohideMs", 3000)
+
+        draft.subtitleVisible = app.settings.get("subtitles/visible", true)
+        draft.subtitleFontSize = app.settings.get("subtitles/fontSize", 55)
+
+        draft.defaultVolume = Math.round(app.settings.get("audio/volume", 100))
+        draft.mutedOnStart = app.settings.get("audio/muted", false)
+
+        draft.uiMode = app.uiMode
+
+        draft.dirty = false
+    }
+
+    function applyDraft() {
+        const previousGpuApi = app.settings.get("video/gpuApi", "auto")
+        app.settings.set("playback/rememberPosition", draft.rememberPosition)
+        app.settings.set("ui/rememberWindowPos", draft.rememberWindowPos)
+        app.settings.set("ui/rememberWindowSize", draft.rememberWindowSize)
+        app.settings.set("ui/titleBarFileName", draft.titleBarFileName)
+
+        app.settings.set("ui/toolbar/layout",
+                          draft.toolbarLayout.length > 0 ? draft.toolbarLayout : Toolbar.defaultLayout)
+
+        app.settings.set("playback/seekSmall", draft.seekSmall)
+        app.settings.set("playback/seekLarge", draft.seekLarge)
+        app.settings.set("playback/volumeStep", draft.volumeStep)
+
+        app.settings.set("video/scale", draft.scale)
+        app.settings.set("video/dscale", draft.dscale)
+        app.settings.set("video/cscale", draft.cscale)
+        app.settings.set("video/toneMapping", draft.toneMapping)
+        app.settings.set("video/dither", draft.dither)
+        app.settings.set("video/antiring", draft.antiring)
+        app.settings.set("video/sharpen", draft.sharpen)
+        app.settings.set("video/gamma", draft.gamma)
+        app.settings.set("video/contrast", draft.contrast)
+        app.settings.set("video/brightness", draft.brightness)
+        app.settings.set("video/saturation", draft.saturation)
+        app.settings.set("video/deband", draft.deband)
+        app.settings.set("video/debandIterations", draft.debandIterations)
+        app.settings.set("video/interpolation", draft.interpolation)
+        app.settings.set("video/deinterlace", draft.deinterlace)
+        app.settings.set("video/sigmoidUpscaling", draft.sigmoidUpscaling)
+        app.settings.set("video/correctDownscaling", draft.correctDownscaling)
+        app.settings.set("video/linearDownscaling", draft.linearDownscaling)
+        app.settings.set("video/glslShaders", draft.shaders)
+        app.settings.set("video/debandThreshold", draft.debandThreshold)
+        app.settings.set("video/debandGrain", draft.debandGrain)
+        app.settings.set("video/gpuApi", draft.gpuApi)
+        app.settings.set("video/targetTrc", draft.targetTrc)
+        app.settings.set("video/hue", draft.hue)
+
+        app.settings.set("ui/autohideMs", draft.autohideMs)
+        app.settings.set("subtitles/visible", draft.subtitleVisible)
+        app.settings.set("subtitles/fontSize", draft.subtitleFontSize)
+        app.settings.set("audio/volume", draft.defaultVolume)
+        app.settings.set("audio/muted", draft.mutedOnStart)
+        app.settings.sync()
+
+        app.autohideMs = draft.autohideMs
+        app.applySubtitleStyle(draft.subtitleFontSize, draft.subtitleVisible)
+        app.player.setVolume(draft.defaultVolume)
+        app.player.setMuted(draft.mutedOnStart)
+        app.applyVideoSettings()
+        app.setVideoOption("glsl-shaders", draft.shaders)
+
+        if (previousGpuApi !== draft.gpuApi)
+            app.showToast(qsTr("渲染 API 将在重启后生效"))
+
+        if (app.uiMode !== draft.uiMode)
+            app.uiMode = draft.uiMode
+
+        draft.dirty = false
+        panel.applied()
+    }
+
+    Shortcut {
+        sequences: ["Esc"]
+        context: Qt.WindowShortcut
+        onActivated: panel.closeRequested()
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 10
+        spacing: 8
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 8
+
+            // 左侧树（窄屏时作为分类列表整宽显示）
+            Rectangle {
+                Layout.preferredWidth: panel.narrow ? 0
+                                                    : (panel.width < 620 ? 156 : 208)
+                Layout.fillWidth: panel.narrow
+                Layout.fillHeight: true
+                visible: !panel.narrow || !panel.showPageOnly
+                color: "#171717"
+                radius: 6
+                border.width: 1
+                border.color: Mpc.border
+
+                MpcTree {
+                    id: tree
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    nodes: panel.treeNodes
+                    currentPage: panel.currentPage
+                    onPageActivated: function (page) { panel.selectPage(page) }
+                }
+            }
+
+            // 右侧页面
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: !panel.narrow || panel.showPageOnly
+                color: "#1B1B1B"
+                radius: 6
+                border.width: 1
+                border.color: Mpc.border
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        MpcButton {
+                            visible: panel.narrow
+                            text: qsTr("← 返回")
+                            implicitWidth: 88
+                            onClicked: panel.narrowBack()
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: panel.pageTitle(panel.currentPage)
+                            color: Mpc.text
+                            font.pixelSize: Mpc.titlePx
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Mpc.border
+                    }
+
+                    StackLayout {
+                        id: pageStack
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        currentIndex: panel.currentPage
+
+                        // ---------- 0 常规 ----------
+                        Item {
+                            ScrollView {
+                                id: sc0
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc0.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("播放器")
+
+                                        OptCheck {
+                                            text: qsTr("记住每个文件的播放位置")
+                                            draft: panel.draftRef
+                                            key: "rememberPosition"
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("下次打开同一文件时从上次位置继续。接近结尾的位置不会被记住。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("窗口")
+
+                                        OptCheck {
+                                            text: qsTr("记住窗口位置")
+                                            draft: panel.draftRef
+                                            key: "rememberWindowPos"
+                                        }
+                                        OptCheck {
+                                            text: qsTr("记住窗口大小")
+                                            draft: panel.draftRef
+                                            key: "rememberWindowSize"
+                                        }
+                                        OptCheck {
+                                            text: qsTr("在标题栏显示文件名")
+                                            draft: panel.draftRef
+                                            key: "titleBarFileName"
+                                        }
+                                    }
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("语言")
+
+                                        OptRow {
+                                            label: qsTr("界面语言")
+                                            Text {
+                                                text: qsTr("简体中文（跟随系统）")
+                                                color: Mpc.text
+                                                font.pixelSize: Mpc.fontPx
+                                            }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("多语言界面计划在后续版本接入 Qt Linguist。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的“允许多个实例”“托盘图标”“保存历史记录”“启用封面”等选项在当前构建中尚未接入。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 1 工具栏 ----------
+                        Item {
+                            ScrollView {
+                                id: sc1
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc1.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("当前工具栏布局")
+
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: panel.layoutSummary()
+                                            color: Mpc.text
+                                            font.pixelSize: Mpc.fontPx
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("MPC-HC 的工具栏可自由增删按钮与分隔符、调整顺序。点击下方按钮进入布局编辑器。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                        Row {
+                                            spacing: 8
+
+                                            MpcButton {
+                                                text: qsTr("编辑布局…")
+                                                onClicked: panel.selectPage(2)
+                                            }
+                                            MpcButton {
+                                                text: qsTr("恢复默认")
+                                                onClicked: {
+                                                    draft.toolbarLayout = Toolbar.defaultLayout
+                                                    draft.touch()
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        width: parent.width
+                                        wrapMode: Text.WordWrap
+                                        text: qsTr("窄屏（手机竖屏）下，后退/前进、音量等按钮会自动隐藏；打开文件、播放/暂停、停止等核心按钮始终显示。修改后点击“应用”生效。")
+                                        color: Mpc.textDim
+                                        font.pixelSize: Mpc.fontSmallPx
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 2 工具栏布局 ----------
+                        Item {
+                            id: layoutPage
+
+                            property var currentIds: []
+                            property var availableIds: []
+                            property int currentIndex: -1
+                            property int availableIndex: -1
+
+                            function availableFrom(cur) {
+                                const out = []
+                                for (let i = 0; i < Toolbar.items.length; ++i) {
+                                    const id = Toolbar.items[i].id
+                                    if (id === "sep" || id === "spacer" || cur.indexOf(id) < 0)
+                                        out.push(id)
+                                }
+                                return out
+                            }
+
+                            function refresh() {
+                                currentIds = Toolbar.ids(draft.toolbarLayout)
+                                availableIds = availableFrom(currentIds)
+                                if (currentIndex >= currentIds.length)
+                                    currentIndex = currentIds.length - 1
+                                if (availableIndex >= availableIds.length)
+                                    availableIndex = availableIds.length - 1
+                            }
+
+                            function commit(list) {
+                                draft.toolbarLayout = Toolbar.joined(list)
+                                draft.touch()
+                                refresh()
+                            }
+
+                            function addSelected() {
+                                if (availableIndex < 0 || availableIndex >= availableIds.length) return
+                                const list = Toolbar.ids(draft.toolbarLayout)
+                                list.push(availableIds[availableIndex])
+                                commit(list)
+                                if (availableIndex >= availableIds.length)
+                                    availableIndex = availableIds.length - 1
+                            }
+
+                            function removeSelected() {
+                                if (currentIndex < 0 || currentIndex >= currentIds.length) return
+                                const list = Toolbar.ids(draft.toolbarLayout)
+                                list.splice(currentIndex, 1)
+                                commit(list)
+                            }
+
+                            function move(delta) {
+                                if (currentIndex < 0 || currentIndex >= currentIds.length) return
+                                const to = currentIndex + delta
+                                if (to < 0 || to >= currentIds.length) return
+                                const list = Toolbar.ids(draft.toolbarLayout)
+                                const tmp = list[currentIndex]
+                                list[currentIndex] = list[to]
+                                list[to] = tmp
+                                currentIndex = to
+                                commit(list)
+                            }
+
+                            function resetLayout() {
+                                draft.toolbarLayout = Toolbar.defaultLayout
+                                draft.touch()
+                                currentIndex = -1
+                                availableIndex = -1
+                                refresh()
+                            }
+
+                            Component.onCompleted: refresh()
+
+                            Connections {
+                                target: panel
+                                function onCurrentPageChanged() {
+                                    if (panel.currentPage === 2) layoutPage.refresh()
+                                }
+                            }
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                spacing: 8
+
+                                Text {
+                                    text: qsTr("可用按钮")
+                                    color: Mpc.textDim
+                                    font.pixelSize: Mpc.fontSmallPx
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        color: "#171717"
+                                        radius: 4
+                                        border.width: 1
+                                        border.color: Mpc.border
+
+                                        ListView {
+                                            id: availableList
+                                            anchors.fill: parent
+                                            anchors.margins: 4
+                                            clip: true
+                                            model: layoutPage.availableIds
+                                            currentIndex: layoutPage.availableIndex
+                                            onCurrentIndexChanged: layoutPage.availableIndex = currentIndex
+
+                                            delegate: Rectangle {
+                                                id: availableItem
+                                                required property string modelData
+                                                required property int index
+
+                                                width: availableList.width
+                                                height: app.hasTouch ? 36 : 28
+                                                radius: 3
+                                                color: ListView.isCurrentItem ? Mpc.highlight
+                                                                              : (availableHover.hovered ? "#262626" : "transparent")
+
+                                                HoverHandler { id: availableHover }
+
+                                                Text {
+                                                    anchors.left: parent.left
+                                                    anchors.leftMargin: 8
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: parent.width - 16
+                                                    text: Toolbar.label(availableItem.modelData)
+                                                    color: ListView.isCurrentItem ? Mpc.highlightText : Mpc.text
+                                                    font.pixelSize: Mpc.fontPx
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: availableList.currentIndex = availableItem.index
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        spacing: 6
+
+                                        MpcButton {
+                                            text: qsTr("添加 →")
+                                            implicitWidth: 104
+                                            enabled: layoutPage.availableIndex >= 0
+                                            onClicked: layoutPage.addSelected()
+                                        }
+                                        MpcButton {
+                                            text: qsTr("← 移除")
+                                            implicitWidth: 104
+                                            enabled: layoutPage.currentIndex >= 0
+                                            onClicked: layoutPage.removeSelected()
+                                        }
+                                        Item { Layout.preferredHeight: 6 }
+                                        MpcButton {
+                                            text: qsTr("上移")
+                                            implicitWidth: 104
+                                            enabled: layoutPage.currentIndex > 0
+                                            onClicked: layoutPage.move(-1)
+                                        }
+                                        MpcButton {
+                                            text: qsTr("下移")
+                                            implicitWidth: 104
+                                            enabled: layoutPage.currentIndex >= 0
+                                                     && layoutPage.currentIndex < layoutPage.currentIds.length - 1
+                                            onClicked: layoutPage.move(1)
+                                        }
+                                        Item { Layout.fillHeight: true }
+                                        MpcButton {
+                                            text: qsTr("恢复默认")
+                                            implicitWidth: 104
+                                            onClicked: layoutPage.resetLayout()
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        color: "#171717"
+                                        radius: 4
+                                        border.width: 1
+                                        border.color: Mpc.border
+
+                                        ListView {
+                                            id: currentList
+                                            anchors.fill: parent
+                                            anchors.margins: 4
+                                            clip: true
+                                            model: layoutPage.currentIds
+                                            currentIndex: layoutPage.currentIndex
+                                            onCurrentIndexChanged: layoutPage.currentIndex = currentIndex
+
+                                            delegate: Rectangle {
+                                                id: currentItem
+                                                required property string modelData
+                                                required property int index
+
+                                                width: currentList.width
+                                                height: app.hasTouch ? 36 : 28
+                                                radius: 3
+                                                color: ListView.isCurrentItem ? Mpc.highlight
+                                                                              : (currentHover.hovered ? "#262626" : "transparent")
+
+                                                HoverHandler { id: currentHover }
+
+                                                Text {
+                                                    anchors.left: parent.left
+                                                    anchors.leftMargin: 8
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: parent.width - 16
+                                                    text: (currentItem.index + 1) + ". " + Toolbar.label(currentItem.modelData)
+                                                    color: ListView.isCurrentItem ? Mpc.highlightText : Mpc.text
+                                                    font.pixelSize: Mpc.fontPx
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    onClicked: currentList.currentIndex = currentItem.index
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    text: qsTr("可用按钮  →  当前按钮：选中左侧项目后点“添加”，或选中右侧项目后点“移除”。")
+                                    color: Mpc.textDim
+                                    font.pixelSize: Mpc.fontSmallPx
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+
+                        // ---------- 3 主题 ----------
+                        Item {
+                            ScrollView {
+                                id: sc3
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc3.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("界面主题")
+
+                                        OptRow {
+                                            label: qsTr("主题")
+                                            MpcComboBox {
+                                                Layout.preferredWidth: 200
+                                                Layout.fillWidth: true
+                                                model: [qsTr("深色（当前）"), qsTr("浅色"), qsTr("Windows 默认")]
+                                                currentIndex: 0
+                                                enabled: false
+                                            }
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 允许在深色 / 浅色 / Windows 默认之间切换。当前构建仅提供深色主题，其它主题的界面位置已保留。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 4 格式 ----------
+                        Item {
+                            ScrollView {
+                                id: sc4
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc4.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("支持的文件格式")
+
+                                        Grid {
+                                            width: parent.width
+                                            columns: 3
+                                            columnSpacing: 12
+                                            rowSpacing: 2
+
+                                            Repeater {
+                                                model: ["*.mp4", "*.mkv", "*.webm", "*.mov", "*.avi",
+                                                        "*.ts", "*.flv", "*.m4v", "*.mp3", "*.flac",
+                                                        "*.aac", "*.m4a", "*.wav", "*.ogg", "*.opus"]
+                                                delegate: MpcCheckBox {
+                                                    text: modelData
+                                                    checked: true
+                                                    enabled: false
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("文件类型关联（Windows 注册表）未实现；格式能否播放由 libmpv/FFmpeg 决定，此处为只读展示。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 5 快捷键 ----------
+                        Item {
+                            ColumnLayout {
+                                anchors.fill: parent
+                                spacing: 6
+
+                                Text {
+                                    text: qsTr("默认快捷键（重绑定 UI 尚未实现，当前为只读）")
+                                    color: Mpc.textDim
+                                    font.pixelSize: Mpc.fontSmallPx
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    color: "#171717"
+                                    radius: 4
+                                    border.width: 1
+                                    border.color: Mpc.border
+
+                                    ListView {
+                                        anchors.fill: parent
+                                        anchors.margins: 4
+                                        clip: true
+                                        model: app.actionCatalog()
+
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            required property int index
+
+                                            width: ListView.view.width
+                                            height: 26
+                                            radius: 3
+                                            color: index % 2 === 0 ? "#1D1D1D" : "transparent"
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.leftMargin: 8
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: modelData.group + " · " + modelData.name
+                                                color: Mpc.text
+                                                font.pixelSize: Mpc.fontPx
+                                            }
+                                            Text {
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: 8
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: modelData.keys
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontPx
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 6 鼠标 ----------
+                        Item {
+                            ScrollView {
+                                id: sc6
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc6.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("默认鼠标操作")
+
+                                        Repeater {
+                                            model: [
+                                                { k: qsTr("左键单击（画面）"), v: qsTr("播放 / 暂停") },
+                                                { k: qsTr("左键双击（画面）"), v: qsTr("全屏 / 退出全屏") },
+                                                { k: qsTr("右键（画面）"), v: qsTr("上下文菜单") },
+                                                { k: qsTr("触摸长按"), v: qsTr("上下文菜单") },
+                                                { k: qsTr("滚轮"), v: qsTr("音量 ±5%") },
+                                                { k: qsTr("拖放文件"), v: qsTr("打开并播放") }
+                                            ]
+                                            delegate: OptRow {
+                                                required property var modelData
+                                                label: modelData.k
+                                                Text {
+                                                    text: modelData.v
+                                                    color: Mpc.text
+                                                    font.pixelSize: Mpc.fontPx
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的鼠标按键 / 滚轮自定义映射尚未实现。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 7 标志 ----------
+                        Item {
+                            ScrollView {
+                                id: sc7
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc7.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("当前标志")
+                                        Row {
+                                            width: parent.width
+                                            spacing: 12
+                                            Image {
+                                                source: "qrc:/app.png"
+                                                sourceSize.width: 64
+                                                width: 64
+                                                height: 64
+                                            }
+                                            Text {
+                                                width: parent.width - 76
+                                                wrapMode: Text.WordWrap
+                                                text: qsTr("应用图标来自内置资源（app.png）。")
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("自定义启动标志 / 背景图 / 空闲画面（MPC-HC 的 Logo 页）尚未实现。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 8 Web 界面 ----------
+                        Item {
+                            ScrollView {
+                                id: sc8
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc8.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("Web 服务器")
+
+                                        OptRow {
+                                            label: qsTr("监听地址")
+                                            MpcTextField {
+                                                Layout.fillWidth: true
+                                                text: "0.0.0.0"
+                                                enabled: false
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("端口")
+                                            MpcTextField {
+                                                Layout.preferredWidth: 120
+                                                text: "13579"
+                                                enabled: false
+                                            }
+                                        }
+                                        OptCheck {
+                                            text: qsTr("启用 Web 界面")
+                                            draft: panel.draftRef
+                                            key: "webEnabled"
+                                            readOnly: true
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的 Web 远程控制界面尚未实现，控件位置已保留。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 9 播放 ----------
+                        Item {
+                            ScrollView {
+                                id: sc9
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc9.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("跳转")
+
+                                        OptRow {
+                                            label: qsTr("小步跳转")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "seekSmall"
+                                                from: 1000
+                                                to: 15000
+                                                stepSize: 1000
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 52
+                                                text: (draft.seekSmall / 1000).toFixed(0) + " s"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("大步跳转")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "seekLarge"
+                                                from: 5000
+                                                to: 120000
+                                                stepSize: 5000
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 52
+                                                text: (draft.seekLarge / 1000).toFixed(0) + " s"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                    }
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("音量")
+
+                                        OptRow {
+                                            label: qsTr("音量步进")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "volumeStep"
+                                                from: 1
+                                                to: 20
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 52
+                                                text: draft.volumeStep + "%"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的“播放结束后动作”“自动播放下一文件”“暂停时最小化窗口”等选项尚未接入。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 10 输出 ----------
+                        Item {
+                            ScrollView {
+                                id: sc10
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc10.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("渲染 / HDR")
+
+                                        OptRow {
+                                            label: qsTr("渲染 API")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "gpuApi"
+                                                values: ["auto", "vulkan", "d3d11"]
+                                                labels: [qsTr("自动"),
+                                                         qsTr("Vulkan（重启生效）"),
+                                                         qsTr("D3D11（重启生效）")]
+                                            }
+                                        }
+
+                                        Grid {
+                                            columns: 2
+                                            columnSpacing: 24
+                                            rowSpacing: 6
+
+                                            Text { text: qsTr("渲染后端"); color: Mpc.textDim; font.pixelSize: Mpc.fontPx }
+                                            Text { text: app.backendName; color: Mpc.text; font.pixelSize: Mpc.fontPx }
+                                            Text { text: qsTr("输出路径"); color: Mpc.textDim; font.pixelSize: Mpc.fontPx }
+                                            Text {
+                                                text: app.nativeVideo ? qsTr("原生窗口（HDR 直通）") : qsTr("Qt FBO / Surface（SDR/HDR 直通）")
+                                                color: Mpc.text
+                                                font.pixelSize: Mpc.fontPx
+                                            }
+                                            Text { text: qsTr("硬件解码"); color: Mpc.textDim; font.pixelSize: Mpc.fontPx }
+                                            Text {
+                                                text: app.player.hwdecActive ? qsTr("开启") : qsTr("关闭")
+                                                color: Mpc.text
+                                                font.pixelSize: Mpc.fontPx
+                                            }
+                                            Text { text: qsTr("输出色彩"); color: Mpc.textDim; font.pixelSize: Mpc.fontPx }
+                                            Text { text: app.player.outputHdr; color: Mpc.text; font.pixelSize: Mpc.fontPx }
+                                            Text { text: qsTr("源 HDR"); color: Mpc.textDim; font.pixelSize: Mpc.fontPx }
+                                            Text { text: app.player.sourceHdr; color: Mpc.text; font.pixelSize: Mpc.fontPx }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("HDR 直通由 mpv gpu-next 交换链完成；需要显示器开启 HDR。SDR 显示时自动 tone mapping。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("Vulkan 使用 gpu-next + winvk / androidvk；与 D3D11 共用同一套 libplacebo 滤镜。切换后需重启应用。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("缩放")
+
+                                        OptRow {
+                                            label: qsTr("上采样")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "scale"
+                                                values: panel.scaleValues
+                                                labels: panel.scaleLabels
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("下采样")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "dscale"
+                                                values: panel.dscaleValues
+                                                labels: panel.dscaleLabels
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("色度上采样")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "cscale"
+                                                values: panel.cscaleValues
+                                                labels: panel.cscaleLabels
+                                            }
+                                        }
+                                        OptCheck {
+                                            text: qsTr("线性光下采样（correct-downscaling）")
+                                            draft: panel.draftRef
+                                            key: "correctDownscaling"
+                                        }
+                                        OptCheck {
+                                            text: qsTr("linear-downscaling")
+                                            draft: panel.draftRef
+                                            key: "linearDownscaling"
+                                        }
+                                        OptCheck {
+                                            text: qsTr("S 曲线上采样（sigmoid-upscaling）")
+                                            draft: panel.draftRef
+                                            key: "sigmoidUpscaling"
+                                        }
+                                    }
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("增强")
+
+                                        OptRow {
+                                            label: qsTr("锐化")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "sharpen"
+                                                from: 0
+                                                to: 1.5
+                                                stepSize: 0.05
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: Number(draft.sharpen).toFixed(2)
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("抗振铃")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "antiring"
+                                                from: 0
+                                                to: 1
+                                                stepSize: 0.05
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: Number(draft.antiring).toFixed(2)
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptCheck {
+                                            text: qsTr("去色带（deband）")
+                                            draft: panel.draftRef
+                                            key: "deband"
+                                        }
+                                        OptRow {
+                                            label: qsTr("去色带迭代")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "debandIterations"
+                                                from: 1
+                                                to: 4
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: draft.debandIterations
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("去色带阈值")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "debandThreshold"
+                                                from: 0
+                                                to: 256
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: draft.debandThreshold
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("去色带颗粒")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "debandGrain"
+                                                from: 0
+                                                to: 1
+                                                stepSize: 0.01
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: Number(draft.debandGrain).toFixed(2)
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptCheck {
+                                            text: qsTr("插帧（interpolation）")
+                                            draft: panel.draftRef
+                                            key: "interpolation"
+                                        }
+                                        OptCheck {
+                                            text: qsTr("自动去隔行（deinterlace）")
+                                            draft: panel.draftRef
+                                            key: "deinterlace"
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("madVR 的“压缩伪影修复（RCA）”“降低振铃伪影”等专有滤镜在 libplacebo 中没有对应实现；当前以去色带、锐化、抗振铃作为替代。")
+                                    }
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("色彩")
+
+                                        OptRow {
+                                            label: qsTr("伽马")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "gamma"
+                                                from: -100
+                                                to: 100
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: Math.round(draft.gamma)
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("对比度")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "contrast"
+                                                from: -100
+                                                to: 100
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: Math.round(draft.contrast)
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("亮度")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "brightness"
+                                                from: -100
+                                                to: 100
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: Math.round(draft.brightness)
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("饱和度")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "saturation"
+                                                from: -100
+                                                to: 100
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: Math.round(draft.saturation)
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("色调映射")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "toneMapping"
+                                                values: panel.toneValues
+                                                labels: panel.toneLabels
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("抖动")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "dither"
+                                                values: panel.ditherValues
+                                                labels: panel.ditherLabels
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("伽马曲线")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "targetTrc"
+                                                values: ["auto", "bt.1886", "srgb", "gamma2.2"]
+                                                labels: [qsTr("自动"), "BT.1886", "sRGB", "Gamma 2.2"]
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("色相")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "hue"
+                                                from: -100
+                                                to: 100
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: Math.round(draft.hue)
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 11 着色器 ----------
+                        Item {
+                            ScrollView {
+                                id: sc11
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc11.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("用户着色器")
+
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("填写 mpv 的 glsl-shaders 列表（多个路径用 ; 分隔）。留空表示不使用自定义着色器。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                        OptField {
+                                            width: parent.width
+                                            draft: panel.draftRef
+                                            key: "shaders"
+                                        }
+                                        Row {
+                                            spacing: 8
+                                            MpcButton {
+                                                text: qsTr("立即应用")
+                                                onClicked: app.setVideoOption("glsl-shaders", draft.shaders)
+                                            }
+                                            MpcButton {
+                                                text: qsTr("清空")
+                                                onClicked: {
+                                                    draft.shaders = ""
+                                                    draft.touch()
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的着色器预设列表与调试着色器功能未实现；当前仅支持直接输入 mpv 着色器路径。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 12 全屏 ----------
+                        Item {
+                            ScrollView {
+                                id: sc12
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc12.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("全屏")
+
+                                        OptRow {
+                                            label: qsTr("自动隐藏控制条")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "autohideMs"
+                                                from: 1000
+                                                to: 10000
+                                                stepSize: 500
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 56
+                                                text: (draft.autohideMs / 1000).toFixed(1) + " s"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("全屏时播放列表面板会自动隐藏；移动鼠标或触摸会重新显示控制条。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("“在指定显示器上全屏”“切换显示模式 / 刷新率”等 MPC-HC 选项尚未实现。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 13 字幕 ----------
+                        Item {
+                            ScrollView {
+                                id: sc13
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc13.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("字幕")
+
+                                        OptCheck {
+                                            text: qsTr("默认显示字幕")
+                                            draft: panel.draftRef
+                                            key: "subtitleVisible"
+                                        }
+                                        OptRow {
+                                            label: qsTr("字号")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "subtitleFontSize"
+                                                from: 20
+                                                to: 100
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: draft.subtitleFontSize
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("字幕由 libmpv（libass）渲染；HDR 模式下按 203 nits 参考白绘制。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("“自动加载同目录字幕”“字幕搜索与下载”“字幕数据库”等 MPC-HC 功能尚未实现。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 14 默认样式 ----------
+                        Item {
+                            ScrollView {
+                                id: sc14
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc14.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("默认样式")
+
+                                        OptRow {
+                                            label: qsTr("字号")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "subtitleFontSize"
+                                                from: 20
+                                                to: 100
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: draft.subtitleFontSize
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptCheck {
+                                            text: qsTr("使用 ASS 样式（跟随字幕文件）")
+                                            draft: panel.draftRef
+                                            key: "assStyle"
+                                            readOnly: true
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("字体、颜色、边框、阴影、描边、位置、边距等 MPV/MPC-HC 字幕样式选项尚未实现。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 15 字幕其它 ----------
+                        Item {
+                            ScrollView {
+                                id: sc15
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc15.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    OptPlaceholder {
+                                        text: qsTr("字幕下载、在线搜索、语言优先级、字幕数据库等 MPC-HC 功能尚未实现。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 16 音频切换器 ----------
+                        Item {
+                            ScrollView {
+                                id: sc16
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc16.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("输出")
+
+                                        OptRow {
+                                            label: qsTr("默认音量")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "defaultVolume"
+                                                from: 0
+                                                to: 100
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 48
+                                                text: draft.defaultVolume + "%"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptCheck {
+                                            text: qsTr("启动时静音")
+                                            draft: panel.draftRef
+                                            key: "mutedOnStart"
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("音频输出由 libmpv 按平台选择：Windows 使用 WASAPI，Linux 使用 PipeWire，Android 使用 AAudio。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("音频直通（AC3 / DTS / TrueHD）、声道映射、音频设备选择尚未实现。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 17 内置滤镜 ----------
+                        Item {
+                            ScrollView {
+                                id: sc17
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc17.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("内置解码器")
+
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("以下解码器由 libmpv / FFmpeg 内置提供，当前不可单独禁用：")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                        Grid {
+                                            width: parent.width
+                                            columns: 2
+                                            columnSpacing: 12
+                                            rowSpacing: 0
+
+                                            Repeater {
+                                                model: ["H.264 / AVC", "H.265 / HEVC", "AV1", "VP9",
+                                                        "MPEG-2", "MPEG-4 ASP", "VC-1", "AAC",
+                                                        "AC3 / E-AC3", "DTS", "TrueHD", "FLAC"]
+                                                delegate: MpcCheckBox {
+                                                    text: modelData
+                                                    checked: true
+                                                    enabled: false
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的“按格式启用/禁用内置滤镜”“硬件解码黑名单”等选项未实现。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 18 外部滤镜 ----------
+                        Item {
+                            ScrollView {
+                                id: sc18
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc18.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的 DirectShow 外部滤镜列表不适用于 libmpv 渲染管线，此页保留为占位界面。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 19 微调 ----------
+                        Item {
+                            ScrollView {
+                                id: sc19
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc19.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("当前实现说明")
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("本构建使用 mpv gpu-next 渲染，跳转步长、音量步进等常用微调已移到“播放”页。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的“减少动效”“阻止显示器睡眠”“播放结束关闭”等选项尚未实现。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 20 其它 ----------
+                        Item {
+                            ScrollView {
+                                id: sc20
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc20.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("界面模式")
+
+                                        OptRow {
+                                            label: qsTr("窗口形态")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "uiMode"
+                                                values: ["window", "embedded"]
+                                                labels: [qsTr("传统窗口（多窗口）"),
+                                                         qsTr("内嵌面板（浮动面板 + 侧板栏）")]
+                                            }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("内嵌模式把选项、菜单、关于等子窗口全部嵌入主窗口，并启用可停靠的侧板栏，适合 Android 等无窗口环境。无桌面窗口外壳时默认启用。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("语言")
+
+                                        OptRow {
+                                            label: qsTr("界面语言")
+                                            Text {
+                                                text: qsTr("简体中文（跟随系统）")
+                                                color: Mpc.text
+                                                font.pixelSize: Mpc.fontPx
+                                            }
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的界面主题、语言切换、更新检查等选项尚未接入。")
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------- 21 高级 ----------
+                        Item {
+                            ScrollView {
+                                id: sc21
+                                anchors.fill: parent
+                                clip: true
+                                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                                contentWidth: availableWidth
+
+                                Column {
+                                    width: sc21.availableWidth - 4
+                                    topPadding: 10
+                                    spacing: 14
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("当前生效的 mpv 选项")
+
+                                        Repeater {
+                                            model: [
+                                                { k: "scale", v: draft.scale },
+                                                { k: "dscale", v: draft.dscale },
+                                                { k: "cscale", v: draft.cscale },
+                                                { k: "tone-mapping", v: draft.toneMapping },
+                                                { k: "dither", v: draft.dither },
+                                                { k: "deband", v: draft.deband ? "yes" : "no" },
+                                                { k: "interpolation", v: draft.interpolation ? "yes" : "no" },
+                                                { k: "deinterlace", v: draft.deinterlace ? "auto" : "no" },
+                                                { k: "glsl-shaders", v: draft.shaders.length > 0 ? draft.shaders : "—" }
+                                            ]
+                                            delegate: OptRow {
+                                                required property var modelData
+                                                label: modelData.k
+                                                Text {
+                                                    Layout.fillWidth: true
+                                                    text: modelData.v
+                                                    color: Mpc.text
+                                                    font.pixelSize: Mpc.fontPx
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("构建信息")
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: "cpAnyPlayer " + Qt.application.version + " · " + app.backendName
+                                            color: Mpc.text
+                                            font.pixelSize: Mpc.fontPx
+                                        }
+                                    }
+
+                                    OptPlaceholder {
+                                        text: qsTr("MPC-HC 的任意高级选项编辑器（键值表 + 导入/导出）尚未实现，此处仅展示当前生效值。")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 底部按钮
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Text {
+                Layout.fillWidth: true
+                text: panel.dirty ? qsTr("设置已修改") : ""
+                color: Mpc.textDim
+                font.pixelSize: Mpc.fontSmallPx
+            }
+
+            MpcButton {
+                text: qsTr("确定")
+                implicitWidth: 88
+                onClicked: {
+                    panel.applyDraft()
+                    panel.closeRequested()
+                }
+            }
+            MpcButton {
+                text: qsTr("取消")
+                implicitWidth: 88
+                onClicked: {
+                    panel.loadDraft()
+                    panel.closeRequested()
+                }
+            }
+            MpcButton {
+                text: qsTr("应用")
+                implicitWidth: 88
+                enabled: panel.dirty
+                onClicked: panel.applyDraft()
+            }
+        }
+    }
+
+    Component.onCompleted: loadDraft()
+}

@@ -53,6 +53,7 @@ public:
     void setSubtitleFontSize(int points) override;
     void setVideoOption(std::string_view name, std::string_view value) override;
     void setSurfaceSize(int width, int height) override;
+    FrameImage grabFrame() override;
     PlayerStatus status() const override;
 
     /// 仅供 MpvRenderer 的渲染上下文使用。
@@ -68,6 +69,7 @@ private:
     void processEvents();
     void publish();
     void readProperties();
+    void readChapters();
 
     mpv_handle* mpv_ = nullptr;
     IStatusSink* sink_ = nullptr;
@@ -91,6 +93,7 @@ private:
     int pendingSubFontSize_ = 55;
     int pendingAudioTrack_ = -1000;
     int pendingSubTrack_ = -1000;
+    bool grabFrameSupported_ = true;
 };
 
 } // namespace cpap

@@ -4,6 +4,9 @@ out/
 .vscode/
 *.user
 
+# 发行版镜像目录（CMake 构建时自动同步）
+bin/
+
 third_party/*
 !third_party/README.md
 

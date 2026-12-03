@@ -32,8 +32,13 @@
 | [09](09-ui-spec.md) §1.2 | 高分屏 / 分数缩放 | `app.manifest`、`CMakeLists.txt`、`mpv_native_video_item.cpp` | ✅ |
 | [09](09-ui-spec.md) §2 | 图标工具栏 | `MpcControlBar.qml` + `icons/*.svg` | ✅ |
 | [09](09-ui-spec.md) §3 | 右键菜单 | `MpcContextMenu.qml` | ✅ |
-| [09](09-ui-spec.md) §5 | 侧面板容器 | `SidePanel.qml` | ✅ |
-| [09](09-ui-spec.md) §6 | 选项窗口（含画面页） | `OptionsDialog.qml` | ✅ |
+| [09](09-ui-spec.md) §5 | 侧面板容器 | `SidePanel.qml`（播放列表 / 信息 / 字幕标签页） | ✅ |
+| [09](09-ui-spec.md) §6 | 选项窗口（MPC-HC 树形结构） | `OptionsPanel.qml`、`OptionsDialog.qml` | ✅（部分页面占位） |
+| [09](09-ui-spec.md) §1.3 | 内嵌 UI 模式（浮动面板 + 侧板栏） | `AppController::uiMode`、`FloatingPanel.qml`、`Main.qml` | ✅ |
+| [09](09-ui-spec.md) §2.2 | 可调工具栏布局 | `ToolbarCatalog.js`、`MpcControlBar.qml`、`OptionsPanel.qml` | ✅ |
+| [09](09-ui-spec.md) §2.3 | 章节刻度 / 拖动时间与章节预览 | `player_status.h`、`mpv_player.cpp`、`PlayerService::chapters`、`MpcSeekBar.qml` | ✅（位图缩略图未实现） |
+| [09](09-ui-spec.md) §6 | Vulkan / D3D11 渲染 API | `main.cpp`、`MpvPlayer`、`OptionsPanel` | ✅（重启生效） |
+| [09](09-ui-spec.md) §6 | 画面修复 / 伽马调整 | `AppController::applyVideoSettings`、`OptionsPanel` | ✅（libplacebo；RCA 无对应项） |
 | [09](09-ui-spec.md) §9 | 动作目录 | `AppController::actionCatalog()` | ✅ |
 | [10](10-build-release.md) | 构建 | `CMakeLists.txt`、`scripts/` | ✅ |
 | [16](16-android.md) §3 | 平台能力（窗口外壳/原生视频） | `src/platform/platform_capabilities.*`、`app.windowChromeAvailable` | ✅ |
@@ -74,5 +79,10 @@
 | 触摸拖动 seek / 亮度手势 | [09](09-ui-spec.md) §9 | 后续 |
 | 减少动效 | [09](09-ui-spec.md) §12 | 后续 |
 | 空间导航（手柄按几何最近） | [02](02-interaction-model.md) §4.3 | v1.0 |
-| 侧面板具体内容（播放列表等） | [09](09-ui-spec.md) §5 | 后续（容器已就绪） |
+| 侧面板具体内容（播放列表等） | [09](09-ui-spec.md) §5 | 容器已就绪（播放列表 / 信息 / 字幕），播放列表数据源后续 |
+| 选项页：格式关联 / 主题切换 | [09](09-ui-spec.md) §6 | 占位界面已保留下一步接入 |
+| 进度条位图缩略图 | [09](09-ui-spec.md) §2.3 | 时间/章节气泡已实现；位图需第二路解码 |
+| madVR 专有滤镜（RCA 等） | [09](09-ui-spec.md) §6 | libplacebo 无对应实现，以去色带/锐化/抗振铃替代 |
+| 选项页：外部滤镜 / Web 界面 / Logo | [09](09-ui-spec.md) §6 | 占位界面（不适用于 libmpv 或尚未实现） |
+| 选项页：字幕下载与样式细节 | [09](09-ui-spec.md) §6 | 占位界面 |
 | 单实例 | [00](00-scope.md) §4 | v0.2 |

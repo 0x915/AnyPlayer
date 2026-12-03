@@ -41,6 +41,10 @@ class AppController : public QObject {
     Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
     Q_PROPERTY(bool nativeVideo READ nativeVideo CONSTANT)
     Q_PROPERTY(bool windowChromeAvailable READ windowChromeAvailable CONSTANT)
+    // 界面模式："window" = 传统多窗口；"embedded" = 子窗口全部嵌入主窗口
+    // （浮动面板 + 侧板栏），适配 Android 无窗口环境。
+    Q_PROPERTY(QString uiMode READ uiMode WRITE setUiMode NOTIFY uiModeChanged)
+    Q_PROPERTY(bool embeddedUi READ embeddedUi NOTIFY uiModeChanged)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
     Q_PROPERTY(bool videoAvailable READ videoAvailable CONSTANT)
     Q_PROPERTY(QObject* videoSource READ videoSource NOTIFY videoSourceChanged)
@@ -71,6 +75,9 @@ public:
     QPointF pointerPos() const { return pointerPos_; }
     bool nativeVideo() const;
     bool windowChromeAvailable() const;
+    QString uiMode() const;
+    void setUiMode(const QString& mode);
+    bool embeddedUi() const;
     QString backendName() const;
     bool videoAvailable() const { return videoAvailable_; }
     QObject* videoSource() const { return videoSource_; }
@@ -140,6 +147,7 @@ signals:
     void autohideMsChanged();
     void pointerPosChanged();
     void sidePanelVisibleChanged();
+    void uiModeChanged();
 
 private:
     void handleAction(ActionId action);

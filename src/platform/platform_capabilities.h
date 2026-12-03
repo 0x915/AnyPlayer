@@ -4,11 +4,19 @@
 
 #include <QUrl>
 
+#include <functional>
+
+class QWindow;
+
 namespace cpap {
 
 /// 桌面式窗口装饰：自绘标题栏、可拖动/缩放的无边框窗口。
 /// Android 没有窗口外壳，返回 false。
 bool hasDesktopWindowChrome();
+
+/// 为无边框窗口套上系统风格的细边框（Windows 11：圆角 + 深色边框）。
+/// 与系统对话框的边框一致；其他平台为空实现。
+void applyNativeWindowFrame(QWindow* window);
 
 /// 是否支持原生 HDR 视频窗口（Windows D3D11 + --wid）。
 bool supportsNativeHdrWindow();
@@ -20,5 +28,11 @@ QString resolvePlayableUrl(const QUrl& url, int* handle);
 
 /// 释放 resolvePlayableUrl 返回的句柄。
 void closePlayableHandle(int handle);
+
+/// 打开系统文件选择器；返回 true 表示由平台接管（Android SAF）。
+bool openSystemFilePicker();
+
+/// 平台文件选择结果（content:// 等）回调。
+void setSystemFilePickedHandler(std::function<void(const QString&)> handler);
 
 } // namespace cpap

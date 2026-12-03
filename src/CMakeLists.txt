@@ -83,9 +83,11 @@ if (CPAP_WITH_MPV)
         set(CPAP_MPV_ENABLED ON)
         add_library(cpap_backend_mpv STATIC
             backend/mpv/src/mpv_player.cpp
+            backend/mpv/src/mpv_preview_thumbnailer.cpp
             backend/mpv/src/mpv_video_item.cpp
             backend/mpv/src/mpv_video_presenter.cpp
             backend/mpv/include/cpap/backend/mpv/mpv_player.h
+            backend/mpv/include/cpap/backend/mpv/mpv_preview_thumbnailer.h
             backend/mpv/include/cpap/backend/mpv/mpv_video_item.h
             backend/mpv/include/cpap/backend/mpv/mpv_video_presenter.h
         )
@@ -162,6 +164,8 @@ if (ANDROID)
         platform/android_jni.h
         platform/android_content_uri.cpp
         platform/android_content_uri.h
+        platform/android_file_picker.cpp
+        platform/android_file_picker.h
         platform/android_video_surface.cpp
         platform/android_video_surface.h
         platform/android_vulkan.cpp
@@ -238,6 +242,7 @@ qt_add_resources(cpap_app "qml"
     FILES
         ui/qml/Main.qml
         ui/qml/theme/MpcTheme.js
+        ui/qml/components/ToolbarCatalog.js
         ui/qml/components/MpcButton.qml
         ui/qml/components/MpcCheckBox.qml
         ui/qml/components/MpcComboBox.qml
@@ -251,11 +256,20 @@ qt_add_resources(cpap_app "qml"
         ui/qml/components/MpcSeekBar.qml
         ui/qml/components/MpcSlider.qml
         ui/qml/components/MpcTextField.qml
+        ui/qml/components/MpcTree.qml
+        ui/qml/components/FloatingPanel.qml
         ui/qml/components/SidePanel.qml
         ui/qml/components/VideoSurface.qml
         ui/qml/components/VideoSurfaceFbo.qml
         ui/qml/components/VideoSurfaceNative.qml
         ui/qml/components/WindowControl.qml
+        ui/qml/components/options/OptCheck.qml
+        ui/qml/components/options/OptCombo.qml
+        ui/qml/components/options/OptField.qml
+        ui/qml/components/options/OptPlaceholder.qml
+        ui/qml/components/options/OptRow.qml
+        ui/qml/components/options/OptSlider.qml
+        ui/qml/dialogs/OptionsPanel.qml
         ui/qml/dialogs/OptionsDialog.qml
 )
 
@@ -303,4 +317,92 @@ if (CPAP_SDL3_DLLS)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CPAP_SDL3_DLLS} $<TARGET_FILE_DIR:cpap_app>
         COMMENT "Copying SDL3 runtime DLL"
     )
+endif()
+
+# Windows：把 Qt 运行库、平台插件和 QML 模块部署到 exe 旁边，
+# 这样直接双击/运行 cpap_app.exe 不再依赖 PATH 里的 Qt bin。
+if (WIN32 AND NOT ANDROID)
+    get_target_property(_cpap_qmake Qt6::qmake IMPORTED_LOCATION)
+    if (_cpap_qmake)
+        get_filename_component(_cpap_qt_bin "${_cpap_qmake}" DIRECTORY)
+    endif()
+    find_program(CPAP_WINDEPLOYQT NAMES windeployqt HINTS "${_cpap_qt_bin}")
+    if (CPAP_WINDEPLOYQT)
+        add_custom_command(TARGET cpap_app POST_BUILD
+            COMMAND "${CPAP_WINDEPLOYQT}"
+                    --no-translations
+                    --no-compiler-runtime
+                    --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/ui/qml"
+                    "$<TARGET_FILE:cpap_app>"
+            COMMENT "Deploying Qt runtime and QML modules next to cpap_app.exe"
+            VERBATIM
+        )
+        # QML 模块由程序启动时把 <exe>/qml 加入 import path（见 main.cpp），
+        # 不写 qt.conf：保留 Qt 默认插件搜索路径，测试的 offscreen 插件才能正常加载。
+    else()
+        message(WARNING "windeployqt not found: running cpap_app.exe will require Qt bin on PATH")
+    endif()
+endif()
+
+# ---- 发行版目录（bin/）：结构与发布包完全一致 ----
+# 每次构建都会把最新的 exe 与全部运行期依赖同步进 CPAP_DIST_DIR：
+#   bin/
+#   ├─ cpap_app.exe
+#   ├─ Qt6*.dll、platforms/、qml/ ...   （windeployqt 部署）
+#   ├─ mpv-2.dll                        （若启用）
+#   └─ SDL3.dll                         （若启用）
+# 新增依赖后重新构建即可，windeployqt 会重新部署该目录。
+option(CPAP_SYNC_DIST "Mirror the built app and its runtime into a release-layout dist folder" ON)
+option(CPAP_SYNC_DIST_DEBUG "Also mirror Debug builds into the dist folder" OFF)
+set(CPAP_DIST_DIR "${CMAKE_SOURCE_DIR}/bin"
+    CACHE PATH "Release-layout dist folder (cpap_app.exe + Qt runtime + qml/)")
+
+if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
+    set(_cpap_dist "${CPAP_DIST_DIR}")
+    set(_cpap_sync_dist TRUE)
+
+    # Debug 构建默认不覆盖发行镜像（否则调试版 exe 与 *d.dll 会混进去）。
+    if (CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT CPAP_SYNC_DIST_DEBUG)
+        set(_cpap_sync_dist FALSE)
+        message(STATUS "dist sync: skipped for Debug build (set CPAP_SYNC_DIST_DEBUG=ON to override)")
+    endif()
+
+    if (_cpap_sync_dist)
+        # 用 ALL 自定义目标而不是 POST_BUILD：自定义目标每次构建都会执行，
+        # 因此即使只删掉了 bin/ 里的某个 DLL，重新构建也能补齐。
+        set(_cpap_dist_cmds
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_cpap_dist}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:cpap_app>" "${_cpap_dist}/"
+        )
+
+        if (CPAP_WINDEPLOYQT)
+            list(APPEND _cpap_dist_cmds
+                COMMAND "${CPAP_WINDEPLOYQT}"
+                        --no-translations
+                        --no-compiler-runtime
+                        --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/ui/qml"
+                        "${_cpap_dist}/cpap_app.exe"
+            )
+        endif()
+
+        if (CPAP_MPV_DLLS)
+            list(APPEND _cpap_dist_cmds
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CPAP_MPV_DLLS} "${_cpap_dist}/"
+            )
+        endif()
+
+        if (CPAP_SDL3_DLLS)
+            list(APPEND _cpap_dist_cmds
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CPAP_SDL3_DLLS} "${_cpap_dist}/"
+            )
+        endif()
+
+        add_custom_target(cpap_dist ALL
+            ${_cpap_dist_cmds}
+            DEPENDS cpap_app
+            COMMENT "Syncing release layout to ${_cpap_dist}"
+            VERBATIM
+        )
+    endif()
 endif()

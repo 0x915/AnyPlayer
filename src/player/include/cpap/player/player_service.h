@@ -5,10 +5,13 @@
 #include "cpap/core/player_backend.h"
 #include "cpap/core/player_status.h"
 
+#include <QImage>
 #include <QObject>
 #include <QString>
 #include <QUrl>
+#include <QVariantList>
 
+#include <functional>
 #include <memory>
 
 namespace cpap {
@@ -32,6 +35,9 @@ class PlayerService : public QObject, public IStatusSink {
     Q_PROPERTY(QString sourceHdr READ sourceHdr NOTIFY statusChanged)
     Q_PROPERTY(QString videoInfo READ videoInfo NOTIFY statusChanged)
     Q_PROPERTY(QString audioInfo READ audioInfo NOTIFY statusChanged)
+    Q_PROPERTY(QVariantList chapters READ chapters NOTIFY chaptersChanged)
+    Q_PROPERTY(bool previewSupported READ previewSupported NOTIFY previewSupportedChanged)
+    Q_PROPERTY(int previewRevision READ previewRevision NOTIFY previewFrameChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY statusChanged)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
 
@@ -63,13 +69,22 @@ public:
     QString sourceHdr() const;
     QString videoInfo() const;
     QString audioInfo() const;
+    QVariantList chapters() const;
     QString errorText() const;
     QString backendName() const { return backendName_; }
+
+    /// 由 app 注入的缩略图后端（第二路解码），保持 player 层与具体后端解耦。
+    void setPreviewBackend(bool available,
+                           std::function<void(const QString&)> openFile,
+                           std::function<void(qint64)> requestFrame);
+    /// 后端交回一帧缩略图。
+    void deliverPreviewFrame(const QImage& image);
 
 public slots:
     void open(const QUrl& url);
     void close();
     void togglePause();
+    void setPaused(bool paused);
     void stop();
     void seekBy(qint64 deltaMs);
     void seekTo(qint64 ms);
@@ -86,9 +101,19 @@ public slots:
     void setSubtitleFontSize(int points);
     void setVideoOption(const QString& name, const QString& value);
 
+    /// 抓取某一时刻的缩略图（悬停/拖动进度条时用）；最大高度 maxHeight 像素。
+    Q_INVOKABLE void requestPreviewAt(int positionMs, int maxHeight = 72);
+
+    QImage previewFrame() const { return previewFrame_; }
+    int previewRevision() const { return previewRevision_; }
+    bool previewSupported() const { return previewSupported_; }
+
 signals:
     void statusChanged();
     void positionChanged();
+    void chaptersChanged();
+    void previewFrameChanged();
+    void previewSupportedChanged();
     void errorOccurred(int code, const QString& message);
     void mediaOpened(const QString& title);
 
@@ -101,6 +126,14 @@ private:
     bool hasMedia_ = false;
     qint64 lastEmittedPosition_ = -1;
     QString backendName_ = QStringLiteral("none");
+    QImage previewFrame_;
+    int previewRevision_ = 0;
+    bool previewSupported_ = true;
+    int previewFailures_ = 0;
+    int pendingPreviewHeight_ = 72;
+    std::function<void(const QString&)> previewOpen_;
+    std::function<void(qint64)> previewRequest_;
+    QString previewPath_;
 };
 
 } // namespace cpap

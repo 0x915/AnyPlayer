@@ -4,10 +4,22 @@
 
 #include "cpap/core/player_status.h"
 
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace cpap {
+
+/// 单帧画面（BGRA/BGRX 布局），用于进度条缩略图预览。
+struct FrameImage {
+    int width = 0;
+    int height = 0;
+    int stride = 0;             // 字节/行
+    std::vector<uint8_t> data;
+
+    bool valid() const { return width > 0 && height > 0 && !data.empty(); }
+};
 
 class IStatusSink {
 public:
@@ -52,6 +64,9 @@ public:
 
     /// 通用视频选项（mpv 属性名，如 scale / dscale / sharpen / gamma）。
     virtual void setVideoOption(std::string_view name, std::string_view value) = 0;
+
+    /// 抓取当前显示帧（暂停时调用），用于进度条缩略图。不支持时返回空。
+    virtual FrameImage grabFrame() { return {}; }
 
     // ---- 只读状态 ----
     virtual PlayerStatus status() const = 0;

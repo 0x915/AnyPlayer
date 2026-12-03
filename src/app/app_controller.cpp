@@ -156,6 +156,25 @@ bool AppController::windowChromeAvailable() const {
     return hasDesktopWindowChrome();
 }
 
+QString AppController::uiMode() const {
+    // 无桌面窗口外壳（Android）时默认使用内嵌面板模式。
+    const QString fallback = windowChromeAvailable() ? QStringLiteral("window")
+                                                     : QStringLiteral("embedded");
+    return settings_->get(QStringLiteral("ui/mode"), fallback).toString();
+}
+
+void AppController::setUiMode(const QString& mode) {
+    const QString normalized = mode == QStringLiteral("embedded")
+        ? QStringLiteral("embedded") : QStringLiteral("window");
+    if (uiMode() == normalized) return;
+    settings_->set(QStringLiteral("ui/mode"), normalized);
+    emit uiModeChanged();
+}
+
+bool AppController::embeddedUi() const {
+    return uiMode() == QStringLiteral("embedded");
+}
+
 int AppController::autohideMs() const {
     return settings_->get(QStringLiteral("ui/autohideMs"), 3000).toInt();
 }
@@ -243,7 +262,8 @@ QRect AppController::workArea(QObject* windowObject) const {
     const QRect avail = screen->availableGeometry();
     const qreal dpr = screen->devicePixelRatio();
 
-    // QScreen 在本平台返回物理像素；QWindow 的几何是设备无关像素
+    // 本平台 QScreen 返回物理像素，而 QWindow 的几何是设备无关像素，
+    // 因此工作区需要按 DPR 换算（否则最大化会超出屏幕）。
     if (dpr > 1.0) {
         return QRect(qRound(avail.x() / dpr), qRound(avail.y() / dpr),
                      qRound(avail.width() / dpr), qRound(avail.height() / dpr));
@@ -334,6 +354,10 @@ void AppController::applyVideoSettings() {
                             flag("video/deband", true) ? "yes" : "no");
     player_->setVideoOption(QStringLiteral("deband-iterations"),
                             QString::number(static_cast<int>(num("video/debandIterations", 2))));
+    player_->setVideoOption(QStringLiteral("deband-threshold"),
+                            QString::number(static_cast<int>(num("video/debandThreshold", 32))));
+    player_->setVideoOption(QStringLiteral("deband-grain"),
+                            QString::number(num("video/debandGrain", 0.0), 'f', 3));
     player_->setVideoOption(QStringLiteral("gamma"),
                             QString::number(num("video/gamma", 0.0), 'f', 1));
     player_->setVideoOption(QStringLiteral("contrast"),
@@ -342,6 +366,9 @@ void AppController::applyVideoSettings() {
                             QString::number(num("video/brightness", 0.0), 'f', 1));
     player_->setVideoOption(QStringLiteral("saturation"),
                             QString::number(num("video/saturation", 0.0), 'f', 1));
+    player_->setVideoOption(QStringLiteral("hue"),
+                            QString::number(num("video/hue", 0.0), 'f', 1));
+    player_->setVideoOption(QStringLiteral("target-trc"), str("video/targetTrc", "auto"));
     player_->setVideoOption(QStringLiteral("tone-mapping"), str("video/toneMapping", "bt.2390"));
     player_->setVideoOption(QStringLiteral("dither"), str("video/dither", "fruit"));
     const bool interpolation = flag("video/interpolation", false);
@@ -473,6 +500,8 @@ void AppController::quit() {
 }
 
 void AppController::requestOpenFile() {
+    // Android: 使用系统 SAF 选择器，避免 scoped storage 下无法访问文件
+    if (openSystemFilePicker()) return;
     emit openFileRequested();
 }
 
@@ -524,6 +553,9 @@ void AppController::handleAction(ActionId action) {
     if (!player_) return;
 
     PlayerStatus status = player_->status();
+    const int seekSmall = std::max(1000, settings_->get(QStringLiteral("playback/seekSmall"), 5000).toInt());
+    const int seekLarge = std::max(5000, settings_->get(QStringLiteral("playback/seekLarge"), 30000).toInt());
+    const int volumeStep = std::clamp(settings_->get(QStringLiteral("playback/volumeStep"), 5).toInt(), 1, 50);
 
     switch (action) {
     case ActionId::AppQuit:
@@ -555,29 +587,33 @@ void AppController::handleAction(ActionId action) {
         currentUrl_.clear();
         break;
     case ActionId::PlaybackSeekBackSmall:
-        player_->seekBy(-5000);
-        showToast(tr("−5 秒"));
+        player_->seekBy(-seekSmall);
+        showToast(tr("−%1 秒").arg(seekSmall / 1000));
         break;
     case ActionId::PlaybackSeekFwdSmall:
-        player_->seekBy(5000);
-        showToast(tr("+5 秒"));
+        player_->seekBy(seekSmall);
+        showToast(tr("+%1 秒").arg(seekSmall / 1000));
         break;
     case ActionId::PlaybackSeekBackLarge:
-        player_->seekBy(-30000);
-        showToast(tr("−30 秒"));
+        player_->seekBy(-seekLarge);
+        showToast(tr("−%1 秒").arg(seekLarge / 1000));
         break;
     case ActionId::PlaybackSeekFwdLarge:
-        player_->seekBy(30000);
-        showToast(tr("+30 秒"));
+        player_->seekBy(seekLarge);
+        showToast(tr("+%1 秒").arg(seekLarge / 1000));
         break;
-    case ActionId::PlaybackVolumeUp:
-        player_->setVolume(std::min(100.0, status.volume + 5.0));
-        showToast(tr("音量 %1%").arg(static_cast<int>(std::min(100.0, status.volume + 5.0))));
+    case ActionId::PlaybackVolumeUp: {
+        const float target = std::min(100.0f, status.volume + static_cast<float>(volumeStep));
+        player_->setVolume(target);
+        showToast(tr("音量 %1%").arg(static_cast<int>(target)));
         break;
-    case ActionId::PlaybackVolumeDown:
-        player_->setVolume(std::max(0.0, status.volume - 5.0));
-        showToast(tr("音量 %1%").arg(static_cast<int>(std::max(0.0, status.volume - 5.0))));
+    }
+    case ActionId::PlaybackVolumeDown: {
+        const float target = std::max(0.0f, status.volume - static_cast<float>(volumeStep));
+        player_->setVolume(target);
+        showToast(tr("音量 %1%").arg(static_cast<int>(target)));
         break;
+    }
     case ActionId::PlaybackMute:
         player_->setMuted(!status.muted);
         showToast(status.muted ? tr("已取消静音") : tr("已静音"));

@@ -13,14 +13,40 @@ ApplicationWindow {
     visible: true
     width: 1200
     height: 720
-    minimumWidth: app.windowChromeAvailable ? 640 : 0
-    minimumHeight: app.windowChromeAvailable ? 400 : 0
+    minimumWidth: (app.windowChromeAvailable && !app.embeddedUi) ? 640 : 0
+    minimumHeight: (app.windowChromeAvailable && !app.embeddedUi) ? 400 : 0
     color: app.nativeSurfaceMode ? "transparent" : Mpc.bg
     flags: app.windowChromeAvailable ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
-    title: app.player.hasMedia ? (app.player.title + " - cpAnyPlayer") : "cpAnyPlayer"
+    title: (app.player.hasMedia && app.player.title.length > 0
+            && window.settingBool("ui/titleBarFileName", true))
+           ? (app.player.title + " - cpAnyPlayer") : "cpAnyPlayer"
 
     property bool maximized: false
     property rect normalGeometry: Qt.rect(0, 0, 1200, 720)
+    // 内嵌 UI 模式（Android 默认）：子窗口全部嵌入主窗口，变成浮动面板 + 侧板栏。
+    readonly property bool embedded: app.embeddedUi
+    property int dockTabIndex: 0
+    property int dockWidth: 320
+
+    // 响应式布局：手机（短边 < 520）无侧板栏/浮动窗口；
+    // 平板（无桌面外壳且 >= 520）使用右侧停靠设置面板；
+    // 桌面（有窗口外壳且 >= 1000）使用浮动面板（仅内嵌模式）。
+    readonly property bool phoneLayout: Math.min(window.width, window.height) < 520
+    // 自绘标题栏 / 底部进度条+控制条占用的高度（用于停靠设置面板）
+    readonly property int chromeTop: (app.windowChromeAvailable && !app.fullscreen) ? 36 : 0
+    readonly property int bottomBars: 62
+    readonly property string settingsPresentation: {
+        if (window.phoneLayout) return "fullscreen"
+        if (app.windowChromeAvailable && window.width >= 1000) return "floating"
+        return "docked"
+    }
+    // 设置变更后重新求值（settings.get 不是可绑定属性）
+    property int settingsRevision: 0
+
+    function settingBool(key, fallback) {
+        settingsRevision
+        return app.settings.get(key, fallback)
+    }
     readonly property bool windowResizable:
         app.windowChromeAvailable && !window.maximized && !app.fullscreen
 
@@ -54,21 +80,52 @@ ApplicationWindow {
             w = Math.min(w, wa.width)
             h = Math.min(h, wa.height)
         }
-        if (w >= window.minimumWidth && h >= window.minimumHeight) {
+        if (app.settings.get("ui/rememberWindowSize", true)
+                && w >= window.minimumWidth && h >= window.minimumHeight) {
             window.width = w
             window.height = h
         }
-        if (wa.width > 0) {
+        if (wa.width > 0 && app.settings.get("ui/rememberWindowPos", true)) {
+            const px = app.settings.get("ui/windowX", wa.x + Math.max(0, (wa.width - window.width) / 2))
+            const py = app.settings.get("ui/windowY", wa.y + Math.max(0, (wa.height - window.height) / 2))
+            window.x = Math.max(wa.x, Math.min(px, wa.x + wa.width - window.width))
+            window.y = Math.max(wa.y, Math.min(py, wa.y + wa.height - window.height))
+        } else if (wa.width > 0) {
             window.x = wa.x + Math.max(0, (wa.width - window.width) / 2)
             window.y = wa.y + Math.max(0, (wa.height - window.height) / 2)
         }
     }
 
     function saveWindowGeometry() {
-        if (!window.maximized && !app.fullscreen) {
+        if (window.maximized || app.fullscreen) return
+        if (app.settings.get("ui/rememberWindowSize", true)) {
             app.settings.set("ui/windowWidth", window.width)
             app.settings.set("ui/windowHeight", window.height)
         }
+        if (app.settings.get("ui/rememberWindowPos", true)) {
+            app.settings.set("ui/windowX", window.x)
+            app.settings.set("ui/windowY", window.y)
+        }
+    }
+
+    // 打开选项：传统窗口用独立 Window，内嵌模式用浮动面板。
+    function showOptions(page) {
+        if (window.embedded) {
+            settingsPanel.visible = true
+            optionsPanel.openAt(page)
+            app.setDialogOpen(true)
+            return
+        }
+        const sw = window.screen.width
+        const sh = window.screen.height
+        const margin = 24
+        const x = window.x + (window.width - optionsDialog.width) / 2
+        const y = window.y + (window.height - optionsDialog.height) / 2
+        optionsDialog.initialPage = page
+        optionsDialog.x = Math.max(margin, Math.min(x, sw - optionsDialog.width - margin))
+        optionsDialog.y = Math.max(margin, Math.min(y, sh - optionsDialog.height - margin))
+        optionsDialog.show()
+        // 不调用 requestActivate()：选项窗口不应抢走主窗口的焦点
     }
 
     // 原生视频平面：把窗口的物理像素尺寸同步给 mpv
@@ -97,17 +154,21 @@ ApplicationWindow {
             visible: !app.fullscreen && app.windowChromeAvailable
             color: Mpc.face
 
-            DragHandler {
-                target: null
-                onActiveChanged: {
-                    if (active && !window.maximized)
-                        window.startSystemMove()
-                }
-            }
-
             MouseArea {
+                id: titleDragArea
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton
+
+                property point pressPos
+
+                onPressed: pressPos = Qt.point(mouse.x, mouse.y)
+                onPositionChanged: {
+                    if (!pressed || window.maximized) return
+                    if (Math.abs(mouse.x - pressPos.x) > 4
+                            || Math.abs(mouse.y - pressPos.y) > 4) {
+                        window.startSystemMove()
+                    }
+                }
                 onDoubleClicked: window.toggleMaximize()
             }
 
@@ -251,30 +312,184 @@ ApplicationWindow {
                 }
             }
 
-            // 右侧面板（容器）
+            // 右侧面板：播放列表 / 媒体信息 / 字幕（内嵌模式下的可调宽侧板栏）
             SidePanel {
                 id: sidePanel
-                Layout.preferredWidth: Math.min(320, parent.width * 0.75)
+                Layout.preferredWidth: Math.min(window.dockWidth, parent.width * 0.75)
                 Layout.fillHeight: true
-                visible: app.sidePanelVisible && !app.fullscreen
+                visible: app.sidePanelVisible && !app.fullscreen && !window.phoneLayout
+                         && !(settingsPanel.visible && window.settingsPresentation === "docked")
+                title: window.dockTabIndex === 0 ? qsTr("播放列表")
+                     : window.dockTabIndex === 1 ? qsTr("媒体信息") : qsTr("字幕")
                 onCloseRequested: app.sidePanelVisible = false
 
-                Column {
-                    anchors.fill: parent
-                    anchors.margins: 16
-                    spacing: 8
+                // 左边缘拖动调整宽度
+                MouseArea {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 6
+                    cursorShape: Qt.SizeHorCursor
+                    z: 3
 
-                    Text {
-                        text: qsTr("播放列表为空")
-                        color: Mpc.text
-                        font.pixelSize: 13
+                    property real startW: 0
+                    property real pressX: 0
+
+                    onPressed: {
+                        startW = window.dockWidth
+                        pressX = mouse.x
                     }
-                    Text {
-                        width: parent.width
-                        wrapMode: Text.WordWrap
-                        text: qsTr("把文件拖到左侧画面即可播放。\n这里是一个可扩展容器，后续可以放播放列表、媒体信息、章节等。")
-                        color: Mpc.textDim
-                        font.pixelSize: Mpc.fontSmallPx
+                    onPositionChanged: {
+                        if (!pressed) return
+                        window.dockWidth = Math.max(220, Math.min(560, startW - (mouse.x - pressX)))
+                    }
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    spacing: 0
+
+                    Row {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 32
+
+                        Repeater {
+                            model: [qsTr("播放列表"), qsTr("信息"), qsTr("字幕")]
+                            delegate: Rectangle {
+                                required property var modelData
+                                required property int index
+
+                                width: sidePanel.width / 3
+                                height: 32
+                                color: window.dockTabIndex === index ? Mpc.panel : "transparent"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData
+                                    color: window.dockTabIndex === index ? Mpc.text : Mpc.textDim
+                                    font.pixelSize: Mpc.fontSmallPx
+                                }
+                                Rectangle {
+                                    visible: window.dockTabIndex === index
+                                    anchors.bottom: parent.bottom
+                                    width: parent.width
+                                    height: 2
+                                    color: Mpc.accent
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: window.dockTabIndex = index
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Mpc.border
+                    }
+
+                    StackLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        currentIndex: window.dockTabIndex
+
+                        // 播放列表
+                        Item {
+                            Column {
+                                anchors.fill: parent
+                                anchors.margins: 16
+                                spacing: 8
+
+                                Text {
+                                    text: qsTr("播放列表为空")
+                                    color: Mpc.text
+                                    font.pixelSize: 13
+                                }
+                                Text {
+                                    width: parent.width
+                                    wrapMode: Text.WordWrap
+                                    text: qsTr("把文件拖到左侧画面即可播放。这里可扩展为完整播放列表。")
+                                    color: Mpc.textDim
+                                    font.pixelSize: Mpc.fontSmallPx
+                                }
+                                MpcButton {
+                                    text: qsTr("打开文件…")
+                                    onClicked: app.requestOpenFile()
+                                }
+                            }
+                        }
+
+                        // 媒体信息
+                        Item {
+                            Column {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 6
+
+                                Repeater {
+                                    model: [
+                                        { k: qsTr("文件"), v: app.player.hasMedia ? app.player.title : "—" },
+                                        { k: qsTr("视频"), v: app.player.videoInfo.length > 0 ? app.player.videoInfo : "—" },
+                                        { k: qsTr("音频"), v: app.player.audioInfo.length > 0 ? app.player.audioInfo : "—" },
+                                        { k: qsTr("硬解"), v: app.player.hwdecActive ? qsTr("开启") : qsTr("关闭") },
+                                        { k: qsTr("源 HDR"), v: (app.player.hasMedia && app.player.sourceHdr.length > 0) ? app.player.sourceHdr : "—" },
+                                        { k: qsTr("输出"), v: (app.player.hasMedia && app.player.outputHdr.length > 0) ? app.player.outputHdr : "—" },
+                                        { k: qsTr("后端"), v: app.backendName }
+                                    ]
+                                    delegate: Row {
+                                        required property var modelData
+
+                                        width: parent.width
+                                        spacing: 8
+
+                                        Text {
+                                            width: 56
+                                            text: modelData.k
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                        Text {
+                                            width: parent.width - 64
+                                            text: modelData.v
+                                            color: Mpc.text
+                                            font.pixelSize: Mpc.fontSmallPx
+                                            wrapMode: Text.WrapAnywhere
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 字幕
+                        Item {
+                            Column {
+                                anchors.fill: parent
+                                anchors.margins: 16
+                                spacing: 10
+
+                                Text {
+                                    text: app.player.subtitleVisible ? qsTr("字幕：显示中") : qsTr("字幕：已隐藏")
+                                    color: Mpc.text
+                                    font.pixelSize: 13
+                                }
+                                MpcButton {
+                                    text: qsTr("显示 / 隐藏字幕")
+                                    onClicked: app.player.toggleSubtitle()
+                                }
+                                MpcButton {
+                                    text: qsTr("下一字幕轨道")
+                                    onClicked: app.player.cycleSubtitleTrack()
+                                }
+                                MpcButton {
+                                    text: qsTr("下一音频轨道")
+                                    onClicked: app.player.cycleAudioTrack()
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -285,6 +500,8 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.preferredHeight: 18
             color: Mpc.face
+            // 抬高绘制层级：预览气泡溢出到下方工具栏时也能显示
+            z: 2
             visible: app.fullscreen ? app.controlsVisible : true
 
             MpcSeekBar {
@@ -318,6 +535,7 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         width: 5
         cursorShape: Qt.SizeHorCursor
+        visible: window.windowResizable
         enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.LeftEdge)
     }
@@ -328,6 +546,7 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         width: 5
         cursorShape: Qt.SizeHorCursor
+        visible: window.windowResizable
         enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.RightEdge)
     }
@@ -338,6 +557,7 @@ ApplicationWindow {
         anchors.top: parent.top
         height: 5
         cursorShape: Qt.SizeVerCursor
+        visible: window.windowResizable
         enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.TopEdge)
     }
@@ -348,6 +568,7 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         height: 5
         cursorShape: Qt.SizeVerCursor
+        visible: window.windowResizable
         enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.BottomEdge)
     }
@@ -358,6 +579,7 @@ ApplicationWindow {
         width: 10
         height: 10
         cursorShape: Qt.SizeFDiagCursor
+        visible: window.windowResizable
         enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.LeftEdge | Qt.TopEdge)
     }
@@ -368,6 +590,7 @@ ApplicationWindow {
         width: 10
         height: 10
         cursorShape: Qt.SizeBDiagCursor
+        visible: window.windowResizable
         enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.RightEdge | Qt.TopEdge)
     }
@@ -378,6 +601,7 @@ ApplicationWindow {
         width: 10
         height: 10
         cursorShape: Qt.SizeBDiagCursor
+        visible: window.windowResizable
         enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.LeftEdge | Qt.BottomEdge)
     }
@@ -388,9 +612,14 @@ ApplicationWindow {
         width: 10
         height: 10
         cursorShape: Qt.SizeFDiagCursor
+        visible: window.windowResizable
         enabled: window.windowResizable
         onPressed: window.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
     }
+
+    // ---------- 窗口边框 ----------
+    // 边框由平台层用系统 API 绘制（圆角 + 深色细边框，与设置窗口一致），
+    // 不再用 QML 叠一层；视频子窗口也位于客户区内，不会盖住边框。
 
     // ---------- 全屏 / 自动隐藏 ----------
     Timer {
@@ -432,17 +661,25 @@ ApplicationWindow {
         }
         function onOpenFileRequested() { fileDialog.open() }
         function onOpenUrlRequested() { openUrlDialog.open() }
-        function onOptionsRequested(page) {
-            const sw = window.screen.width
-            const sh = window.screen.height
-            const margin = 24
-            const x = window.x + (window.width - optionsDialog.width) / 2
-            const y = window.y + (window.height - optionsDialog.height) / 2
-            optionsDialog.initialCategory = page
-            optionsDialog.x = Math.max(margin, Math.min(x, sw - optionsDialog.width - margin))
-            optionsDialog.y = Math.max(margin, Math.min(y, sh - optionsDialog.height - margin))
-            optionsDialog.show()
-            optionsDialog.requestActivate()
+        function onOptionsRequested(page) { window.showOptions(page) }
+        function onUiModeChanged() {
+            if (window.embedded) {
+                // 从独立选项窗口切到内嵌面板：关闭窗口，在原页面打开浮动面板
+                if (optionsDialog.visible) {
+                    const page = optionsDialog.currentPage
+                    optionsDialog.close()
+                    settingsPanel.visible = true
+                    optionsPanel.openAt(page)
+                    app.setDialogOpen(true)
+                }
+                app.showToast(qsTr("已切换到内嵌面板模式"))
+            } else {
+                if (settingsPanel.visible) {
+                    settingsPanel.visible = false
+                    app.setDialogOpen(false)
+                }
+                app.showToast(qsTr("已切换到传统窗口模式"))
+            }
         }
         function onConfirmRequested() {
             const item = window.activeFocusItem
@@ -463,6 +700,11 @@ ApplicationWindow {
         }
     }
 
+    Connections {
+        target: app.settings
+        function onChanged(key, value) { window.settingsRevision++ }
+    }
+
     // ---------- 打开文件 ----------
     FileDialog {
         id: fileDialog
@@ -477,7 +719,7 @@ ApplicationWindow {
         id: openUrlDialog
         modal: true
         // Android 没有独立窗口：Popup.Window 会让 IME 定位到错误的坐标
-        popupType: app.windowChromeAvailable ? Popup.Window : Popup.Item
+        popupType: (app.windowChromeAvailable && !window.embedded) ? Popup.Window : Popup.Item
         title: qsTr("打开地址")
         anchors.centerIn: Overlay.overlay
         width: 480
@@ -536,7 +778,7 @@ ApplicationWindow {
     Dialog {
         id: aboutDialog
         modal: true
-        popupType: app.windowChromeAvailable ? Popup.Window : Popup.Item
+        popupType: (app.windowChromeAvailable && !window.embedded) ? Popup.Window : Popup.Item
         title: qsTr("关于 cpAnyPlayer")
         anchors.centerIn: Overlay.overlay
         width: 460
@@ -588,6 +830,76 @@ ApplicationWindow {
         id: optionsDialog
     }
 
+    // ---------- 内嵌 UI 模式：浮动面板 ----------
+    // 无桌面窗口外壳（Android）时，所有子窗口都嵌入主窗口。
+    Item {
+        id: overlayLayer
+        anchors.fill: parent
+        z: 30
+        visible: window.embedded
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#000000"
+            opacity: 0.45
+            visible: settingsPanel.visible && settingsPanel.isFloating
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                hoverEnabled: true
+                onWheel: function (wheel) { wheel.accepted = true }
+            }
+        }
+
+        FloatingPanel {
+            id: settingsPanel
+            title: qsTr("选项")
+            mode: window.settingsPresentation
+            showClose: mode !== "fullscreen"
+            resizable: mode === "floating"
+
+            x: {
+                if (mode === "fullscreen") return 0
+                if (mode === "docked") return Math.max(0, overlayLayer.width - width)
+                return Math.max(0, (overlayLayer.width - width) / 2)
+            }
+            y: {
+                if (mode === "fullscreen") return window.chromeTop
+                if (mode === "docked") return window.chromeTop
+                const area = overlayLayer.height - window.chromeTop - window.bottomBars
+                return window.chromeTop + Math.max(0, (area - height) / 2)
+            }
+            width: {
+                if (mode === "fullscreen") return overlayLayer.width
+                if (mode === "docked") return Math.min(640, Math.max(480, overlayLayer.width * 0.62))
+                return Math.max(360, Math.min(920, overlayLayer.width - 32))
+            }
+            height: {
+                if (mode === "fullscreen") return overlayLayer.height - window.chromeTop
+                if (mode === "docked")
+                    return Math.max(320, overlayLayer.height - window.chromeTop - window.bottomBars)
+                return Math.max(280, Math.min(640, overlayLayer.height - 32))
+            }
+            visible: false
+
+            onCloseRequested: {
+                settingsPanel.visible = false
+                app.setDialogOpen(false)
+            }
+
+            OptionsPanel {
+                id: optionsPanel
+                anchors.fill: parent
+                onCloseRequested: {
+                    settingsPanel.visible = false
+                    app.setDialogOpen(false)
+                }
+                onApplied: app.showToast(qsTr("设置已应用"))
+            }
+        }
+    }
+
     // ---------- Toast ----------
     Rectangle {
         id: toast
@@ -622,3 +934,4 @@ ApplicationWindow {
             hideTimer.restart()
     }
 }
+

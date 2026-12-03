@@ -140,6 +140,10 @@ outHdr hdr10
 
 命令行：`cpap_app.exe --vk` 或 `--gpu vulkan` / `--gpu d3d11`（默认 D3D11）。
 
+持久化：选项 → 播放 → 输出 → **渲染 API**（`video/gpuApi` = auto/vulkan/d3d11），
+启动时在创建 mpv 之前读取并写入 `CPAP_MPV_GPU`；修改后**重启生效**，
+命令行参数仍可覆盖。
+
 > HDR 直通不需要 HDR 显示器：在不支持 HDR 的显示设备上，PQ/BT.2020 未做
 > tone mapping 时会呈现**发灰/发白**，这本身就是直通生效的视觉信号；
 > 自动化验收仍以 `video-out-params = pq|bt.2020` 与 `outHdr = hdr10` 为准。
@@ -154,12 +158,13 @@ outHdr hdr10
 | 色度 | `cscale`（默认 `bilinear`） |
 | 抗振铃 | `scale-antiring` / `cscale-antiring`（0–1） |
 | 锐化 | `sharpen`（0–1.5，libplacebo unsharp） |
-| 去色带 | `deband` + `deband-iterations` |
+| 去色带 | `deband` + `deband-iterations` + `deband-threshold` / `deband-grain` |
 | 线性光下采样 | `correct-downscaling` / `linear-downscaling` |
 | S 曲线上采样 | `sigmoid-upscaling` |
 | 插帧 | `interpolation` + `tscale=oversample` |
 | 去隔行 | `deinterlace=auto` |
-| 色彩 | `gamma` / `contrast` / `brightness` / `saturation`（-100–100） |
+| 色彩 | `gamma` / `contrast` / `brightness` / `saturation` / `hue`（-100–100） |
+| 伽马曲线 | `target-trc=auto|bt.1886|srgb|gamma2.2` |
 | 色调映射 | `tone-mapping=bt.2390|spline|mobius|clip` |
 | 抖动 | `dither=fruit|ordered|no` |
 

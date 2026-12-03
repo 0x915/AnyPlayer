@@ -55,21 +55,57 @@ ctest --test-dir build --output-on-failure
 ## 5. 产物
 
 ```
-build/
-├─ bin/
-│  ├─ cpAnyPlayer.exe
-│  ├─ Qt6Core.dll / Qt6Gui.dll / Qt6Quick.dll / ...
-│  ├─ mpv-2.dll              （若启用）
-│  └─ SDL3.dll               （若启用）
-└─ qml/                      QML 模块
+build/            （Debug）
+build-release/    （Release）
+├─ cpap_app.exe
+├─ Qt6*.dll / platforms/ / qml/ ...
+├─ mpv-2.dll / libmpv-2.dll      （若启用）
+└─ SDL3.dll                      （若启用）
+
+bin/              ← 发行版镜像（与发布包结构完全一致）
+├─ cpap_app.exe
+├─ Qt6*.dll、d3dcompiler_47.dll、dxcompiler.dll ...
+├─ platforms/ qml/ imageformats/ iconengines/ tls/ ...
+└─ libmpv-2.dll                  （若启用）
 ```
+
+> Windows 构建在链接后会自动执行 `windeployqt`，把 Qt DLL、插件和 QML 模块
+> 部署到 exe 同级目录；程序启动时把 `<exe>/qml` 加入 QML import path。
+> 因此 `build/cpap_app.exe` 可直接运行，**无需把 Qt 的 bin 目录加入 PATH**。
+>
+> 另有一个 `bin/` 目录与发布包结构一致：每次构建都会把最新的 `cpap_app.exe`
+> 与全部运行期依赖同步进去。直接双击 `bin\cpap_app.exe` 即可运行，也便于打包。
 
 ## 6. 部署（Windows）
 
+自动部署（默认行为，见 `src/CMakeLists.txt` 的 POST_BUILD）：
+
+- `windeployqt --qmldir src/ui/qml <exe>` 部署 Qt 运行库与 QML 模块；
+- `main.cpp` 启动时 `engine.addImportPath(applicationDirPath() + "/qml")`；
+- **不生成 `qt.conf`**（保留 Qt 默认插件搜索路径，测试的 offscreen 插件才能加载）；
+- 已有的 mpv / SDL3 DLL 拷贝步骤保持不变。
+
+### 6.1 发行版镜像目录 `bin/`
+
+| 项 | 说明 |
+|---|---|
+| 位置 | `${CMAKE_SOURCE_DIR}/bin`，由缓存变量 `CPAP_DIST_DIR` 覆盖 |
+| 开关 | `-DCPAP_SYNC_DIST=OFF` 可关闭 |
+| 同步时机 | **每次** `cmake --build`（ALL 目标 `cpap_dist`，每次构建都会执行） |
+| 同步内容 | 最新 `cpap_app.exe`、`windeployqt` 完整输出（Qt DLL/插件/QML）、mpv/SDL3 DLL |
+| 缺文件自愈 | 只删掉 `bin/` 里的某个 DLL 后重新构建即可补齐 |
+| Debug 构建 | 默认**不**同步，避免调试版 exe / `*d.dll` 混进发行镜像（`-DCPAP_SYNC_DIST_DEBUG=ON` 可强制） |
+| 版本控制 | 已在 `.gitignore` 忽略 |
+
+> 单独执行同步：`cmake --build build-release --target cpap_dist`。
+> 需要干净的发行包时，用 Release 构建后直接压缩 `bin/` 即可。
+
+需要手动部署到发布包时：
+
 ```powershell
-windeployqt --qmldir src/ui/qml build/bin/cpAnyPlayer.exe
-Copy-Item third_party/mpv/bin/mpv-2.dll build/bin/
-Copy-Item third_party/sdl3/bin/SDL3.dll build/bin/
+windeployqt --qmldir src/ui/qml bin/cpap_app.exe
+Copy-Item third_party/mpv/mpv-2.dll bin/
+Copy-Item third_party/sdl3/bin/SDL3.dll bin/
 ```
 
 发布包结构：

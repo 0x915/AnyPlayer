@@ -3,16 +3,33 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Cpap 1.0
 import "../theme/MpcTheme.js" as Mpc
+import "ToolbarCatalog.js" as Toolbar
 
-// 现代 MPC-HC 底部工具栏
+// 现代 MPC-HC 底部工具栏：布局由 ui/toolbar/layout 驱动，可在选项中调整。
 Rectangle {
     id: root
 
     color: Mpc.face
     implicitHeight: 44
     readonly property bool hovered: hoverHandler.hovered
-    // 窄屏（手机竖屏）只保留核心按钮，避免工具栏溢出
     readonly property bool compact: root.width < 720
+    property int settingsRevision: 0
+    property var firstFocusItem: null
+
+    readonly property var layoutModel: {
+        settingsRevision
+        return Toolbar.parse(app.settings.get("ui/toolbar/layout", Toolbar.defaultLayout))
+    }
+
+    function settingInt(key, fallback) {
+        settingsRevision
+        return app.settings.get(key, fallback)
+    }
+
+    Connections {
+        target: app.settings
+        function onChanged(key, value) { root.settingsRevision++ }
+    }
 
     HoverHandler { id: hoverHandler }
 
@@ -25,7 +42,25 @@ Rectangle {
     }
 
     function focusFirst() {
-        playButton.forceActiveFocus()
+        if (root.firstFocusItem)
+            root.firstFocusItem.forceActiveFocus()
+    }
+
+    function run(cfg) {
+        if (!cfg) return
+        switch (cfg.action) {
+        case "open": app.requestOpenFile(); break
+        case "seekSmallBack": app.player.seekBy(-root.settingInt("playback/seekSmall", 5000)); break
+        case "seekSmallFwd": app.player.seekBy(root.settingInt("playback/seekSmall", 5000)); break
+        case "seekLargeBack": app.player.seekBy(-root.settingInt("playback/seekLarge", 30000)); break
+        case "seekLargeFwd": app.player.seekBy(root.settingInt("playback/seekLarge", 30000)); break
+        case "play": app.player.togglePause(); break
+        case "stop": app.player.stop(); break
+        case "mute": app.player.setMuted(!app.player.muted); break
+        case "panel": app.sidePanelVisible = !app.sidePanelVisible; break
+        case "fullscreen": app.toggleFullscreen(); break
+        case "settings": app.requestOptions(); break
+        }
     }
 
     RowLayout {
@@ -34,71 +69,97 @@ Rectangle {
         anchors.rightMargin: 10
         spacing: 2
 
-        MpcIconButton {
-            iconSource: "qrc:/icons/folder.svg"
-            toolTip: qsTr("打开文件（Ctrl+O）")
-            onClicked: app.requestOpenFile()
-        }
-        MpcIconButton {
-            iconSource: "qrc:/icons/rewind.svg"
-            toolTip: qsTr("后退 30 秒")
-            visible: !root.compact
-            onClicked: app.player.seekBy(-30000)
-        }
-        MpcIconButton {
-            iconSource: "qrc:/icons/prev.svg"
-            toolTip: qsTr("后退 5 秒")
-            visible: !root.compact
-            onClicked: app.player.seekBy(-5000)
-        }
-        MpcIconButton {
-            id: playButton
-            iconSource: app.player.playing ? "qrc:/icons/pause.svg" : "qrc:/icons/play.svg"
-            toolTip: qsTr("播放 / 暂停（Space）")
-            onClicked: app.player.togglePause()
-        }
-        MpcIconButton {
-            iconSource: "qrc:/icons/stop.svg"
-            toolTip: qsTr("停止")
-            onClicked: app.player.stop()
-        }
-        MpcIconButton {
-            iconSource: "qrc:/icons/next.svg"
-            toolTip: qsTr("前进 5 秒")
-            visible: !root.compact
-            onClicked: app.player.seekBy(5000)
-        }
-        MpcIconButton {
-            iconSource: "qrc:/icons/forward.svg"
-            toolTip: qsTr("前进 30 秒")
-            visible: !root.compact
-            onClicked: app.player.seekBy(30000)
-        }
+        Repeater {
+            model: root.layoutModel
 
-        Item { width: 10 }
+            delegate: Loader {
+                id: loader
+
+                required property var modelData
+                property var cfg: modelData
+
+                sourceComponent: !cfg ? null
+                    : cfg.kind === "icon" ? iconComp
+                    : cfg.kind === "time" ? timeComp
+                    : cfg.kind === "volume" ? volumeComp
+                    : cfg.kind === "percent" ? percentComp
+                    : cfg.kind === "spacer" ? spacerComp
+                    : separatorComp
+
+                visible: !!cfg && (!root.compact || !cfg.compactHidden)
+                         && !(cfg.id === "playlist" && root.width < 520)
+                Layout.alignment: Qt.AlignVCenter
+                Layout.fillWidth: cfg && cfg.kind === "spacer"
+                Layout.preferredWidth: !cfg ? 0
+                    : cfg.kind === "volume" ? 92
+                    : cfg.kind === "time" ? (root.compact ? 88 : 104)
+                    : cfg.kind === "percent" ? 38
+                    : cfg.kind === "separator" ? 1
+                    : cfg.kind === "spacer" ? 10
+                    : -1
+                Layout.preferredHeight: !cfg ? 0
+                    : cfg.kind === "separator" ? 22
+                    : -1
+
+                onLoaded: {
+                    if (!item) return
+                    item.cfg = loader.cfg
+                    if (loader.cfg && loader.cfg.id === "play")
+                        root.firstFocusItem = item
+                    else if (!root.firstFocusItem)
+                        root.firstFocusItem = item
+                }
+            }
+        }
+    }
+
+    Component {
+        id: iconComp
+
+        MpcIconButton {
+            id: button
+
+            property var cfg
+
+            iconSource: cfg && cfg.id === "play"
+                        ? (app.player.playing ? "qrc:/icons/pause.svg" : "qrc:/icons/play.svg")
+                        : cfg && cfg.id === "mute"
+                          ? (app.player.muted ? "qrc:/icons/mute.svg" : "qrc:/icons/volume.svg")
+                          : (cfg ? cfg.icon : "")
+            toolTip: cfg ? cfg.label : ""
+            active: !!cfg && ((cfg.id === "playlist" && app.sidePanelVisible)
+                              || (cfg.id === "fullscreen" && app.fullscreen))
+            onClicked: root.run(button.cfg)
+        }
+    }
+
+    Component {
+        id: timeComp
 
         Text {
+            property var cfg
+
             text: Mpc.time(app.player.positionMs) + " / " + Mpc.time(app.player.durationMs)
             color: Mpc.textDim
             font.pixelSize: Mpc.fontSmallPx
-            width: root.compact ? 88 : 104
+            verticalAlignment: Text.AlignVCenter
             horizontalAlignment: Text.AlignLeft
+            elide: Text.ElideRight
         }
+    }
 
-        Item { Layout.fillWidth: true }
+    Component {
+        id: volumeComp
 
-        MpcIconButton {
-            iconSource: app.player.muted ? "qrc:/icons/mute.svg" : "qrc:/icons/volume.svg"
-            toolTip: app.player.muted ? qsTr("取消静音（M）") : qsTr("静音（M）")
-            onClicked: app.player.setMuted(!app.player.muted)
-        }
         MpcSlider {
             id: volumeSlider
-            Layout.preferredWidth: 92
-            visible: !root.compact
+
+            property var cfg
+
             from: 0
             to: 100
             implicitHeight: 18
+
             Binding on value {
                 when: !volumeSlider.pressed
                 value: app.player.volume
@@ -106,32 +167,46 @@ Rectangle {
             }
             onMoved: app.player.setVolume(value)
         }
+    }
+
+    Component {
+        id: percentComp
+
         Text {
+            property var cfg
+
             text: Math.round(app.player.volume) + "%"
             color: Mpc.textDim
             font.pixelSize: Mpc.fontSmallPx
-            width: 38
-            visible: !root.compact
+            verticalAlignment: Text.AlignVCenter
+            horizontalAlignment: Text.AlignHCenter
         }
+    }
 
-        Item { width: 6 }
+    Component {
+        id: spacerComp
 
-        MpcIconButton {
-            iconSource: "qrc:/icons/playlist.svg"
-            toolTip: qsTr("播放列表")
-            active: app.sidePanelVisible
-            onClicked: app.sidePanelVisible = !app.sidePanelVisible
+        Item {
+            property var cfg
+            width: 10
+            height: 1
         }
-        MpcIconButton {
-            iconSource: "qrc:/icons/fullscreen.svg"
-            toolTip: app.fullscreen ? qsTr("退出全屏（Esc）") : qsTr("全屏（F11）")
-            active: app.fullscreen
-            onClicked: app.toggleFullscreen()
-        }
-        MpcIconButton {
-            iconSource: "qrc:/icons/settings.svg"
-            toolTip: qsTr("选项（Ctrl+,）")
-            onClicked: app.requestOptions()
+    }
+
+    Component {
+        id: separatorComp
+
+        Item {
+            property var cfg
+            width: 1
+            height: 22
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 1
+                height: 16
+                color: Mpc.border
+            }
         }
     }
 

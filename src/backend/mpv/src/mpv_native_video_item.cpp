@@ -106,8 +106,8 @@ void MpvNativeVideoItem::syncGeometry() {
     const int w = qMax(1, qRound(width() * dpr));
     const int h = qMax(1, qRound(height() * dpr));
 
-    SetWindowPos(reinterpret_cast<HWND>(hwnd_), HWND_TOP, x, y, w, h,
-                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    const UINT flags = SWP_NOACTIVATE | (isVisible() ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
+    SetWindowPos(reinterpret_cast<HWND>(hwnd_), HWND_TOP, x, y, w, h, flags);
 #endif
 }
 
@@ -117,3 +117,4 @@ void MpvNativeVideoItem::geometryChange(const QRectF& newGeometry, const QRectF&
 }
 
 } // namespace cpap
+

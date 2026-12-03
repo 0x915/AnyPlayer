@@ -85,6 +85,24 @@ MpcMenu {
     }
 
     MpcMenu {
+        title: qsTr("章节")
+        enabled: app.player.chapters.length > 0
+
+        Repeater {
+            model: app.player.chapters
+
+            delegate: MpcMenuItem {
+                required property var modelData
+                required property int index
+
+                text: (index + 1) + ". "
+                      + (modelData.title.length > 0 ? modelData.title : Mpc.time(modelData.timeMs))
+                onTriggered: app.player.seekTo(modelData.timeMs)
+            }
+        }
+    }
+
+    MpcMenu {
         title: qsTr("字幕")
         MpcMenuItem {
             id: ctxSubs
@@ -94,7 +112,7 @@ MpcMenu {
         }
         MpcMenuItem { text: qsTr("下一字幕轨道"); onTriggered: app.player.cycleSubtitleTrack() }
         MpcMenuSeparator {}
-        MpcMenuItem { text: qsTr("字幕选项…"); onTriggered: app.requestOptionsAt(3) }
+        MpcMenuItem { text: qsTr("字幕选项…"); onTriggered: app.requestOptionsAt(13) }
     }
 
     MpcMenu {
@@ -128,7 +146,7 @@ MpcMenu {
         }
         MpcMenuItem {
             text: qsTr("画面选项…")
-            onTriggered: app.requestOptionsAt(1)
+            onTriggered: app.requestOptionsAt(10)
         }
     }
 

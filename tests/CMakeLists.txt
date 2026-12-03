@@ -26,3 +26,18 @@ else()
     set_tests_properties(scope_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+# 应用把 Qt DLL 部署到 build/ 后，Qt 以前缀=exe 目录查找插件；
+# 测试需要 offscreen 插件，显式复制到 platforms/。
+if (_cpap_qt_bin)
+    get_filename_component(_cpap_qt_prefix "${_cpap_qt_bin}" DIRECTORY)
+    file(GLOB _cpap_offscreen_plugins "${_cpap_qt_prefix}/plugins/platforms/qoffscreen*.dll")
+    if (_cpap_offscreen_plugins)
+        add_custom_command(TARGET cpap_scope_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                    "$<TARGET_FILE_DIR:cpap_scope_tests>/platforms"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_cpap_offscreen_plugins}
+                    "$<TARGET_FILE_DIR:cpap_scope_tests>/platforms/"
+            COMMENT "Copying offscreen platform plugin for scope tests")
+    endif()
+endif()
