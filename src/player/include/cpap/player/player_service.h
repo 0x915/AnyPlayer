@@ -38,6 +38,7 @@ class PlayerService : public QObject, public IStatusSink {
     Q_PROPERTY(QVariantList chapters READ chapters NOTIFY chaptersChanged)
     Q_PROPERTY(bool previewSupported READ previewSupported NOTIFY previewSupportedChanged)
     Q_PROPERTY(int previewRevision READ previewRevision NOTIFY previewFrameChanged)
+    Q_PROPERTY(qint64 previewFrameMs READ previewFrameMs NOTIFY previewFrameChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY statusChanged)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
 
@@ -76,9 +77,10 @@ public:
     /// 由 app 注入的缩略图后端（第二路解码），保持 player 层与具体后端解耦。
     void setPreviewBackend(bool available,
                            std::function<void(const QString&)> openFile,
-                           std::function<void(qint64)> requestFrame);
-    /// 后端交回一帧缩略图。
-    void deliverPreviewFrame(const QImage& image);
+                           std::function<void(qint64, bool)> requestFrame);
+    /// 后端交回一帧缩略图；positionMs 是该帧在片中的**真实**时间戳
+    /// （关键帧 seek 会落在关键帧上，与光标请求位置可能不同）。
+    void deliverPreviewFrame(const QImage& image, qint64 positionMs = -1);
 
 public slots:
     void open(const QUrl& url);
@@ -101,11 +103,13 @@ public slots:
     void setSubtitleFontSize(int points);
     void setVideoOption(const QString& name, const QString& value);
 
-    /// 抓取某一时刻的缩略图（悬停/拖动进度条时用）；最大高度 maxHeight 像素。
-    Q_INVOKABLE void requestPreviewAt(int positionMs, int maxHeight = 72);
+    /// 抓取某一时刻的缩略图（悬停/拖动进度条时用）；maxHeight 为像素高度，
+    /// exact=false 表示只要关键帧（拖动中追求响应速度）。
+    Q_INVOKABLE void requestPreviewAt(int positionMs, int maxHeight = 72, bool exact = true);
 
     QImage previewFrame() const { return previewFrame_; }
     int previewRevision() const { return previewRevision_; }
+    qint64 previewFrameMs() const { return previewFrameMs_; }
     bool previewSupported() const { return previewSupported_; }
 
 signals:
@@ -128,11 +132,12 @@ private:
     QString backendName_ = QStringLiteral("none");
     QImage previewFrame_;
     int previewRevision_ = 0;
+    qint64 previewFrameMs_ = -1;
     bool previewSupported_ = true;
     int previewFailures_ = 0;
     int pendingPreviewHeight_ = 72;
     std::function<void(const QString&)> previewOpen_;
-    std::function<void(qint64)> previewRequest_;
+    std::function<void(qint64, bool)> previewRequest_;
     QString previewPath_;
 };
 

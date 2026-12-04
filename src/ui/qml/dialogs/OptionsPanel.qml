@@ -146,6 +146,12 @@ Item {
         property int seekLarge: 30000
         property int volumeStep: 5
 
+        // 播放 · 进度条帧预览采样网格
+        property string previewMode: "time"   // time | pixel | frame
+        property int previewStepMs: 500
+        property int previewStepPx: 10
+        property int previewStepFps: 10
+
         // 视频
         property string scale: "ewa_lanczossharp"
         property string dscale: "hermite"
@@ -171,6 +177,8 @@ Item {
         property string gpuApi: "auto"
         property string targetTrc: "auto"
         property real hue: 0
+        // 硬件解码（CPU 占用的最大影响因素；auto-safe 在部分显卡/编码上会退回软解）
+        property string hwdec: "auto-safe"
 
         // 全屏
         property int autohideMs: 3000
@@ -200,6 +208,10 @@ Item {
         draft.seekSmall = app.settings.get("playback/seekSmall", 5000)
         draft.seekLarge = app.settings.get("playback/seekLarge", 30000)
         draft.volumeStep = app.settings.get("playback/volumeStep", 5)
+        draft.previewMode = app.settings.get("ui/previewMode", "time")
+        draft.previewStepMs = app.settings.get("ui/previewStepMs", 500)
+        draft.previewStepPx = app.settings.get("ui/previewStepPx", 10)
+        draft.previewStepFps = app.settings.get("ui/previewStepFps", 10)
 
         draft.scale = app.settings.get("video/scale", "ewa_lanczossharp")
         draft.dscale = app.settings.get("video/dscale", "hermite")
@@ -223,6 +235,7 @@ Item {
         draft.debandThreshold = app.settings.get("video/debandThreshold", 32)
         draft.debandGrain = app.settings.get("video/debandGrain", 0)
         draft.gpuApi = app.settings.get("video/gpuApi", "auto")
+        draft.hwdec = app.settings.get("video/hwdec", "auto-safe")
         draft.targetTrc = app.settings.get("video/targetTrc", "auto")
         draft.hue = app.settings.get("video/hue", 0)
 
@@ -252,6 +265,10 @@ Item {
         app.settings.set("playback/seekSmall", draft.seekSmall)
         app.settings.set("playback/seekLarge", draft.seekLarge)
         app.settings.set("playback/volumeStep", draft.volumeStep)
+        app.settings.set("ui/previewMode", draft.previewMode)
+        app.settings.set("ui/previewStepMs", draft.previewStepMs)
+        app.settings.set("ui/previewStepPx", draft.previewStepPx)
+        app.settings.set("ui/previewStepFps", draft.previewStepFps)
 
         app.settings.set("video/scale", draft.scale)
         app.settings.set("video/dscale", draft.dscale)
@@ -275,6 +292,7 @@ Item {
         app.settings.set("video/debandThreshold", draft.debandThreshold)
         app.settings.set("video/debandGrain", draft.debandGrain)
         app.settings.set("video/gpuApi", draft.gpuApi)
+        app.settings.set("video/hwdec", draft.hwdec)
         app.settings.set("video/targetTrc", draft.targetTrc)
         app.settings.set("video/hue", draft.hue)
 
@@ -1122,6 +1140,89 @@ Item {
                                         }
                                     }
 
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        title: qsTr("进度条帧预览")
+
+                                        OptRow {
+                                            label: qsTr("采样方式")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "previewMode"
+                                                values: ["time", "pixel", "frame"]
+                                                labels: [qsTr("按时间间隔（如 0.5 s 一格）"),
+                                                         qsTr("按像素间隔（如 10 px 一格）"),
+                                                         qsTr("按帧率间隔（如 10 fps，每秒 10 格）")]
+                                            }
+                                        }
+
+                                        OptRow {
+                                            visible: draft.previewMode === "time"
+                                            label: qsTr("时间间隔")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "previewStepMs"
+                                                from: 100
+                                                to: 2000
+                                                stepSize: 100
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 52
+                                                text: (draft.previewStepMs / 1000).toFixed(1) + " s"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+
+                                        OptRow {
+                                            visible: draft.previewMode === "pixel"
+                                            label: qsTr("像素间隔")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "previewStepPx"
+                                                from: 1
+                                                to: 40
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 52
+                                                text: draft.previewStepPx + " px"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+
+                                        OptRow {
+                                            visible: draft.previewMode === "frame"
+                                            label: qsTr("取样帧率")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "previewStepFps"
+                                                from: 1
+                                                to: 30
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 52
+                                                text: draft.previewStepFps + " fps"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("缩略图下方的时间只会在网格点上取值：按时间 → 0:00:00.500 / 0:00:01.000；按像素 → 该像素对应的毫秒时间；按帧率 → 秒/帧号（如 0:02:16/3）。取样点越密越跟手，但每次取帧都要解码，建议 0.5 s 或 5~10 px。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
                                     OptPlaceholder {
                                         text: qsTr("MPC-HC 的“播放结束后动作”“自动播放下一文件”“暂停时最小化窗口”等选项尚未接入。")
                                     }
@@ -1158,6 +1259,27 @@ Item {
                                                          qsTr("Vulkan（重启生效）"),
                                                          qsTr("D3D11（重启生效）")]
                                             }
+                                        }
+
+                                        OptRow {
+                                            label: qsTr("硬件解码")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "hwdec"
+                                                values: ["auto-safe", "auto-copy-safe", "d3d11va", "no"]
+                                                labels: [qsTr("自动（推荐）"),
+                                                         qsTr("自动 + 回拷（部分显卡更稳）"),
+                                                         qsTr("D3D11VA（Windows）"),
+                                                         qsTr("关闭（纯软件解码，CPU 最高）")]
+                                            }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("硬件解码不生效时会退回软件解码，CPU 占用明显升高。可在上方“硬件解码”状态处查看当前是否生效。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
                                         }
 
                                         Grid {
@@ -1349,6 +1471,13 @@ Item {
                                             text: qsTr("插帧（interpolation）")
                                             draft: panel.draftRef
                                             key: "interpolation"
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("插帧会把每一帧按显示器刷新率重采样（24fps 在 120Hz 上等于 5 倍帧数），CPU / GPU 占用明显升高；觉得风扇吵或占用高时先关掉它。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
                                         }
                                         OptCheck {
                                             text: qsTr("自动去隔行（deinterlace）")

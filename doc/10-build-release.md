@@ -125,6 +125,44 @@ cpAnyPlayer-0.1.0-win64/
 └─ README.txt
 ```
 
+### 6.2 运行期诊断开关
+
+排查「CPU 占用高 / 画面异常 / 渲染后端差异」时，可用环境变量覆盖 mpv 选项（仅在 `mpv_initialize` 之前生效）：
+
+```powershell
+# 关闭硬件解码（对比软解/硬解的 CPU 差异）
+$env:CPAP_MPV_OPT = "hwdec=no"
+# 强制指定硬解，避免 auto-safe 在部分显卡上退回软解
+$env:CPAP_MPV_OPT = "hwdec=d3d11va"
+# 排查抖动/掉帧时常用的组合
+$env:CPAP_MPV_OPT = "hwdec=d3d11va;d3d11-flip=yes;video-sync=display-resample"
+# 切换 GPU 后端（等价于 设置 → 渲染 API，但可绕过已保存设置）
+$env:CPAP_MPV_GPU = "vulkan"    # 或留空使用 D3D11
+
+bin\cpap_app.exe "影片.mkv"
+```
+
+定位 CPU 占用的顺序：
+
+0. **先看日志文件**：发行版没有控制台，日志写在
+   `%LOCALAPPDATA%\cpap\cpAnyPlayer\logs\cpap.log`（每次启动重写）。
+   播放时每 5 秒会有一行 `[stats]`，形如：
+   ```
+   [INFO ][stats] hwdec=d3d11va vo=gpu-next api=d3d11/d3d11 sync=audio interp=yes \
+   vfps=23.98 dfps=120.00 drop=0 mistimed=0 decdrop=0 pix=d3d11 1920x1080 cpu=3.1%
+   ```
+   - `hwdec` 为 `(none)` / `no` → 在跑软解，基本上就是 CPU 高的原因；
+   - `interp=yes` → 插帧开启，帧数会按刷新率放大（24fps@120Hz = 5 倍）；
+   - `drop` / `mistimed` / `decdrop` 不为 0 → 渲染跟不上；
+   - `cpu=` 是「单核百分比」，除以核心数才是任务管理器里的数值。
+1. **看硬解是否生效**：`设置 → 信息 → 媒体信息` 里的「硬解」；或日志里的 `hwdec: d3d11va`。
+   若是 `(none)` / `no`，说明退回了软解，用上面的 `hwdec=d3d11va` 试。
+2. **看是否在解码之外**：暂停后 CPU 应回落到接近 0；不回落则用任务管理器的
+   「详细信息 → 分析等待链」或 Process Explorer 看具体线程。
+3. **看渲染后端**：同一文件对比 `CPAP_MPV_GPU=vulkan` 与默认 D3D11 的占用。
+4. 进度条缩略图使用第二路解码器，**只在首次悬停时才启动**；如果从未用过预览，
+   它不会占用任何解码资源。
+
 ## 7. 版本
 
 | 项 | 规则 |

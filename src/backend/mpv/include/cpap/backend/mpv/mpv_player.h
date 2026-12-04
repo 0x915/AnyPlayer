@@ -67,9 +67,11 @@ private:
     bool finishInit(bool flushPending);
     bool loadFile(std::string_view url, std::string* error);
     void processEvents();
-    void publish();
-    void readProperties();
+    void publish(bool forceCold = false);
+    void readProperties(bool cold);
     void readChapters();
+    /// 每 5 秒记录一次解码/渲染/CPU 状态，供用户回报问题时定位。
+    void logRuntimeStats();
 
     mpv_handle* mpv_ = nullptr;
     IStatusSink* sink_ = nullptr;
@@ -81,6 +83,8 @@ private:
     bool renderReady_ = false;
     std::string pendingUrl_;
     QTimer positionTimer_;
+    QTimer statsTimer_;
+    int coldTicks_ = 0;
 
     // 初始化前收到的命令
     bool pendingPaused_ = false;

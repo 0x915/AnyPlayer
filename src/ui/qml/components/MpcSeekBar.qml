@@ -20,6 +20,12 @@ Item {
     property real dragFraction: 0
     property real pendingSeek: -1
 
+    // ---------- 帧预览采样配置（由 Main 注入，设置在 播放 → 进度条帧预览） ----------
+    property string previewMode: "time"   // time | pixel | frame
+    property int previewStepMs: 500       // time 模式：每格多少毫秒
+    property int previewStepPx: 10        // pixel 模式：每格多少像素
+    property int previewStepFps: 10       // frame 模式：每秒多少格
+
     readonly property real duration: Math.max(1, app.player.durationMs)
     readonly property real positionFraction:
         Math.max(0, Math.min(1, app.player.positionMs / duration))
@@ -29,14 +35,22 @@ Item {
     readonly property real hoverFraction: {
         if (dragging) return dragFraction
         if (!hoverHandler.hovered) return shownFraction
-        return clampFraction(hoverHandler.point.position.x)
+        // 量化到整像素：鼠标亚像素抖动不应该触发新的缩略图请求
+        return clampFraction(Math.round(hoverHandler.point.position.x))
     }
     readonly property int previewMs: Math.round((dragging ? dragFraction : hoverFraction) * duration)
-    readonly property var previewChapter: {
+    /// 预览是否激活（悬停或拖动）——预览气泡由 Main 在顶层绘制。
+    readonly property bool previewActive: hovered || dragging
+    /// 光标在本组件内的 x（供顶层气泡定位）。
+    readonly property real previewCursorX:
+        track.x + (dragging ? dragFraction : hoverFraction) * track.width
+    readonly property var previewChapter: chapterAt(previewMs)
+    /// 按时间找所在章节（缩略图显示的是真实帧时间，章节应该跟帧走）。
+    function chapterAt(ms) {
         const list = app.player.chapters
         var found = null
         for (var i = 0; i < list.length; ++i) {
-            if (list[i].timeMs <= previewMs) found = list[i]
+            if (list[i].timeMs <= ms) found = list[i]
             else break
         }
         return found
@@ -75,20 +89,96 @@ Item {
             seekThrottle.start()
     }
 
-    // 悬停/拖动都请求缩略图（第二路解码）；限流避免频繁解码
+    // 悬停/拖动都请求缩略图（第二路解码）。
+    property double lastPreviewAt: 0
+
+    // ---------- 采样网格 ----------
+    // 光标位置先落到网格上，只有「网格点变了」才取帧，次数天然被网格密度限制。
+    // 三种网格（设置里可选）：
+    //   time  → 固定时间步长（例：0.5 s 一格 → 只可能显示 0:00:00.500 / 0:00:01.000 …）
+    //   pixel → 固定像素步长（例：10 px 一格 → 每个像素点对应一个毫秒级时间）
+    //   frame → 固定取样帧率（例：10 fps → 每秒 10 格，标签显示 秒/第几帧）
+    readonly property int previewGridMs: {
+        if (previewMode === "frame")
+            return Math.max(10, Math.round(1000 / Math.max(1, previewStepFps)))
+        if (previewMode === "pixel")
+            return Math.max(20, Math.round(duration / Math.max(1, track.width)
+                                           * Math.max(1, previewStepPx)))
+        return Math.max(50, previewStepMs)
+    }
+
+    /// 当前网格点对应的时间（毫秒）——缩略图要抓的就是这一帧
+    readonly property int requestMs: {
+        const dur = Math.max(1, duration)
+        if (previewMode === "pixel") {
+            const w = Math.max(1, track.width)
+            const rel = Math.max(0, Math.min(1, (previewCursorX - track.x) / w))
+            const step = Math.max(1, previewStepPx)
+            const px = Math.round(rel * w / step) * step
+            return Math.round(Math.min(1, px / w) * dur)
+        }
+        const step = previewMode === "frame"
+                     ? Math.max(10, Math.round(1000 / Math.max(1, previewStepFps)))
+                     : Math.max(50, previewStepMs)
+        return Math.round(previewMs / step) * step
+    }
+
+    property int lastSampleMs: -1
+    property bool pendingExact: false
+
+    function requestPreviewNow(exact) {
+        if (!app.player.previewSupported) return
+        root.lastPreviewAt = Date.now()
+        app.player.requestPreviewAt(root.requestMs, 84, exact)
+    }
+
+    function schedulePreview() {
+        // 网格粗（≥ 150 ms 一格）→ 每格直接要精确帧，标签时间与画面严格对应；
+        // 网格细（像素级）→ 移动中先给关键帧跟手。
+        const exact = root.previewGridMs >= 150
+        if (Date.now() - root.lastPreviewAt >= 60) {
+            root.requestPreviewNow(exact)
+        } else {
+            root.pendingExact = exact
+            frameThrottle.restart()
+        }
+        // 无论如何都在停下后补一次最终精确帧：
+        // 移动中的请求会被合并成最新一次，如果没有这一枪，
+        // 快速划动后可能停在某点却显示着上一张图。
+        exactSettle.restart()
+    }
+
     Timer {
         id: frameThrottle
-        interval: 120
+        interval: 60
         repeat: false
-        onTriggered: {
-            if (app.player.previewSupported)
-                app.player.requestPreviewAt(root.previewMs, 84)
-        }
+        onTriggered: root.requestPreviewNow(root.pendingExact)
+    }
+
+    Timer {
+        id: exactSettle
+        interval: 160
+        repeat: false
+        // 用触发时刻的 requestMs：始终对准最后一次停留的位置
+        onTriggered: root.requestPreviewNow(true)
     }
 
     onPreviewMsChanged: {
-        if ((root.hovered || root.dragging) && app.player.previewSupported)
-            frameThrottle.restart()
+        if (!(root.hovered || root.dragging) || !app.player.previewSupported)
+            return
+        if (root.requestMs === root.lastSampleMs)
+            return
+        root.lastSampleMs = root.requestMs
+        root.schedulePreview()
+    }
+
+    onHoveredChanged: {
+        if (root.hovered && app.player.previewSupported) {
+            root.lastSampleMs = -1
+            root.pendingExact = root.previewGridMs >= 150
+            root.requestPreviewNow(root.pendingExact)
+            exactSettle.restart()
+        }
     }
 
     // ---------- 轨道 ----------
@@ -212,77 +302,4 @@ Item {
     // 键盘：← / → 步进
     Keys.onLeftPressed: app.player.seekBy(-5000)
     Keys.onRightPressed: app.player.seekBy(5000)
-
-    // ---------- 预览气泡 ----------
-    // 不用 Popup：Popup.Window 会在开关时向滑块补发坐标被映射为 (0,0) 的
-    // 合成鼠标事件，导致拖动跳到开头。
-    // 视频是原生子窗口，无法在其上叠加 QML；因此气泡放在进度条下方的
-    // 工具栏区域内，并把高度限制在窗口可见范围内。
-    Rectangle {
-        id: previewBubble
-
-        z: 50
-        visible: root.hovered || root.dragging
-
-        readonly property int margin: 4
-        readonly property real sceneY: root.mapToItem(null, 0, root.height).y
-        readonly property real windowH: root.Window.window ? root.Window.window.height : 0
-        readonly property int available: windowH > 0
-            ? Math.max(24, Math.round(windowH - sceneY - margin - margin))
-            : 40
-
-        x: Math.max(2, Math.min(root.width - width - 2,
-                                track.x + (root.dragging ? root.dragFraction : root.hoverFraction) * track.width - width / 2))
-        y: root.height + margin
-        width: Math.min(root.width - 4, bubbleRow.implicitWidth + 12)
-        height: Math.min(available, bubbleRow.implicitHeight + 8)
-        radius: 5
-        color: "#E6242424"
-        border.width: 1
-        border.color: "#4A4A4A"
-        clip: true
-
-        Row {
-            id: bubbleRow
-            anchors.centerIn: parent
-            spacing: 6
-
-            // 真实画面缩略图（第二路解码）；不支持时自动隐藏
-            Image {
-                anchors.verticalCenter: parent.verticalCenter
-                readonly property bool hasFrame: app.player.previewSupported
-                                                  && app.player.previewRevision > 0
-                visible: hasFrame && status === Image.Ready
-                source: hasFrame
-                        ? "image://preview/thumb?" + app.player.previewRevision
-                        : ""
-                width: visible ? 50 : 0
-                height: 28
-                sourceSize.height: 56
-                fillMode: Image.PreserveAspectCrop
-                cache: false
-                asynchronous: true
-            }
-
-            Column {
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 0
-
-                Text {
-                    text: Mpc.time(root.previewMs)
-                    color: Mpc.text
-                    font.pixelSize: 11
-                    font.bold: true
-                }
-                Text {
-                    visible: root.previewChapter && root.previewChapter.title.length > 0
-                    text: root.previewChapter ? root.previewChapter.title : ""
-                    color: Mpc.textDim
-                    font.pixelSize: 9
-                    elide: Text.ElideRight
-                    width: Math.min(150, implicitWidth)
-                }
-            }
-        }
-    }
 }

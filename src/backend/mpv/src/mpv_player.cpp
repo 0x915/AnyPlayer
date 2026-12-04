@@ -13,6 +13,10 @@
 
 #include <cstring>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace cpap {
 
 namespace {
@@ -94,6 +98,23 @@ MpvPlayer::MpvPlayer(QObject* parent) : QObject(parent) {
     mpv_set_option_string(mpv_, "panscan", "0.0");
     mpv_set_option_string(mpv_, "sub-auto", "fuzzy");
 
+    // 诊断用：环境变量 CPAP_MPV_OPT="key=value;key=value" 可在 initialize 之前覆盖 mpv 选项，
+    // 便于定位解码/渲染相关的问题（例如 CPAP_MPV_OPT="hwdec=no;d3d11-flip=yes"）。
+    const QByteArray optionOverrides = qgetenv("CPAP_MPV_OPT");
+    if (!optionOverrides.isEmpty()) {
+        const QList<QByteArray> pairs = optionOverrides.split(';');
+        for (const QByteArray& pair : pairs) {
+            const int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            const QByteArray key = pair.left(eq).trimmed();
+            const QByteArray value = pair.mid(eq + 1).trimmed();
+            if (key.isEmpty()) continue;
+            mpv_set_option_string(mpv_, key.constData(), value.constData());
+            cpap::logMessage(cpap::LogLevel::Debug, "cpap",
+                             ("mpv option override: " + pair).constData());
+        }
+    }
+
     status_.state = PlaybackState::Idle;
     status_.volume = 100.0f;
     status_.speed = 1.0;
@@ -102,6 +123,12 @@ MpvPlayer::MpvPlayer(QObject* parent) : QObject(parent) {
     positionTimer_.setInterval(100);
     positionTimer_.setTimerType(Qt::CoarseTimer);
     QObject::connect(&positionTimer_, &QTimer::timeout, this, [this] { publish(); });
+
+    // 运行状态采样：每 5 秒一行，发行版日志里能直接看出是否硬解、是否丢帧、CPU 多少。
+    statsTimer_.setInterval(5000);
+    statsTimer_.setTimerType(Qt::VeryCoarseTimer);
+    QObject::connect(&statsTimer_, &QTimer::timeout, this, [this] { logRuntimeStats(); });
+    statsTimer_.start();
 }
 
 MpvPlayer::~MpvPlayer() {
@@ -572,6 +599,7 @@ void MpvPlayer::setSurfaceSize(int width, int height) {
 
 void MpvPlayer::processEvents() {
     if (!mpv_ || !initialized_) return;
+    bool forceCold = false;
     while (true) {
         mpv_event* event = mpv_wait_event(mpv_, 0);
         if (!event || event->event_id == MPV_EVENT_NONE) break;
@@ -580,8 +608,10 @@ void MpvPlayer::processEvents() {
         case MPV_EVENT_START_FILE:
             status_.state = PlaybackState::Opening;
             status_.chapters.clear();
+            forceCold = true;
             break;
         case MPV_EVENT_FILE_LOADED:
+            forceCold = true;
             if (event->error < 0) {
                 status_.state = PlaybackState::Error;
                 status_.error = ErrorCode::UnsupportedFormat;
@@ -597,6 +627,7 @@ void MpvPlayer::processEvents() {
             }
             break;
         case MPV_EVENT_END_FILE: {
+            forceCold = true;
             const auto* end = static_cast<mpv_event_end_file*>(event->data);
             if (end && end->reason == MPV_END_FILE_REASON_EOF) {
                 status_.state = PlaybackState::Ended;
@@ -618,7 +649,13 @@ void MpvPlayer::processEvents() {
                 line += msg->level ? msg->level : "?";
                 line += "] ";
                 line += msg->text ? msg->text : "";
-                qInfo().noquote() << QString::fromStdString(line).trimmed();
+                // 走 cpap 日志（发行版无控制台时会落到日志文件里）
+                const char* level = msg->level ? msg->level : "";
+                const bool isError = std::strstr(level, "error") || std::strstr(level, "fatal");
+                const bool isWarn = std::strstr(level, "warn");
+                cpap::logMessage(isError ? cpap::LogLevel::Error
+                                        : (isWarn ? cpap::LogLevel::Warning : cpap::LogLevel::Debug),
+                                 "mpv", line.c_str());
             }
             break;
         }
@@ -626,25 +663,98 @@ void MpvPlayer::processEvents() {
             break;
         }
     }
-    publish();
+    publish(forceCold);
 }
 
-void MpvPlayer::publish() {
-    if (mpv_ && initialized_) readProperties();
+void MpvPlayer::logRuntimeStats() {
+    if (!mpv_ || !initialized_) return;
+
+    auto str = [this](const char* name) { return getString(mpv_, name); };
+    auto dbl = [this](const char* name) {
+        double value = 0.0;
+        return getDouble(mpv_, name, &value) ? value : 0.0;
+    };
+    auto integer = [this](const char* name) {
+        int64_t value = 0;
+        return getInt(mpv_, name, &value) ? value : 0;
+    };
+
+    // 进程 CPU：% of one core（除以核数才是任务管理器里的百分比）
+    double cpuOneCore = 0.0;
+#ifdef _WIN32
+    {
+        static ULARGE_INTEGER lastKernel{};
+        static ULARGE_INTEGER lastUser{};
+        static DWORD lastTicks = 0;
+        FILETIME createTime, exitTime, kernelTime, userTime;
+        if (GetProcessTimes(GetCurrentProcess(), &createTime, &exitTime, &kernelTime, &userTime)) {
+            ULARGE_INTEGER k, u;
+            k.LowPart = kernelTime.dwLowDateTime;
+            k.HighPart = kernelTime.dwHighDateTime;
+            u.LowPart = userTime.dwLowDateTime;
+            u.HighPart = userTime.dwHighDateTime;
+            const DWORD now = GetTickCount();
+            if (lastTicks != 0) {
+                const double cpuSeconds =
+                    static_cast<double>((k.QuadPart - lastKernel.QuadPart)
+                                        + (u.QuadPart - lastUser.QuadPart)) / 1e7;
+                const double wallSeconds = static_cast<double>(now - lastTicks) / 1000.0;
+                if (wallSeconds > 0.0) cpuOneCore = cpuSeconds / wallSeconds * 100.0;
+            }
+            lastKernel = k;
+            lastUser = u;
+            lastTicks = now;
+        }
+    }
+#endif
+
+    const std::string hwdec = str("hwdec-current");
+    const std::string vo = str("current-vo");
+    const std::string gpuApi = str("gpu-api");
+    const std::string gpuCtx = str("gpu-context");
+    const std::string videoSync = str("video-sync");
+    const std::string pixfmt = str("video-params/pixelformat");
+    const std::string interp = str("interpolation");
+
+    char line[512];
+    std::snprintf(line, sizeof(line),
+                  "hwdec=%s vo=%s api=%s/%s sync=%s interp=%s vfps=%.2f dfps=%.2f "
+                  "drop=%d mistimed=%d decdrop=%d pix=%s %dx%d cpu=%.1f%%",
+                  hwdec.empty() ? "(none)" : hwdec.c_str(),
+                  vo.empty() ? "-" : vo.c_str(),
+                  gpuApi.empty() ? "auto" : gpuApi.c_str(),
+                  gpuCtx.empty() ? "auto" : gpuCtx.c_str(),
+                  videoSync.empty() ? "-" : videoSync.c_str(),
+                  interp.empty() ? "-" : interp.c_str(),
+                  dbl("estimated-vf-fps"), dbl("display-fps"),
+                  static_cast<int>(integer("drop-frame-count")),
+                  static_cast<int>(integer("mistimed-frame-count")),
+                  static_cast<int>(integer("decoder-frame-drop-count")),
+                  pixfmt.empty() ? "-" : pixfmt.c_str(),
+                  static_cast<int>(integer("video-params/w")),
+                  static_cast<int>(integer("video-params/h")),
+                  cpuOneCore);
+
+    cpap::logMessage(cpap::LogLevel::Info, "stats", line);
+}
+
+void MpvPlayer::publish(bool forceCold) {    if (mpv_ && initialized_) {
+        // 冷属性（编码/轨道/输出色彩等）每秒只读一次：10Hz 轮询里几十次
+        // mpv_get_property 会不断抢占 mpv 内部锁，白白占用 GUI 线程。
+        const bool cold = forceCold || (++coldTicks_ % 10) == 0;
+        readProperties(cold);
+    }
     if (sink_) sink_->onStatus(status_);
 }
 
-void MpvPlayer::readProperties() {
+void MpvPlayer::readProperties(bool cold) {
     bool flag = false;
     double number = 0.0;
     int64_t integer = 0;
 
+    // ---- 热属性：播放进度与状态，每个 tick 都要 ----
     if (getDouble(mpv_, "time-pos", &number)) {
         status_.positionMs = static_cast<int64_t>(number * 1000.0);
-    }
-    if (getDouble(mpv_, "duration", &number) && number > 0.0) {
-        status_.durationMs = static_cast<int64_t>(number * 1000.0);
-        status_.media.durationMs = status_.durationMs;
     }
     if (getFlag(mpv_, "pause", &flag)) {
         if (flag) {
@@ -660,6 +770,13 @@ void MpvPlayer::readProperties() {
     if (getDouble(mpv_, "volume", &number)) status_.volume = static_cast<float>(number);
     if (getDouble(mpv_, "speed", &number)) status_.speed = number;
 
+    if (!cold) return;
+
+    // ---- 冷属性：换文件 / 切轨 / 1Hz ----
+    if (getDouble(mpv_, "duration", &number) && number > 0.0) {
+        status_.durationMs = static_cast<int64_t>(number * 1000.0);
+        status_.media.durationMs = status_.durationMs;
+    }
     if (getInt(mpv_, "width", &integer)) status_.media.width = static_cast<int>(integer);
     if (getInt(mpv_, "height", &integer)) status_.media.height = static_cast<int>(integer);
     if (getDouble(mpv_, "container-fps", &number)) status_.media.fps = number;
@@ -673,7 +790,8 @@ void MpvPlayer::readProperties() {
         static std::string lastHwdec;
         if (hwdec != lastHwdec) {
             lastHwdec = hwdec;
-            qInfo() << "[cpap] hwdec" << QString::fromStdString(hwdec);
+            cpap::logMessage(cpap::LogLevel::Info, "cpap",
+                             ("hwdec: " + (hwdec.empty() ? std::string("(none)") : hwdec)).c_str());
         }
     }
     {
@@ -681,7 +799,7 @@ void MpvPlayer::readProperties() {
         const std::string vo = getString(mpv_, "current-vo");
         if (!vo.empty() && vo != lastVo) {
             lastVo = vo;
-            qInfo() << "[cpap] vo" << QString::fromStdString(vo);
+            cpap::logMessage(cpap::LogLevel::Info, "cpap", ("vo: " + vo).c_str());
         }
     }
 

@@ -43,6 +43,24 @@ ApplicationWindow {
     // 设置变更后重新求值（settings.get 不是可绑定属性）
     property int settingsRevision: 0
 
+    // 进度条帧预览的采样网格（设置 → 播放 → 进度条帧预览）
+    readonly property string previewMode: {
+        settingsRevision
+        return app.settings.get("ui/previewMode", "time")
+    }
+    readonly property int previewStepMs: {
+        settingsRevision
+        return app.settings.get("ui/previewStepMs", 500)
+    }
+    readonly property int previewStepPx: {
+        settingsRevision
+        return app.settings.get("ui/previewStepPx", 10)
+    }
+    readonly property int previewStepFps: {
+        settingsRevision
+        return app.settings.get("ui/previewStepFps", 10)
+    }
+
     function settingBool(key, fallback) {
         settingsRevision
         return app.settings.get(key, fallback)
@@ -505,9 +523,14 @@ ApplicationWindow {
             visible: app.fullscreen ? app.controlsVisible : true
 
             MpcSeekBar {
+                id: seekBar
                 anchors.fill: parent
                 anchors.leftMargin: 8
                 anchors.rightMargin: 8
+                previewMode: window.previewMode
+                previewStepMs: window.previewStepMs
+                previewStepPx: window.previewStepPx
+                previewStepFps: window.previewStepFps
             }
 
             // 进度条输入槽（滑块自身处理；未来可在这里绑定滚轮/右键）
@@ -524,6 +547,89 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.preferredHeight: 44
             visible: app.fullscreen ? app.controlsVisible : true
+        }
+    }
+
+    // ---------- 进度条帧预览（顶层悬浮，覆盖进度条 + 控制栏） ----------
+    // 高度 = 进度条 + 控制栏的总高度，绘制在所有 UI 之上；
+    // 默认在光标右侧，右侧放不下自动翻到左侧。
+    Rectangle {
+        id: videoPreview
+
+        z: 40
+        visible: seekBar.previewActive
+
+        readonly property int bandH: 18 + 44          // 进度条 + 控制栏
+        readonly property int margin: 4
+        readonly property real imageH: Math.max(20, bandH - margin * 2)
+        readonly property real imageW: previewImage.implicitWidth > 0
+                                       ? imageH * (previewImage.implicitWidth / previewImage.implicitHeight)
+                                       : imageH * 16 / 9
+        readonly property real cursorX: seekBar.x + seekBar.previewCursorX
+        readonly property real rightX: cursorX + 14
+        readonly property real leftX: cursorX - width - 14
+
+        // 缩略图这一帧的**网格时间**：按采样设置格式化（毫秒 / 秒+帧号），
+        // 它会随网格步长跳变，本身就是“预览间隔”的表意。
+        readonly property int labelMs: seekBar.requestMs
+        readonly property var shownChapter: seekBar.chapterAt(labelMs)
+        readonly property string labelText: seekBar.previewMode === "frame"
+                                            ? Mpc.timeFrame(labelMs, seekBar.previewStepFps)
+                                            : Mpc.timeMs(labelMs)
+
+        anchors.bottom: parent.bottom
+        height: bandH
+        width: Math.round(imageW + margin * 2)
+        x: (rightX + width <= window.width - 2)
+           ? rightX
+           : Math.max(2, Math.min(window.width - width - 2, leftX))
+        radius: 5
+        color: "#E6242424"
+        border.width: 1
+        border.color: "#4A4A4A"
+        clip: true
+
+        Image {
+            id: previewImage
+
+            anchors.centerIn: parent
+            readonly property bool hasFrame: app.player.previewSupported
+                                              && app.player.previewRevision > 0
+            visible: hasFrame && status === Image.Ready
+            source: hasFrame
+                    ? "image://preview/thumb?" + app.player.previewRevision
+                    : ""
+            height: videoPreview.imageH
+            width: Math.round(videoPreview.imageW)
+            sourceSize.height: Math.round(videoPreview.imageH * 2)
+            fillMode: Image.PreserveAspectFit
+            cache: false
+            asynchronous: true
+        }
+
+        // 时间 / 章节叠在缩略图底部
+        Rectangle {
+            visible: previewImage.visible
+            anchors.left: previewImage.left
+            anchors.right: previewImage.right
+            anchors.bottom: previewImage.bottom
+            height: Math.min(previewImage.height, 15)
+            color: "#99000000"
+
+            Text {
+                anchors.left: parent.left
+                anchors.leftMargin: 4
+                anchors.right: parent.right
+                anchors.rightMargin: 4
+                anchors.verticalCenter: parent.verticalCenter
+                // 主：网格点的帧时间（毫秒精度或 秒/帧号）；附：章节标题
+                text: videoPreview.labelText
+                      + ((videoPreview.shownChapter && videoPreview.shownChapter.title.length > 0)
+                         ? ("  " + videoPreview.shownChapter.title) : "")
+                color: Mpc.text
+                font.pixelSize: 10
+                elide: Text.ElideRight
+            }
         }
     }
 

@@ -336,6 +336,9 @@ void AppController::applyVideoSettings() {
     };
 
     player_->setVideoOption(QStringLiteral("scale"), str("video/scale", "ewa_lanczossharp"));
+    // 硬件解码：默认 auto-safe。部分显卡/编码（如 AV1、部分 HEVC Profile）会退回软解，
+    // 此时 CPU 占用会明显升高，可在选项 → 输出 → 硬件解码 里手动指定或关闭。
+    player_->setVideoOption(QStringLiteral("hwdec"), str("video/hwdec", "auto-safe"));
     player_->setVideoOption(QStringLiteral("dscale"), str("video/dscale", "hermite"));
     player_->setVideoOption(QStringLiteral("cscale"), str("video/cscale", "bilinear"));
     player_->setVideoOption(QStringLiteral("scale-antiring"),

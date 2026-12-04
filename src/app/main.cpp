@@ -4,6 +4,7 @@
 
 #include "cpap/backend/null/null_player.h"
 #include "cpap/backend/null/null_video_presenter.h"
+#include "cpap/core/log.h"
 #include "cpap/input/input_router.h"
 #include "cpap/input/input_scope.h"
 #include "cpap/player/player_service.h"
@@ -62,11 +63,38 @@ int main(int argc, char** argv) {
     app.setApplicationVersion(QStringLiteral(CPAP_VERSION));
     app.setWindowIcon(QIcon(QStringLiteral(":/app.png")));
 
+    // 发行版没有控制台，日志默认写文件，便于用户回报“CPU 高/画面异常”一类问题：
+    // %LOCALAPPDATA%\cpap\cpAnyPlayer\logs\cpap.log
+    {
+        const QString base = qEnvironmentVariable("LOCALAPPDATA");
+        const QString dir = base.isEmpty()
+            ? QDir::tempPath() + QStringLiteral("/cpAnyPlayer/logs")
+            : base + QStringLiteral("/cpap/cpAnyPlayer/logs");
+        QDir().mkpath(dir);
+        const QString logPath = dir + QStringLiteral("/cpap.log");
+        const QByteArray utf8 = logPath.toUtf8();
+        cpap::logSetFile(utf8.constData());
+        qInfo().noquote() << "[cpap] log file:" << logPath;
+    }
+
+    // QML 的 console.log/warn 也落到日志文件里（发行版看不到控制台）
+    qInstallMessageHandler([](QtMsgType type, const QMessageLogContext&, const QString& msg) {
+        cpap::LogLevel level = cpap::LogLevel::Debug;
+        switch (type) {
+        case QtInfoMsg: level = cpap::LogLevel::Info; break;
+        case QtWarningMsg: level = cpap::LogLevel::Warning; break;
+        case QtCriticalMsg:
+        case QtFatalMsg: level = cpap::LogLevel::Error; break;
+        default: level = cpap::LogLevel::Debug; break;
+        }
+        const QByteArray utf8 = msg.toUtf8();
+        cpap::logMessage(level, "qt", utf8.constData());
+    });
+
 #ifdef Q_OS_ANDROID
     // FFmpeg（MediaCodec/audiotrack）需要 JavaVM
     cpap::registerAndroidJvm();
 #endif
-
     // mpv render API 只支持 OpenGL：必须在任何窗口创建前设置。
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 #ifdef Q_OS_ANDROID
@@ -170,13 +198,21 @@ int main(int argc, char** argv) {
         auto* thumbnailer = new cpap::MpvPreviewThumbnailer(&app);
         QObject::connect(thumbnailer, &cpap::MpvPreviewThumbnailer::frameReady,
                          playerService,
-                         [playerService](const QImage& image, qint64) {
-                             playerService->deliverPreviewFrame(image);
+                         [playerService](const QImage& image, qint64 positionMs) {
+                             playerService->deliverPreviewFrame(image, positionMs);
+                         });
+        // 延迟初始化失败时关闭缩略图预览（回退到主实例截图）
+        QObject::connect(thumbnailer, &cpap::MpvPreviewThumbnailer::availabilityChanged,
+                         playerService,
+                         [playerService, thumbnailer](bool available) {
+                             if (!available) playerService->setPreviewBackend(false, {}, {});
                          });
         playerService->setPreviewBackend(
             thumbnailer->available(),
             [thumbnailer](const QString& path) { thumbnailer->openFile(path); },
-            [thumbnailer](qint64 positionMs) { thumbnailer->requestFrame(positionMs); });
+            [thumbnailer](qint64 positionMs, bool exact) {
+                thumbnailer->requestFrame(positionMs, exact);
+            });
     }
 #endif
 

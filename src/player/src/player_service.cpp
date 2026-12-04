@@ -69,14 +69,6 @@ void PlayerService::pushStatus(const PlayerStatus& next) {
         qInfo() << "[cpap] state" << toString(next.state) << "pos" << next.positionMs
                 << (next.errorDetail.empty() ? "" : next.errorDetail.c_str());
     }
-    if (next.state == PlaybackState::Playing
-        && next.positionMs / 1000 != previous.positionMs / 1000) {
-        qInfo() << "[cpap] pos" << next.positionMs << "ms"
-                << "hwdec" << next.hwdecActive
-                << "video" << next.media.width << "x" << next.media.height
-                << "srcHdr" << toString(next.media.sourceHdr)
-                << "outHdr" << toString(next.outputHdr);
-    }
 
     if (stateDidChange && (next.state == PlaybackState::Opening
                           || next.state == PlaybackState::Playing
@@ -114,8 +106,9 @@ void PlayerService::emitFromStatus(const PlayerStatus&, bool force) {
 void PlayerService::open(const QUrl& url) {
     if (!backend_) return;
 
-    // 新文件：重新尝试缩略图能力
+    // 新文件：重新尝试缩略图能力，并清掉上一部的缩略图时间
     previewFailures_ = 0;
+    previewFrameMs_ = -1;
     previewPath_ = url.isLocalFile() ? url.toLocalFile() : QString();
     if (previewOpen_ && !previewPath_.isEmpty())
         previewOpen_(previewPath_);
@@ -139,6 +132,7 @@ void PlayerService::open(const QUrl& url) {
 }
 
 void PlayerService::close() {
+    previewFrameMs_ = -1;
     if (backend_) backend_->close();
 }
 
@@ -227,7 +221,7 @@ void PlayerService::setVideoOption(const QString& name, const QString& value) {
 
 void PlayerService::setPreviewBackend(bool available,
                                       std::function<void(const QString&)> openFile,
-                                      std::function<void(qint64)> requestFrame) {
+                                      std::function<void(qint64, bool)> requestFrame) {
     previewOpen_ = std::move(openFile);
     previewRequest_ = std::move(requestFrame);
 
@@ -240,7 +234,7 @@ void PlayerService::setPreviewBackend(bool available,
         previewOpen_(previewPath_);
 }
 
-void PlayerService::deliverPreviewFrame(const QImage& image) {
+void PlayerService::deliverPreviewFrame(const QImage& image, qint64 positionMs) {
     if (image.isNull()) return;
 
     QImage scaled = image;
@@ -249,16 +243,17 @@ void PlayerService::deliverPreviewFrame(const QImage& image) {
     }
 
     previewFrame_ = scaled;
+    previewFrameMs_ = positionMs;
     ++previewRevision_;
     emit previewFrameChanged();
 }
 
-void PlayerService::requestPreviewAt(int positionMs, int maxHeight) {
+void PlayerService::requestPreviewAt(int positionMs, int maxHeight, bool exact) {
     pendingPreviewHeight_ = maxHeight > 0 ? maxHeight : 72;
 
     // 优先用第二路解码取「指定时刻」的帧（悬停与拖动都可用）
     if (previewSupported_ && previewRequest_) {
-        previewRequest_(positionMs);
+        previewRequest_(positionMs, exact);
         return;
     }
 
@@ -272,7 +267,7 @@ void PlayerService::requestPreviewAt(int positionMs, int maxHeight) {
     QImage image(frame.data.data(), frame.width, frame.height, frame.stride,
                  QImage::Format_RGB32);
     if (image.isNull()) return;
-    deliverPreviewFrame(image.copy());
+    deliverPreviewFrame(image.copy(), positionMs);
 }
 
 QString PlayerService::stateText() const {
