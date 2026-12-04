@@ -2,6 +2,13 @@
 
 > 用于评审：每一条契约都能在代码里找到对应实现。
 
+## 0. 分支说明
+
+| 分支 | 内容 |
+|---|---|
+| `agent` | libmpv 实现（`vo=gpu-next` 原生窗口 / FBO 回退），功能完整，作为参照与兼容后端 |
+| `agent-ffmpeg` | [17 · 管线架构](17-pipeline-architecture.md)：FFmpeg + libplacebo/Vulkan（`NativePipeline`），契约与平台垫片分阶段落地 |
+
 ## 1. 契约映射
 
 | 文档 | 契约 | 代码 | 状态 |
@@ -86,3 +93,18 @@
 | 选项页：外部滤镜 / Web 界面 / Logo | [09](09-ui-spec.md) §6 | 占位界面（不适用于 libmpv 或尚未实现） |
 | 选项页：字幕下载与样式细节 | [09](09-ui-spec.md) §6 | 占位界面 |
 | 单实例 | [00](00-scope.md) §4 | v0.2 |
+
+## 5. 管线层映射（gent-ffmpeg）
+
+| 契约 / 文档 | 代码 | 状态 |
+|---|---|---|
+| [17](17-pipeline-architecture.md) §5 VideoCaps | `src/pipeline/include/cpap/pipeline/video_caps.h` | ✅ 契约已落地（仅头文件） |
+| [17](17-pipeline-architecture.md) §5 DecodedFrame / ColorInfo / AudioFormat | `video_frame.h` | ✅ |
+| [17](17-pipeline-architecture.md) §6.1 IDecoder | `decoder.h` | ✅ 契约；实现待 S1 |
+| [17](17-pipeline-architecture.md) §6.1 IFrameBridge | `frame_bridge.h` | ✅ 契约；win32/android/linux 垫片待 S1/S4/S5 |
+| [17](17-pipeline-architecture.md) §6.2 IVideoRenderer | `video_renderer.h` | ✅ 契约；`PlaceboVkRenderer` 待 S1 |
+| [17](17-pipeline-architecture.md) §6.3 IVideoSink | `video_sink.h` | ✅ 契约；`SceneTextureSink` 待 S2 |
+| [17](17-pipeline-architecture.md) §7 IAudioSink | `audio_sink.h` | ✅ 契约；WASAPI/AAudio/PipeWire 待 S4/S5 |
+| [17](17-pipeline-architecture.md) §6.2 RenderSettings | `render_settings.h` | ✅ 契约；与 `video/*` 设置一一对应 |
+| [17](17-pipeline-architecture.md) §3 依赖规则 | `src/CMakeLists.txt` 中 `cpap_pipeline_contract`（INTERFACE） | ✅ 头文件目标已挂到 `cpap_player` |
+| [17](17-pipeline-architecture.md) §11 S0 | `VideoSurface.qml` 按 caps 选择 + 预览浮层穿透窗 | ⏳ 待实施 |

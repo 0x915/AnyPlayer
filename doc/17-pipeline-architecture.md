@@ -1,0 +1,280 @@
+# 17 · 管线架构（NativePipeline：FFmpeg + libplacebo/Vulkan）
+
+> 目标分支：`agent-ffmpeg`（`agent` 分支保留完整的 libmpv 实现作为参照与兼容后端）
+>
+> 一句话：**算法面唯一（libplacebo on Vulkan），解码面可换（FFmpeg hwaccel），呈现面分两条路（场景纹理 / 原生交换链），UI 永远是一套。**
+
+## 1. 不可违反的八条约束
+
+| # | 约束 | 含义与验收 |
+|---|---|---|
+| C1 | **Windows / Android 跨平台可用** | 每个阶段结束时两端都必须能构建、能播放；不允许"只在 Windows 上能跑"的阶段提交 |
+| C2 | **共享 VK 画面滤镜** | 缩放/色度/去色带/抖动/锐化/色调映射/HDR 元数据全部只在 libplacebo 里实现一次，三平台同一套参数 |
+| C3 | **交互 UI 一致** | 只有一套 QML；`VideoSurface` 是唯一按能力选实现的槽位，几何恒定；能力差异只允许影响"浮层用什么载体绘制" |
+| C4 | **平台专有代码独立** | 所有平台 API 只允许出现在 `src/platform/**` 与 `src/pipeline/platform/<os>/**`；其余目录禁止 `#ifdef _WIN32 / Q_OS_ANDROID / __linux__` |
+| C5 | **跨平台触屏 + 键鼠** | 输入统一走 `InputRouter`（归一化事件 + 作用域 + 绑定），平台适配层只做原生事件 → 归一化事件的翻译 |
+| C6 | **HDR 视频直通输出** | 源 HDR 元数据（HDR10 / DV RPU）不经过 SDR 中间态；输出交换链按 `scrgb` / `hdr10` 协商，不支持时明确回落并在 UI 提示 |
+| C7 | **高规格音频输出** | float32 / 多声道 / 高采样率 / 独占模式 / 位流直通（AC3、E-AC3、TrueHD、DTS、DTS-HD） |
+| C8 | **视频输出与 UI 输出叠加** | 播放器界面（进度条、控制栏、预览、OSD）可以浮在画面之上，不需要给视频预留独占区域 |
+
+> C1~C8 与 `doc/README.md` 的三条规则一致：业务代码不认平台、交互面走框架、两者只通过平台无关契约通信。本文把"效果面"的契约具体化。
+
+## 2. 从 mpv 借什么
+
+mpv 本身是个跨平台缝合怪，它的分层方式正是我们需要的形状。只借结构，不借实现：
+
+| mpv | 我们的对应物 | 说明 |
+|---|---|---|
+| `player/`（playloop、demux、dec_video、dec_audio、filters） | `MediaPipeline` | 时钟、音画同步、seek 状态机 |
+| `video/out/vo_*`（vo 抽象） | `IVideoSink` + `IVideoRenderer` | vo 抽象 = 呈现，gpu 渲染器 = 算法 |
+| `video/out/gpu/` + `gpu-next`（libplacebo） | `PlaceboVkRenderer` | **只保留一个实现**，不做 gl/d3d11 等多后端 |
+| `video/out/gpu/ra_*`（渲染 API 抽象） | 直接在 Vulkan 上写 | 我们锁定 Vulkan，不需要 ra 层（mpv 保留它是为了多 API） |
+| `--gpu-api` / `--gpu-context` 分离 | `RendererKind`(固定 Vulkan) / 平台 context | context 才是平台相关部分 |
+| `audio/out/ao_*` | `IAudioSink` | WASAPI / AAudio / PipeWire 三个实现 |
+| `osdep/` | `src/platform/` + `src/pipeline/platform/` | 平台代码唯一出口 |
+| `input/`（input.conf → command） | `src/input/`（Intent → Action → 绑定） | 已有，且更严格（作用域栈） |
+| `options/m_option`（属性系统） | `RenderSettings` 结构体 | 拒绝"字符串属性"作为算法入口 |
+
+**不借鉴的部分**：mpv 的 `vo=wid` 原生子窗口路线（那正是"UI 盖不住视频"的根源）、事件循环与命令系统（我们用 Qt）。
+
+## 3. 分层
+
+```
+┌──────────────────────────────────────────────────────────────┐
+│ QML UI（三平台同一套，零后端感知）                                │
+│ Main.qml / MpcSeekBar / MpcControlBar / OptionsPanel / 浮层    │
+└───────────────▲──────────────────────────────────────────────┘
+                │ 只依赖 PlayerService（命令/状态）+ VideoSurface 矩形
+┌───────────────┴──────────────────────────────────────────────┐
+│ PlayerService（cpap_player） 语义层：播放/进度/轨道/章节/缩略图  │
+└───────────────▲──────────────────────────────────────────────┘
+                │ IPlayerBackend（可替换引擎）
+┌───────────────┴──────────────────────────────────────────────┐
+│ IPlayerBackend 实现                                           │
+│  ├ NativePipeline（本分支目标）：FFmpeg + libplacebo/Vulkan    │
+│  └ MpvBackend（agent 分支已有）：libmpv vo=gpu-next            │
+└───────────────▲──────────────────────────────────────────────┘
+                │ pipeline 契约（src/pipeline/include/cpap/pipeline）
+┌───────────────┴──────────────────────────────────────────────┐
+│ MediaPipeline                                                 │
+│  IDemuxer(FFmpeg) → IDecoder(FFmpeg hwaccel)                   │
+│       → IFrameBridge（平台垫片）→ IVideoRenderer(libplacebo/VK)  │
+│       → IVideoSink（SceneTexture | NativeSurface）              │
+│  音频：IAudioSink（WASAPI | AAudio | PipeWire）+ 音频时钟        │
+└──────────────────────────────────────────────────────────────┘
+```
+
+依赖规则（由 `scripts/check-no-platform.ps1` 与代码评审共同保证）：
+
+- `src/pipeline/include/**`：只依赖 Qt Core 的基础类型；**不得**出现 Vulkan/FFmpeg/平台头文件。
+- `src/pipeline/vulkan/**`：可依赖 Vulkan + libplacebo；**不得**出现平台 API。
+- `src/pipeline/platform/**`：允许平台 API，必须是实现 `IFrameBridge` / `IAudioSink` 的最小垫片。
+- `src/ui/**`：不得依赖 pipeline 具体实现，只能读 `VideoCaps`。
+- `src/player/**`：不得依赖 Vulkan / FFmpeg / 平台 API。
+
+## 4. 目录规划
+
+```
+src/
+├─ pipeline/
+│  ├─ include/cpap/pipeline/        # 契约（已落地，纯头文件）
+│  │  ├─ video_caps.h               # VideoCaps / DecoderKind / RendererKind / SinkKind
+│  │  ├─ video_frame.h              # DecodedFrame / ColorInfo / AudioFormat
+│  │  ├─ decoder.h                  # IDecoder
+│  │  ├─ frame_bridge.h             # IFrameBridge（平台垫片接口）
+│  │  ├─ video_renderer.h           # IVideoRenderer（唯一实现）
+│  │  ├─ video_sink.h               # IVideoSink
+│  │  ├─ audio_sink.h               # IAudioSink
+│  │  └─ render_settings.h          # RenderSettings / OutputSpec
+│  ├─ vulkan/                       # PlaceboVkRenderer、VkContext（跨平台）
+│  ├─ ffmpeg/                       # FFmpegDemuxer、FFmpegDecoder
+│  └─ platform/
+│     ├─ win32/                     # d3d11va→VkImage 垫片、WASAPI sink
+│     ├─ android/                   # AHardwareBuffer→VkImage 垫片、AAudio sink
+│     └─ linux/                     # dmabuf→VkImage 垫片、PipeWire sink
+├─ player/                          # 语义层（不变）
+├─ backend/mpv/                     # 兼容后端（agent 分支已有，后续保持可用）
+├─ input/                           # 归一化输入（不变）
+├─ ui/                              # QML（不变）
+└─ platform/                        # 窗口外壳/DWM/工作区（已有）
+```
+
+## 5. 契约速查
+
+| 契约 | 关键字段 | 谁填 | 谁读 |
+|---|---|---|---|
+| `VideoCaps` | `decoder/renderer/sink`、`sceneTexture`、`hdr10/scrgb`、`hdrPassthrough`、`detail` | 后端启动时 | UI（选 sink、显示信息） |
+| `DecoderConfig` | `preferHardware`、`maxBitDepth`、`lowLatency` | 后端 | `IDecoder` |
+| `DecodedFrame` | `memory` 枚举 + `nativeHandle` + `ColorInfo` + `keepAlive` | 解码器 | 桥接层/渲染器 |
+| `RenderSettings` | 缩放/去色带/抖动/锐化/色彩调整/tone mapping | UI 设置 | `IVideoRenderer` |
+| `OutputSpec` | 尺寸、位深、`colorSpace`、`sdrWhiteNits` | `IVideoSink`（探测） | 渲染器 |
+| `AudioFormat` | 采样率、声道、`sampleFormat`、`bitstream`、`exclusive` | 音频层协商 | `IAudioSink` |
+
+## 6. 视频管线
+
+### 6.1 解码：一份代码 + 一次探测
+
+`FFmpegDecoder::open()` 内部的优先级（三平台同构）：
+
+```text
+1) AV_HWDEVICE_TYPE_VULKAN      → AVVkFrame，垫片代码为零（libplacebo 可直接导入）
+2) 平台首选 hwaccel             → 需要 IFrameBridge 垫片
+     Windows: d3d11va   Android: mediacodec   Linux: vaapi
+3) AV_HWDEVICE_TYPE_NONE        → 软件解码（兜底，保证永远能播）
+```
+
+| 平台 | 硬件帧来源 | 垫片 | Vulkan 扩展 | 规模 |
+|---|---|---|---|---|
+| Windows | `ID3D11Texture2D` | `platform/win32/d3d11_bridge.cpp` | `VK_KHR_external_memory_win32` | ~60 行 |
+| Android | `AHardwareBuffer` | `platform/android/ahb_bridge.cpp` | `VK_ANDROID_external_memory_android_hardware_buffer` | ~80 行 |
+| Linux | dmabuf fd + modifier | `platform/linux/dmabuf_bridge.cpp` | `VK_EXT_external_memory_dma_buf` + `VK_EXT_image_drm_format_modifier` | ~70 行 |
+| 通用 | CPU 平面 | `vulkan/cpu_upload.cpp` | — | ~40 行 |
+
+垫片只做「外部内存 → `VkImage` → `pl_tex`」，**不含像素处理**，因此不违反 C2。
+
+### 6.2 渲染：libplacebo on Vulkan（唯一算法实现）
+
+`RenderSettings` ↔ libplacebo 映射（UI 选项的含义保持不变）：
+
+| UI 选项（现有 `video/*`） | libplacebo |
+|---|---|
+| `scale` / `dscale` / `cscale` / `antiring` | `pl_scale_params`（kernel/tau/antiring） |
+| `sigmoid-upscaling` / `correct-downscaling` / `linear-downscaling` | `pl_scale_params` 对应开关 |
+| `deband` / `deband-iterations` / `-threshold` / `-grain` | `pl_deband_params` |
+| `sharpen` / 自定义 shader | `pl_hook`（`pl_hook_chain`） |
+| `dither` | `pl_dither_params`（fruit/ordered/blue noise） |
+| `tone-mapping` / `target-trc` / `hdr-compute-peak` | `pl_color_map_params` |
+| `gamma` / `contrast` / `brightness` / `saturation` / `hue` | `pl_color_adjustment` |
+| `interpolation` | 算法面帧混合（不再依赖引擎的 `tscale`） |
+| `deinterlace` | `pl_frame_mix` / 场合并求值 |
+
+要求：
+- 同一份 `RenderSettings` 在三平台产生**逐像素可预期**的结果（除显示器差异）；
+- 参数变更走 `updateSettings()`，不重建 VkDevice；
+- 提供 `outputColorSpace()` 供 UI 显示"实际输出：SDR / HDR10 / scRGB"。
+
+### 6.3 呈现：两条路线，一个接口
+
+**路线 A：场景纹理（默认）**
+
+```
+libplacebo 渲染 → VkImage（sink 提供）
+   → QRhiTexture（与 Qt 共享 VkDevice）
+   → QSGTexture / QSGSimpleTextureNode
+   → QML 场景图统一合成 UI 与视频
+```
+- 与 Qt 共享设备的关键：
+  ```cpp
+  // 我们建 VkDevice（开 external memory / swapchain colorspace 扩展）
+  window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceObjects(physDev, dev, qf, qi));
+  pl_gpu gpu = pl_vulkan_create(&(pl_vulkan_params){ .device = dev, ... });
+  ```
+  反向方案（Qt 建、我们导入）保留为备选：`pl_vulkan_import()`。
+- HDR：`QSG_RHI_HDR=scrgb|hdr10`（Qt 6.8 `QSGRhiSupport::applySwapChainFormat()`，`isFormatSupported()` 失败会回落 SDR）。
+
+**路线 B：自建交换链（HDR 兜底 / 直通优先）**
+
+Qt 用 `QQuickRenderControl` 把 UI 渲染到一张 `VkImage`，我们的合成 pass 与视频层合成后 present 到自己的 `VkSwapchain`（`VK_COLOR_SPACE_HDR10_ST2084_EXT` / `EXTENDED_SRGB_LINEAR_EXT`），元数据由 `VkHdrMetadataEXT` 设置。
+
+两条路线共用 `IVideoRenderer`，算法零分叉；差别只在"谁 present"。
+
+### 6.4 叠加（C8）
+
+| 场景 | 实现 |
+|---|---|
+| SDR / HDR，路线 A | 浮层就是 QML 项，Qt 场景图把 UI 与视频纹理一起合成 → 单一交换链、HDR 输出 |
+| 路线 B | UI 先渲染成 VkImage，再由 `IVideoRenderer` 作为 overlay 层合成 |
+| 兜底（引擎自绘 / 原生表面） | 浮层内容装进"穿透置顶窗"（`Qt.WindowTransparentForInput`），视觉一致、布局代码复用 |
+
+字幕/OSD 统一走 `OverlayLayer`（RGBA8 bitmap）交给算法面，不在平台上各画一套。
+
+## 7. 音频管线（C7）
+
+```
+FFmpeg 解码 → 重采样（swresample，仅非直通） → IAudioSink → 音频时钟
+```
+
+| 平台 | 实现 | 能力 |
+|---|---|---|
+| Windows | WASAPI（shared / **exclusive**） | float32、多声道、192kHz、AC3/E-AC3/TrueHD/DTS 位流直通 |
+| Android | AAudio（或 Oboe） | float32、多声道、48/192kHz、音频焦点、低延迟 |
+| Linux | PipeWire（回退 PulseAudio / ALSA） | float32、多声道、直通取决于路由 |
+
+同步：`playedSamples()` 为唯一时钟源；视频以「音频时钟 + 显示刷新」调度；无音频流时退化为系统单调时钟。
+直通协商失败时自动回落 PCM（并在日志与「媒体信息」写明），不允许静音或崩溃。
+
+## 8. 输入与 UI 一致性（C3 / C5）
+
+- 归一化事件（`press/move/release/wheel/key/touch/multi-touch`）→ `Intent` → `Action` → 作用域栈，已有实现（`src/input/**`）继续使用；
+- 平台适配层只做翻译：Windows 的鼠标 hover 抖动、Android 的多点触控、Linux 的 Wacom 压感都归一到同一事件模型；
+- 触屏与键鼠的**行为矩阵**由 `doc/02-interaction-model.md` 与 `doc/05-actions-and-bindings.md` 定义，后端无关；
+- `VideoSurface.qml` 是唯一按 `VideoCaps` 分叉的 QML，且只影响"浮层载体"，不影响布局。
+
+## 9. 能力协商与降级规则
+
+| 情况 | 允许的差异 | 禁止的差异 |
+|---|---|---|
+| 无硬件解码 | 状态文字显示 "软解"，CPU 更高 | 不得减少控件、改变布局 |
+| 不支持 HDR 交换链 | 「媒体信息」显示 "SDR（HDR 不可用）"，画面 tone map | 不得黑屏、不得静默变暗 |
+| 只有原生表面 | 浮层改用穿透窗 | 不得隐藏预览/控制栏 |
+| 音频直通不支持 | 回落 PCM 并在信息面板标注 | 不得无声 |
+| 无预览解码器 | 预览气泡显示"不可用"占位 | 不得卡住进度条交互 |
+
+## 10. 构建与依赖
+
+| 依赖 | 用途 | 许可 | 形态 |
+|---|---|---|---|
+| FFmpeg | 解封装 / 解码 / 重采样 | LGPL-2.1+（禁 GPL 组件） | 动态库 |
+| libplacebo | 画面算法 | LGPL-2.1+ | 动态库/静态 |
+| Vulkan Loader | 渲染/呈现 | Apache-2.0 | 动态库 |
+| Qt 6.8 | UI / 输入 / 窗口 | LGPL-3 | 动态库 |
+| libass | 字幕（可选） | ISC | 动态库 |
+| SDL3 | 输入（已有） | Zlib | 动态库 |
+| libmpv | 兼容后端（可选） | LGPL-2.1+ | 动态库 |
+
+CMake 选项（规划）：
+
+```cmake
+option(CPAP_PIPELINE_FFMPEG "FFmpeg + libplacebo/Vulkan 管线" ON)
+option(CPAP_BACKEND_MPV     "保留 libmpv 兼容后端"        ON)
+option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
+```
+
+打包只带运行库（`bin/` 现有 `cpap_dist` 机制扩展），不提供依赖源码。
+
+## 11. 阶段计划与验收
+
+| 阶段 | 内容 | 验收（必须同时满足 C1/C3） |
+|---|---|---|
+| **S0** | 契约落地（已完成：`src/pipeline/include/**`）、`VideoSurface` 按 caps 选择、预览浮层改穿透窗 | 现有 mpv 后端功能零回归；Windows + Android 都能跑 |
+| **S1** | `FFmpegDecoder` + `PlaceboVkRenderer`，Windows 静态帧 | 单帧截图与 mpv 输出目视一致；软解/硬解都能出图 |
+| **S2** | 单 `VkDevice` 与 Qt 共享 + `SceneTextureSink` | QML 浮层可叠在画面上；播放 1080p60 不丢帧 |
+| **S3** | HDR：`QSG_RHI_HDR` 优先，失败走自建交换链 | HDR10 源直通；SDR 源不被错误 tone map |
+| **S4** | Android：`AHardwareBuffer` 垫片 + AAudio | 手机/平板播放、触摸交互、旋转一致 |
+| **S5** | Linux：dmabuf 垫片 + PipeWire（SDR） | Wayland/X11 播放 |
+| **S6** | 多引擎切换（`CPAP_BACKEND_MPV`）与能力矩阵测试 | 两后端 UI 逐像素一致（offscreen 基线） |
+
+## 12. 风险与验证
+
+| 风险 | 对策 |
+|---|---|
+| Qt 的 Vulkan RHI 不接受外部 `VkDevice` | 反向方案：Qt 建 device，`pl_vulkan_import()` 导入 |
+| Vulkan RHI 上 `QSG_RHI_HDR` 不可用 | 路线 B 自建交换链；或 HDR 时降级并在 UI 提示 |
+| `VK_KHR_external_memory_win32` 在老驱动缺失 | 回落 CPU 上传（性能差但可用），日志标注 |
+| 安卓 Surface 与 Vulkan 互通差异 | 先支持 `AHardwareBuffer`（API 26+），旧机回落软解 + SurfaceView |
+| 平台代码泄漏到业务层 | `check-no-platform.ps1` 增加 `pipeline/` 规则；CI 门禁 |
+| UI 因能力不同而分叉 | `doc/09-ui-spec.md` 增补"能力差异只允许影响浮层载体"；offscreen 基线比对 |
+
+验证基线：
+1. `QSG_RHI_BACKEND=vulkan` + `QSG_RHI_HDR=hdr10` 日志确认交换链类型；
+2. 同一帧在 mpv 后端与 NativePipeline 下的截图 PSNR/ΔE 对比（允许小于阈值）；
+3. `null` 后端 + offscreen 截图基线（`cpap_scope_tests` 基建扩展）；
+4. 播放 4K60 HDR10 / 1080p24 SDR / 多声道直通三组素材的回归脚本。
+
+## 13. 决策记录（追加到 `doc/12-adr.md`）
+
+- **ADR-011**：锁定 Vulkan 作为唯一渲染 API，算法面只用 libplacebo；否决 GL/D3D11 多后端（否决理由：算法要写多份，违背 C2）。
+- **ADR-012**：不再使用 `vo=wid` 原生子窗口作为主路径；保留为兼容后端的降级形态（理由：C8 叠加要求）。
+- **ADR-013**：解码统一走 FFmpeg hwaccel 抽象，首选 `AV_HWDEVICE_TYPE_VULKAN`，退路是平台垫片（否决理由记录：DirectShow/LAV 属平台专有且破坏 C2/C4）。
+- **ADR-014**：引入闭源引擎（如 MDK）仅作为可选后端，不进默认构建（理由：自有代码开源、不盈利、只带运行库；但避免被单一供应商绑定）。
+- **ADR-015**：UI 一致性用"能力只影响浮层载体"规则 + offscreen 像素基线强制（理由：C3）。

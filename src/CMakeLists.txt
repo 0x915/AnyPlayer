@@ -5,6 +5,11 @@ add_library(cpap_core STATIC
 target_include_directories(cpap_core PUBLIC core/include)
 cpap_set_warnings(cpap_core)
 
+# ---- pipeline：管线契约（纯头文件，三平台一致，不含 Vulkan/FFmpeg/平台类型） ----
+add_library(cpap_pipeline_contract INTERFACE)
+target_include_directories(cpap_pipeline_contract INTERFACE pipeline/include)
+target_link_libraries(cpap_pipeline_contract INTERFACE Qt6::Core)
+
 # ---- input_core：归一化逻辑，不依赖 Qt ----
 add_library(cpap_input_core STATIC
     input/src/action_map.cpp
@@ -32,7 +37,7 @@ add_library(cpap_player STATIC
     player/include/cpap/player/player_service.h
     player/include/cpap/player/video_presenter.h
 )
-target_link_libraries(cpap_player PUBLIC cpap_core Qt6::Core Qt6::Gui Qt6::Quick)
+target_link_libraries(cpap_player PUBLIC cpap_core cpap_pipeline_contract Qt6::Core Qt6::Gui Qt6::Quick)
 target_include_directories(cpap_player PUBLIC player/include)
 cpap_set_warnings(cpap_player)
 

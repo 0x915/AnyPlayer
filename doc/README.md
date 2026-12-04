@@ -24,6 +24,7 @@
 | 14 | [术语表](14-glossary.md) | 名词定义 | 所有人 |
 | 15 | [文档到代码映射](15-implementation-map.md) | 每条契约的实现位置与状态 | 所有人 |
 | 16 | [Android 首版](16-android.md) | 命令行工具链、NullPlayer APK、验收清单 | 客户端 / 构建 |
+| 17 | [管线架构](17-pipeline-architecture.md) | **NativePipeline（FFmpeg + libplacebo/Vulkan）**、契约、叠加、HDR/音频、阶段计划 | 所有人 |
 
 ## 三条不可违反的规则
 
@@ -38,6 +39,7 @@
 | v0.1 | Windows 桌面：原生窗口 + HDR、画面滤镜、深色 UI、侧栏 | 开发中 |
 | v0.2 | Android：NullPlayer APK（UI/输入/IME）、SurfaceView + 音频焦点 | 进行中 |
 | v0.3 | Linux：Wayland/X11 + PipeWire | 规划 |
+| v0.4 | `agent-ffmpeg` 分支：FFmpeg + libplacebo/Vulkan 管线（见 [17](17-pipeline-architecture.md)） | 设计完成 / 待实施 |
 | v1.0 | 三平台一致性验收 + Linux HDR | 规划 |
 
 变更本目录下任何契约类文档（01/02/04/05/08）必须同步更新 [13-design-review.md](13-design-review.md)。
