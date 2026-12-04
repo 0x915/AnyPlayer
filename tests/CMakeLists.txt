@@ -20,11 +20,22 @@ if (TARGET cpap_pipeline_vulkan)
         Qt6::Gui)
     cpap_set_warnings(cpap_pipeline_frame)
 
+    # S2 前置验证：Qt Quick 直接使用我们创建的 VkDevice（单设备共享）。
+    add_executable(cpap_qt_vk_share_test qt_vk_share_test.cpp)
+    target_link_libraries(cpap_qt_vk_share_test PRIVATE
+        cpap_pipeline_vulkan
+        Qt6::Gui Qt6::Quick)
+    cpap_set_warnings(cpap_qt_vk_share_test)
+
     if (CPAP_PIPELINE_RUNTIME_DLLS)
         add_custom_command(TARGET cpap_pipeline_frame POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     ${CPAP_PIPELINE_RUNTIME_DLLS} "$<TARGET_FILE_DIR:cpap_pipeline_frame>"
             COMMENT "Copying FFmpeg/glslang runtime DLLs next to cpap_pipeline_frame")
+        add_custom_command(TARGET cpap_qt_vk_share_test POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    ${CPAP_PIPELINE_RUNTIME_DLLS} "$<TARGET_FILE_DIR:cpap_qt_vk_share_test>"
+            COMMENT "Copying runtime DLLs next to cpap_qt_vk_share_test")
     endif()
 endif()
 

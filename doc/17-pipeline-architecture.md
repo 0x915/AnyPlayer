@@ -166,13 +166,23 @@ libplacebo 渲染 → VkImage（sink 提供）
    → QSGTexture / QSGSimpleTextureNode
    → QML 场景图统一合成 UI 与视频
 ```
-- 与 Qt 共享设备的关键：
+- 与 Qt 共享设备的关键（**已实测通过**，见 `tests/qt_vk_share_test.cpp`）：
   ```cpp
-  // 我们建 VkDevice（开 external memory / swapchain colorspace 扩展）
-  window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceObjects(physDev, dev, qf, qi));
-  pl_gpu gpu = pl_vulkan_create(&(pl_vulkan_params){ .device = dev, ... });
+  // 1) 我们建实例（必须开 VK_KHR_surface + 平台 surface 扩展 + swapchain）与设备
+  // 2) Qt 采用我们的实例（否则 QQuickRenderControl 会报 "No QVulkanInstance set"）
+  QVulkanInstance qvki;
+  qvki.setVkInstance(vk.instance());
+  qvki.create();
+  window->setVulkanInstance(&qvki);
+  // 3) Qt 采用我们的设备：QRhi 直接使用我们的队列，不新建 VkDevice
+  window->setGraphicsDevice(
+      QQuickGraphicsDevice::fromDeviceObjects(vk.physicalDevice(), vk.device(),
+                                              vk.graphicsQueueFamily(), 0));
+  // 4) libplacebo 复用同一个 VkDevice
+  pl_gpu gpu = pl_vulkan_create(log, &(pl_vulkan_params){ .device = vk.device(), ... });
   ```
-  反向方案（Qt 建、我们导入）保留为备选：`pl_vulkan_import()`。
+  - 离屏（`QQuickRenderControl`）必须显式 `setRenderTarget(QQuickRenderTarget::fromVulkanImage(...))`；
+    首帧顺序为 `polishItems() → beginFrame() → sync() → render() → endFrame()`，缺一帧全黑。
 - HDR：`QSG_RHI_HDR=scrgb|hdr10`（Qt 6.8 `QSGRhiSupport::applySwapChainFormat()`，`isFormatSupported()` 失败会回落 SDR）。
 
 **路线 B：自建交换链（HDR 兜底 / 直通优先）**
@@ -261,7 +271,7 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 
 | 风险 | 对策 |
 |---|---|
-| Qt 的 Vulkan RHI 不接受外部 `VkDevice` | 反向方案：Qt 建 device，`pl_vulkan_import()` 导入 |
+| Qt 的 Vulkan RHI 不接受外部 `VkDevice` | **已实测通过**：需同时 `QVulkanInstance::setVkInstance()` + `QQuickGraphicsDevice::fromDeviceObjects()`，且实例必须开 surface 扩展；反向方案 `pl_vulkan_import()` 不再需要 |
 | Vulkan RHI 上 `QSG_RHI_HDR` 不可用 | 路线 B 自建交换链；或 HDR 时降级并在 UI 提示 |
 | `VK_KHR_external_memory_win32` 在老驱动缺失 | 回落 CPU 上传（性能差但可用），日志标注 |
 | 安卓 Surface 与 Vulkan 互通差异 | 先支持 `AHardwareBuffer`（API 26+），旧机回落软解 + SurfaceView |

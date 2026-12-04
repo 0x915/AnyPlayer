@@ -14,14 +14,26 @@ target_link_libraries(cpap_pipeline_contract INTERFACE Qt6::Core)
 set(CPAP_PIPELINE_ENABLED OFF)
 
 if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
-    # 平台差异只有「首选哪个 AVHWDeviceType」，每个平台一个常量实现。
+    # 平台差异只有「首选哪个 AVHWDeviceType / surface 扩展名」，每个平台一份常量实现。
     if (WIN32)
-        set(_cpap_platform_hw_src pipeline/platform/win32/hw_preference_win32.cpp)
+        set(_cpap_platform_src
+            pipeline/platform/win32/hw_preference_win32.cpp
+            pipeline/platform/win32/vk_surface_ext_win32.cpp)
     elseif (ANDROID)
-        set(_cpap_platform_hw_src pipeline/platform/android/hw_preference_android.cpp)
+        set(_cpap_platform_src
+            pipeline/platform/android/hw_preference_android.cpp
+            pipeline/platform/android/vk_surface_ext_android.cpp)
     else()
-        set(_cpap_platform_hw_src pipeline/platform/linux/hw_preference_linux.cpp)
+        set(_cpap_platform_src
+            pipeline/platform/linux/hw_preference_linux.cpp
+            pipeline/platform/linux/vk_surface_ext_linux.cpp)
     endif()
+
+    # 平台常量实现放独立目标，解码与渲染两侧共用（内部无平台宏、无 FFmpeg 头）。
+    add_library(cpap_pipeline_platform STATIC ${_cpap_platform_src})
+    target_include_directories(cpap_pipeline_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(cpap_pipeline_platform PUBLIC cpap_pipeline_contract)
+    cpap_set_warnings(cpap_pipeline_platform)
 
     add_library(cpap_pipeline_ffmpeg STATIC
         pipeline/ffmpeg/ffmpeg_common.cpp
@@ -31,13 +43,12 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
         pipeline/ffmpeg/ffmpeg_decoder.cpp
         pipeline/ffmpeg/ffmpeg_decoder.h
         pipeline/ffmpeg/hw_preference.h
-        ${_cpap_platform_hw_src}
     )
     target_include_directories(cpap_pipeline_ffmpeg
         PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
         PRIVATE ${CPAP_FFMPEG_INCLUDE_DIRS})
     target_link_libraries(cpap_pipeline_ffmpeg
-        PUBLIC cpap_pipeline_contract
+        PUBLIC cpap_pipeline_contract cpap_pipeline_platform
         PRIVATE ${CPAP_FFMPEG_LIBRARIES})
     cpap_set_warnings(cpap_pipeline_ffmpeg)
 
@@ -46,6 +57,7 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
         pipeline/vulkan/vk_context.h
         pipeline/vulkan/placebo_renderer.cpp
         pipeline/vulkan/placebo_renderer.h
+        pipeline/vulkan/vk_surface.h
     )
     # 头文件暴露 libplacebo/Vulkan 类型，包含路径必须是 PUBLIC 的。
     target_include_directories(cpap_pipeline_vulkan
@@ -54,7 +66,7 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
                ${CPAP_LIBPLACEBO_INCLUDE_DIR})
     # libplacebo 以动态库形式提供（内部已静态链接 glslang，避免 Debug/Release CRT 混链）。
     target_link_libraries(cpap_pipeline_vulkan
-        PUBLIC cpap_pipeline_contract
+        PUBLIC cpap_pipeline_contract cpap_pipeline_platform
                ${CPAP_LIBPLACEBO_LIBRARY}
                ${CPAP_VULKAN_LIBRARY})
     if (WIN32)
@@ -470,4 +482,5 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
         )
     endif()
 endif()
+
 

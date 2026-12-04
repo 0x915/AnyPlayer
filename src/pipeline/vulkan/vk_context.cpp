@@ -6,6 +6,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include "pipeline/vulkan/vk_surface.h"
+
 namespace cpap::pipeline {
 
 namespace {
@@ -46,19 +48,44 @@ bool VkContext::create(const VkContextOptions& opts, std::string* err)
         return false;
     }
 
-    const char* instanceExts[1] = {VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME};
+    // 与 Qt 共享 VkInstance 时必须开启 surface 相关扩展，否则 Qt 建不了交换链。
+    const char* instanceExts[3] = {
+        VK_KHR_SURFACE_EXTENSION_NAME,
+        platformVulkanSurfaceExtension(),
+        VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME,
+    };
     pl_vk_inst_params instParams = pl_vk_inst_default_params;
     instParams.get_proc_addr = vkGetInstanceProcAddr;
-    if (opts.swapchainColorspace) {
-        instParams.opt_extensions = instanceExts;
+    if (opts.shareWithQt) {
+        instParams.extensions = instanceExts;
+        instParams.num_extensions = 2;
+        if (opts.swapchainColorspace) {
+            instParams.opt_extensions = &instanceExts[2];
+            instParams.num_opt_extensions = 1;
+        }
+    } else if (opts.swapchainColorspace) {
+        instParams.opt_extensions = &instanceExts[2];
         instParams.num_opt_extensions = 1;
     }
+
+    const char* deviceExts[1] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    VkPhysicalDeviceFeatures2 features{};
+    features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    // Qt Quick 的 Vulkan RHI 会直接使用这个设备，需要交换链与常用特性。
+    features.features.samplerAnisotropy = VK_TRUE;
+    features.features.independentBlend = VK_TRUE;
+    features.features.fillModeNonSolid = VK_TRUE;
 
     pl_vulkan_params params = pl_vulkan_default_params;
     params.get_proc_addr = vkGetInstanceProcAddr;
     params.instance_params = &instParams;
     params.allow_software = opts.allowSoftware;
     params.queue_count = 1;
+    if (opts.shareWithQt) {
+        params.extensions = deviceExts;
+        params.num_extensions = 1;
+        params.features = &features;
+    }
     if (!opts.deviceName.empty())
         params.device_name = opts.deviceName.c_str();
 
@@ -92,7 +119,29 @@ bool VkContext::create(const VkContextOptions& opts, std::string* err)
         }
     }
 
+    graphicsQueueFamily_ = vulkan_->queue_graphics.index;
+
     return true;
+}
+
+VkInstance VkContext::instance() const
+{
+    return vulkan_ ? vulkan_->instance : VK_NULL_HANDLE;
+}
+
+VkPhysicalDevice VkContext::physicalDevice() const
+{
+    return vulkan_ ? vulkan_->phys_device : VK_NULL_HANDLE;
+}
+
+VkDevice VkContext::device() const
+{
+    return vulkan_ ? vulkan_->device : VK_NULL_HANDLE;
+}
+
+uint32_t VkContext::graphicsQueueFamily() const
+{
+    return graphicsQueueFamily_;
 }
 
 void VkContext::destroy()

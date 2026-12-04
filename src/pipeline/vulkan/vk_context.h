@@ -17,6 +17,8 @@ namespace cpap::pipeline {
 struct VkContextOptions {
     /// 开启 VK_EXT_swapchain_colorspace（HDR10 / scRGB 输出探测，S3 使用）
     bool swapchainColorspace = true;
+    /// 与 Qt Quick 共享设备：启用 VK_KHR_swapchain 与 QRhi 需要的基础特性
+    bool shareWithQt = false;
     /// 允许软件 Vulkan 实现（lavapipe）；默认关闭，仅测试用
     bool allowSoftware = false;
     /// 指定物理设备名（空 = 自动选最强的那块）
@@ -27,7 +29,8 @@ struct VkContextOptions {
 };
 
 class VkContext {
-public:    VkContext() = default;
+public:
+    VkContext() = default;
     ~VkContext();
 
     VkContext(const VkContext&) = delete;
@@ -41,6 +44,13 @@ public:    VkContext() = default;
     pl_gpu gpu() const { return gpu_; }
     pl_vulkan vulkan() const { return vulkan_; }
 
+    /// 交给 Qt 共享用的原生句柄（QQuickGraphicsDevice::fromDeviceObjects）。
+    VkInstance instance() const;
+    VkPhysicalDevice physicalDevice() const;
+    VkDevice device() const;
+    uint32_t graphicsQueueFamily() const;
+    uint32_t graphicsQueueIndex() const { return 0; }
+
     const std::string& deviceName() const { return deviceName_; }
     const std::string& apiVersion() const { return apiVersion_; }
     bool hasSwapchainColorspace() const { return swapchainColorspace_; }
@@ -50,13 +60,13 @@ public:    VkContext() = default;
 
 private:
     static void logTrampoline(void* priv, pl_log_level level, const char* msg);
-
     pl_log log_ = nullptr;
     pl_vulkan vulkan_ = nullptr;
     pl_gpu gpu_ = nullptr;
     std::string deviceName_;
     std::string apiVersion_;
     bool swapchainColorspace_ = false;
+    uint32_t graphicsQueueFamily_ = 0;
     void (*logCallback_)(void* priv, int level, const char* msg) = nullptr;
     void* logPriv_ = nullptr;
 };
