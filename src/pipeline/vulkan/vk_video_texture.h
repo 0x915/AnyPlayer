@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 //
-// 零拷贝视频纹理：一张 VkImage 同时被 libplacebo 渲染、被 Qt 场景图采样。
-//
-// 所有权：VkImage 由本类创建/销毁；pl_tex 只是包装（pl_vulkan_wrap），
-// 生命周期必须短于图像。这正是 doc/17 §6.3 路线 A（场景纹理）的落点。
+// 视频纹理：libplacebo 渲染到 videoImage，随后一次 GPU 内 blit 到 displayImage，
+// displayImage 只交给 Qt 采样。两方各自独占一张图，避免 wrap/hold/release 的所有权歧义
+//（实测：把 wrapped 图像直接交给 Qt 采样会得到黑帧）。
 #pragma once
 
 #include <string>
@@ -26,23 +25,29 @@ public:
     VkVideoTexture(const VkVideoTexture&) = delete;
     VkVideoTexture& operator=(const VkVideoTexture&) = delete;
 
-    /// 按输出色彩空间选择格式：SDR → RGBA8，HDR → RGBA16F。
-    bool create(VkContext& ctx, int width, int height, OutputColorSpace space,
-                std::string* err);
+    bool create(VkContext& ctx, int width, int height, OutputColorSpace space, std::string* err);
     void destroy();
 
     bool valid() const { return tex_ != nullptr; }
+    /// 渲染目标（libplacebo 专用）。
     pl_tex placeboTexture() const { return tex_; }
-    VkImage image() const { return image_; }
-    VkFormat format() const { return format_; }
+    /// 采样目标（Qt 专用）；每帧渲染后调用 copyToDisplay()。
+    VkImage displayImage() const { return display_; }
     int width() const { return width_; }
     int height() const { return height_; }
 
+    /// videoImage → displayImage 的 GPU 内拷贝（含布局切换）。
+    bool copyToDisplay(std::string* err);
+
 private:
+    bool createImage(VkFormat format, VkImage* image, VkDeviceMemory* memory, std::string* err);
+
     VkContext* ctx_ = nullptr;
-    VkImage image_ = VK_NULL_HANDLE;
-    VkDeviceMemory memory_ = VK_NULL_HANDLE;
     VkFormat format_ = VK_FORMAT_UNDEFINED;
+    VkImage video_ = VK_NULL_HANDLE;
+    VkDeviceMemory videoMemory_ = VK_NULL_HANDLE;
+    VkImage display_ = VK_NULL_HANDLE;
+    VkDeviceMemory displayMemory_ = VK_NULL_HANDLE;
     pl_tex tex_ = nullptr;
     int width_ = 0;
     int height_ = 0;
