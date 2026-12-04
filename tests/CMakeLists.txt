@@ -10,6 +10,24 @@ target_link_libraries(cpap_scope_tests PRIVATE cpap_input_qt Qt6::Gui Qt6::Quick
 cpap_set_warnings(cpap_scope_tests)
 add_test(NAME scope_tests COMMAND cpap_scope_tests)
 
+# S1 验收工具：单帧解码 + libplacebo/Vulkan 渲染 → PNG（不注册为 ctest：
+# 需要真实样本与可用 GPU，无法在无人值守环境稳定运行）。
+if (TARGET cpap_pipeline_vulkan)
+    add_executable(cpap_pipeline_frame pipeline_static_frame.cpp)
+    target_link_libraries(cpap_pipeline_frame PRIVATE
+        cpap_pipeline_ffmpeg
+        cpap_pipeline_vulkan
+        Qt6::Gui)
+    cpap_set_warnings(cpap_pipeline_frame)
+
+    if (CPAP_PIPELINE_RUNTIME_DLLS)
+        add_custom_command(TARGET cpap_pipeline_frame POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    ${CPAP_PIPELINE_RUNTIME_DLLS} "$<TARGET_FILE_DIR:cpap_pipeline_frame>"
+            COMMENT "Copying FFmpeg/glslang runtime DLLs next to cpap_pipeline_frame")
+    endif()
+endif()
+
 # 让 CTest 找到 Qt DLL（不修改全局环境）
 set(_cpap_qt_bin "")
 foreach(_prefix IN LISTS CMAKE_PREFIX_PATH)

@@ -94,7 +94,7 @@
 | 选项页：字幕下载与样式细节 | [09](09-ui-spec.md) §6 | 占位界面 |
 | 单实例 | [00](00-scope.md) §4 | v0.2 |
 
-## 5. 管线层映射（gent-ffmpeg）
+## 5. 管线层映射（agent-ffmpeg）
 
 | 契约 / 文档 | 代码 | 状态 |
 |---|---|---|
@@ -108,3 +108,4 @@
 | [17](17-pipeline-architecture.md) §6.2 RenderSettings | `render_settings.h` | ✅ 契约；与 `video/*` 设置一一对应 |
 | [17](17-pipeline-architecture.md) §3 依赖规则 | `src/CMakeLists.txt` 中 `cpap_pipeline_contract`（INTERFACE） | ✅ 头文件目标已挂到 `cpap_player` |
 | [17](17-pipeline-architecture.md) §11 S0 | `VideoSurface.qml` 按 caps 选择 + 预览浮层穿透窗 | ⏳ 待实施 |
+

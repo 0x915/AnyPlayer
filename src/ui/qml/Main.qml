@@ -550,87 +550,75 @@ ApplicationWindow {
         }
     }
 
-    // ---------- 进度条帧预览（顶层悬浮，覆盖进度条 + 控制栏） ----------
-    // 高度 = 进度条 + 控制栏的总高度，绘制在所有 UI 之上；
-    // 默认在光标右侧，右侧放不下自动翻到左侧。
-    Rectangle {
-        id: videoPreview
+    // ---------- 进度条帧预览（载体与内容解耦） ----------
+    // Windows/Linux：独立「置顶 + 穿透 + 不接受焦点」窗口 → 可浮在原生视频画面之上；
+    // Android/内嵌 UI：无多窗口概念，退回场景内 Item，视觉结果一致。
+    // WindowTransparentForInput 是硬性要求：否则它会抢 hover/点击，
+    // Windows 会补发坐标被映射成 (0,0) 的合成鼠标事件（曾把进度条拽回开头）。
+    readonly property real previewThumbHeight:
+        Math.min(200, Math.max(96, Math.round(Math.min(window.width, window.height) * 0.28)))
+    readonly property int previewLabelMs: seekBar.requestMs
+    readonly property var previewChapterInfo: seekBar.chapterAt(previewLabelMs)
+    readonly property string previewLabel: (seekBar.previewMode === "frame"
+                                            ? Mpc.timeFrame(previewLabelMs, seekBar.previewStepFps)
+                                            : Mpc.timeMs(previewLabelMs))
+                                           + ((previewChapterInfo
+                                               && previewChapterInfo.title.length > 0)
+                                              ? ("  " + previewChapterInfo.title) : "")
+    readonly property bool previewFloating: app.windowChromeAvailable
+    readonly property bool previewVisible: seekBar.previewActive && window.visible
 
-        z: 40
-        visible: seekBar.previewActive
+    Window {
+        id: previewWindow
 
-        readonly property int bandH: 18 + 44          // 进度条 + 控制栏
-        readonly property int margin: 4
-        readonly property real imageH: Math.max(20, bandH - margin * 2)
-        readonly property real imageW: previewImage.implicitWidth > 0
-                                       ? imageH * (previewImage.implicitWidth / previewImage.implicitHeight)
-                                       : imageH * 16 / 9
-        readonly property real cursorX: seekBar.x + seekBar.previewCursorX
-        readonly property real rightX: cursorX + 14
-        readonly property real leftX: cursorX - width - 14
+        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+               | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+               | Qt.NoDropShadowWindowHint
+        color: "transparent"
+        visible: window.previewFloating && window.previewVisible
 
-        // 缩略图这一帧的**网格时间**：按采样设置格式化（毫秒 / 秒+帧号），
-        // 它会随网格步长跳变，本身就是“预览间隔”的表意。
-        readonly property int labelMs: seekBar.requestMs
-        readonly property var shownChapter: seekBar.chapterAt(labelMs)
-        readonly property string labelText: seekBar.previewMode === "frame"
-                                            ? Mpc.timeFrame(labelMs, seekBar.previewStepFps)
-                                            : Mpc.timeMs(labelMs)
+        width: bubbleFloating.width
+        height: bubbleFloating.height
 
-        anchors.bottom: parent.bottom
-        height: bandH
-        width: Math.round(imageW + margin * 2)
-        x: (rightX + width <= window.width - 2)
-           ? rightX
-           : Math.max(2, Math.min(window.width - width - 2, leftX))
-        radius: 5
-        color: "#E6242424"
-        border.width: 1
-        border.color: "#4A4A4A"
-        clip: true
+        readonly property int gap: 10
+        readonly property real cursorScreenX: window.x + seekBar.previewCursorSceneX
+        readonly property real barTopScreenY: window.y + seekBar.previewBarTopSceneY
 
-        Image {
-            id: previewImage
-
-            anchors.centerIn: parent
-            readonly property bool hasFrame: app.player.previewSupported
-                                              && app.player.previewRevision > 0
-            visible: hasFrame && status === Image.Ready
-            source: hasFrame
-                    ? "image://preview/thumb?" + app.player.previewRevision
-                    : ""
-            height: videoPreview.imageH
-            width: Math.round(videoPreview.imageW)
-            sourceSize.height: Math.round(videoPreview.imageH * 2)
-            fillMode: Image.PreserveAspectFit
-            cache: false
-            asynchronous: true
+        // 优先放在光标右上方；越界就翻到左/下方，并夹在主窗口内
+        x: {
+            const right = cursorScreenX + 16
+            const left = cursorScreenX - width - 16
+            const lo = window.x + 4
+            const hi = window.x + window.width - width - 4
+            const want = (right + width <= window.x + window.width - 4) ? right : left
+            return Math.round(Math.max(lo, Math.min(hi, want)))
+        }
+        y: {
+            const above = barTopScreenY - height - gap
+            const lo = window.y + 4
+            const hi = window.y + window.height - height - 4
+            return Math.round(Math.max(lo, Math.min(hi, above)))
         }
 
-        // 时间 / 章节叠在缩略图底部
-        Rectangle {
-            visible: previewImage.visible
-            anchors.left: previewImage.left
-            anchors.right: previewImage.right
-            anchors.bottom: previewImage.bottom
-            height: Math.min(previewImage.height, 15)
-            color: "#99000000"
-
-            Text {
-                anchors.left: parent.left
-                anchors.leftMargin: 4
-                anchors.right: parent.right
-                anchors.rightMargin: 4
-                anchors.verticalCenter: parent.verticalCenter
-                // 主：网格点的帧时间（毫秒精度或 秒/帧号）；附：章节标题
-                text: videoPreview.labelText
-                      + ((videoPreview.shownChapter && videoPreview.shownChapter.title.length > 0)
-                         ? ("  " + videoPreview.shownChapter.title) : "")
-                color: Mpc.text
-                font.pixelSize: 10
-                elide: Text.ElideRight
-            }
+        PreviewBubble {
+            id: bubbleFloating
+            thumbHeight: window.previewThumbHeight
+            labelText: window.previewLabel
         }
+    }
+
+    // 内嵌 UI（Android）载体：场景内叠加，内容与上面完全相同
+    PreviewBubble {
+        id: bubbleInline
+        z: 45
+        visible: !window.previewFloating && window.previewVisible
+        thumbHeight: window.previewThumbHeight
+        labelText: window.previewLabel
+        x: Math.round(Math.max(4,
+                 Math.min(window.width - width - 4, seekBar.previewCursorSceneX + 16)))
+        y: Math.round(Math.max(4,
+                 Math.min(window.height - height - 4,
+                          seekBar.previewBarTopSceneY - height - 10)))
     }
 
     // ---------- 无边框缩放手柄 ----------

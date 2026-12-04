@@ -29,6 +29,18 @@ PlayerService::PlayerService(QObject* parent) : QObject(parent) {}
 
 PlayerService::~PlayerService() = default;
 
+void PlayerService::setVideoCaps(const pipeline::VideoCaps& caps) {
+    const bool changed = caps.sink != videoCaps_.sink
+                         || caps.decoder != videoCaps_.decoder
+                         || caps.renderer != videoCaps_.renderer
+                         || caps.sceneTexture != videoCaps_.sceneTexture
+                         || caps.nativeSurface != videoCaps_.nativeSurface
+                         || caps.hdrPassthrough != videoCaps_.hdrPassthrough
+                         || caps.detail != videoCaps_.detail;
+    videoCaps_ = caps;
+    if (changed) emit videoCapsChanged();
+}
+
 void PlayerService::setBackend(std::unique_ptr<IPlayerBackend> backend, QString backendName) {
     backend_ = std::move(backend);
     backendName_ = std::move(backendName);

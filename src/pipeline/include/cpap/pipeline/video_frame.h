@@ -42,6 +42,21 @@ enum class FrameMemory {
     VkImageNative     ///< 已是 VkImage（FFmpeg hw_device=vulkan 时）
 };
 
+/// CPU 帧的单个平面。字段与 libplacebo 的 pl_plane_data 一一对应，
+/// 由解码器按码流像素格式填写，渲染器据此上传纹理；平台层不参与。
+struct PlaneInfo {
+    const uint8_t* data = nullptr;
+    size_t rowStride = 0;     ///< 字节/行
+    size_t pixelStride = 0;   ///< 字节/像素（同一平面内各分量共用一个像素单元）
+    int width = 0;            ///< 平面宽（样本数，已按色度亚采样缩小）
+    int height = 0;
+    int components = 0;       ///< 该平面内的分量个数（1 / 2 / 3 / 4）
+    int bits[4] = {8, 8, 8, 8};   ///< 每个分量的容器位宽
+    int shifts[4] = {0, 0, 0, 0}; ///< 每个分量的低位偏移
+    int chromaShiftX = 0;     ///< 相对亮度平面的亚采样位移（0 / 1 / 2）
+    int chromaShiftY = 0;
+};
+
 /// 一帧解码结果。
 struct DecodedFrame {
     FrameMemory memory = FrameMemory::Cpu;
@@ -55,11 +70,16 @@ struct DecodedFrame {
     int width = 0;
     int height = 0;
     int bitDepth = 8;
+    int bitShift = 0;     ///< 样本在容器内的有效位移（P010 = 6，yuv420p10le = 0）
     int codedWidth = 0;   ///< 含裁剪前的对齐宽度（用于纹理 stride）
     int codedHeight = 0;
 
     int64_t ptsMs = 0;
     int64_t durationMs = 0;
+
+    /// CPU 帧平面视图（memory == Cpu 时有效）。
+    int numPlanes = 0;
+    PlaneInfo planes[4];
 
     /// 保证底层资源在用完前不被回收（AVFrame、池引用、AHardwareBuffer 等）。
     std::shared_ptr<void> keepAlive;

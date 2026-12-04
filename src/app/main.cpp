@@ -222,6 +222,24 @@ int main(int argc, char** argv) {
     controller.setVideoSource(videoSource);
     controller.setNativeSurfaceMode(androidNativeSurface);
 
+    // 声明后端能力（契约见 doc/17-pipeline-architecture.md §5）：
+    // UI 只据此决定「浮层用什么载体」，不改变布局与交互。
+    {
+        cpap::pipeline::VideoCaps caps;
+        caps.decoder = cpap::pipeline::DecoderKind::EngineInternal;
+        caps.renderer = cpap::pipeline::RendererKind::EngineInternal;
+        caps.nativeSurface = androidNativeSurface;
+        caps.sceneTexture = !androidNativeSurface;
+        caps.sink = caps.nativeSurface ? cpap::pipeline::SinkKind::NativeSurface
+                                       : cpap::pipeline::SinkKind::SceneTexture;
+        caps.hdrPassthrough = caps.nativeSurface;   // 原生平面由引擎自建 HDR 交换链
+        caps.playableOverlay = caps.sceneTexture;   // 只有场景纹理才能被 QML 覆盖
+        caps.detail = caps.nativeSurface
+            ? QStringLiteral("libmpv / gpu-next / native-surface")
+            : QStringLiteral("libmpv / libmpv-render / scene-texture");
+        playerService->setVideoCaps(caps);
+    }
+
     // 平台文件选择器（Android SAF）结果 → 播放
     cpap::setSystemFilePickedHandler([&controller](const QString& uri) {
         controller.openUrl(QUrl(uri));

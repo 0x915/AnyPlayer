@@ -4,6 +4,7 @@
 
 #include "cpap/core/player_backend.h"
 #include "cpap/core/player_status.h"
+#include "cpap/pipeline/video_caps.h"
 
 #include <QImage>
 #include <QObject>
@@ -39,6 +40,11 @@ class PlayerService : public QObject, public IStatusSink {
     Q_PROPERTY(bool previewSupported READ previewSupported NOTIFY previewSupportedChanged)
     Q_PROPERTY(int previewRevision READ previewRevision NOTIFY previewFrameChanged)
     Q_PROPERTY(qint64 previewFrameMs READ previewFrameMs NOTIFY previewFrameChanged)
+    // 管线能力（doc/17 §5）：UI 只读，用来选择浮层载体 / 展示信息，不分叉布局
+    Q_PROPERTY(bool videoSceneTexture READ videoSceneTexture NOTIFY videoCapsChanged)
+    Q_PROPERTY(bool videoNativeSurface READ videoNativeSurface NOTIFY videoCapsChanged)
+    Q_PROPERTY(bool videoHdrPassthrough READ videoHdrPassthrough NOTIFY videoCapsChanged)
+    Q_PROPERTY(QString videoPipelineDetail READ videoPipelineDetail NOTIFY videoCapsChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY statusChanged)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
 
@@ -112,12 +118,21 @@ public slots:
     qint64 previewFrameMs() const { return previewFrameMs_; }
     bool previewSupported() const { return previewSupported_; }
 
+    /// 后端能力声明（由 app 层注入）。
+    void setVideoCaps(const pipeline::VideoCaps& caps);
+    const pipeline::VideoCaps& videoCaps() const { return videoCaps_; }
+    bool videoSceneTexture() const { return videoCaps_.sceneTexture; }
+    bool videoNativeSurface() const { return videoCaps_.nativeSurface; }
+    bool videoHdrPassthrough() const { return videoCaps_.hdrPassthrough; }
+    QString videoPipelineDetail() const { return videoCaps_.detail; }
+
 signals:
     void statusChanged();
     void positionChanged();
     void chaptersChanged();
     void previewFrameChanged();
     void previewSupportedChanged();
+    void videoCapsChanged();
     void errorOccurred(int code, const QString& message);
     void mediaOpened(const QString& title);
 
@@ -133,6 +148,7 @@ private:
     QImage previewFrame_;
     int previewRevision_ = 0;
     qint64 previewFrameMs_ = -1;
+    pipeline::VideoCaps videoCaps_;
     bool previewSupported_ = true;
     int previewFailures_ = 0;
     int pendingPreviewHeight_ = 72;

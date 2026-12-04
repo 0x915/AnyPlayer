@@ -16,12 +16,17 @@ $roots = @(
     "src\core",
     "src\input",
     "src\player",
-    "src\ui"
+    "src\ui",
+    "src\pipeline\include",
+    "src\pipeline\ffmpeg",
+    "src\pipeline\vulkan"
 )
 
 $whitelist = @(
     "src\core\include\cpap\core\export.h",
-    "src\app\main.cpp"
+    "src\app\main.cpp",
+    # 契约头里只有「平台 → 垫片 → Vulkan 扩展」的说明表，不含代码分支。
+    "src\pipeline\include\cpap\pipeline\frame_bridge.h"
 )
 
 $pattern = '_WIN32|Q_OS_|QSysInfo|Qt\.platform\.os|__ANDROID__|__linux__|__APPLE__'

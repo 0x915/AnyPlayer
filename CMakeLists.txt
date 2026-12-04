@@ -14,6 +14,7 @@ set(CMAKE_AUTORCC ON)
 
 option(CPAP_WITH_MPV          "Build the libmpv backend"          ON)
 option(CPAP_WITH_SDL3         "Build the SDL3 gamepad source"     OFF)
+option(CPAP_WITH_FFMPEG_PIPELINE "FFmpeg + libplacebo/Vulkan 原生管线" ON)
 option(CPAP_BUILD_TESTS       "Build unit tests"                  ON)
 option(CPAP_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
@@ -30,6 +31,11 @@ if (WIN32)
 endif()
 
 include(cmake/CompilerWarnings.cmake)
+
+# 原生依赖探测放在顶层：src 与 tests 都需要同一组变量（DLL 复制、链接库）。
+if (CPAP_WITH_FFMPEG_PIPELINE)
+    include(cmake/NativeDeps.cmake)
+endif()
 
 add_subdirectory(src)
 

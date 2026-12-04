@@ -1,0 +1,669 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+#include "pipeline/vulkan/placebo_renderer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include <libplacebo/dither.h>
+#include <libplacebo/filters.h>
+#include <libplacebo/options.h>
+#include <libplacebo/shaders/colorspace.h>
+#include <libplacebo/shaders/dithering.h>
+#include <libplacebo/shaders/sampling.h>
+#include <libplacebo/tone_mapping.h>
+#include <libplacebo/utils/upload.h>
+#include <libplacebo/vulkan.h>
+#include "pipeline/vulkan/vk_context.h"
+
+namespace cpap::pipeline {
+
+namespace {
+
+// AVColorPrimaries / AVColorTransferCharacteristic / AVColorSpace 的整数值
+// （契约层用 int 转递，避免 vulkan/ 目录依赖 FFmpeg 头文件）。
+enum AvPrimaries {
+    AvPriBt709 = 1,
+    AvPriBt470M = 4,
+    AvPriBt470Bg = 5,
+    AvPriSmpte170M = 6,
+    AvPriSmpte240M = 7,
+    AvPriFilm = 8,
+    AvPriBt2020 = 9,
+    AvPriSmpte428 = 10,
+    AvPriSmpte431 = 11,
+    AvPriSmpte432 = 12,
+    AvPriJedecP22 = 22,
+};
+
+enum AvTransfer {
+    AvTrcBt709 = 1,
+    AvTrcGamma22 = 4,
+    AvTrcGamma28 = 5,
+    AvTrcSmpte170M = 6,
+    AvTrcSmpte240M = 7,
+    AvTrcLinear = 8,
+    AvTrcIec61966_2_1 = 13,
+    AvTrcBt2020_10 = 14,
+    AvTrcBt2020_12 = 15,
+    AvTrcSmpte2084 = 16,
+    AvTrcAribStdB67 = 18,
+};
+
+enum AvMatrix {
+    AvSpcRgb = 0,
+    AvSpcBt709 = 1,
+    AvSpcFcc = 4,
+    AvSpcBt470Bg = 5,
+    AvSpcSmpte170M = 6,
+    AvSpcSmpte240M = 7,
+    AvSpcYcgco = 8,
+    AvSpcBt2020Ncl = 9,
+    AvSpcBt2020Cl = 10,
+};
+
+pl_color_primaries mapPrimaries(int primaries)
+{
+    switch (primaries) {
+    case AvPriBt709: return PL_COLOR_PRIM_BT_709;
+    case AvPriBt470M: return PL_COLOR_PRIM_BT_470M;
+    case AvPriBt470Bg: return PL_COLOR_PRIM_BT_601_625;
+    case AvPriSmpte170M: return PL_COLOR_PRIM_BT_601_525;
+    case AvPriSmpte240M: return PL_COLOR_PRIM_BT_601_525;
+    case AvPriFilm: return PL_COLOR_PRIM_FILM_C;
+    case AvPriBt2020: return PL_COLOR_PRIM_BT_2020;
+    case AvPriSmpte431: return PL_COLOR_PRIM_DCI_P3;
+    case AvPriSmpte432: return PL_COLOR_PRIM_DISPLAY_P3;
+    case AvPriJedecP22: return PL_COLOR_PRIM_EBU_3213;
+    default: return PL_COLOR_PRIM_UNKNOWN;
+    }
+}
+
+pl_color_transfer mapTransfer(int transfer)
+{
+    switch (transfer) {
+    case AvTrcBt709:
+    case AvTrcSmpte170M:
+    case AvTrcSmpte240M:
+    case AvTrcBt2020_10:
+    case AvTrcBt2020_12:
+        return PL_COLOR_TRC_BT_1886;
+    case AvTrcGamma22: return PL_COLOR_TRC_GAMMA22;
+    case AvTrcGamma28: return PL_COLOR_TRC_GAMMA28;
+    case AvTrcLinear: return PL_COLOR_TRC_LINEAR;
+    case AvTrcIec61966_2_1: return PL_COLOR_TRC_SRGB;
+    case AvTrcSmpte2084: return PL_COLOR_TRC_PQ;
+    case AvTrcAribStdB67: return PL_COLOR_TRC_HLG;
+    default: return PL_COLOR_TRC_UNKNOWN;
+    }
+}
+
+pl_color_system mapSystem(int matrix, int primaries, bool rgbPlanes)
+{
+    if (rgbPlanes)
+        return PL_COLOR_SYSTEM_RGB;
+
+    switch (matrix) {
+    case AvSpcRgb: return PL_COLOR_SYSTEM_RGB;
+    case AvSpcBt709: return PL_COLOR_SYSTEM_BT_709;
+    case AvSpcFcc:
+    case AvSpcBt470Bg:
+    case AvSpcSmpte170M: return PL_COLOR_SYSTEM_BT_601;
+    case AvSpcSmpte240M: return PL_COLOR_SYSTEM_SMPTE_240M;
+    case AvSpcYcgco: return PL_COLOR_SYSTEM_YCGCO;
+    case AvSpcBt2020Ncl: return PL_COLOR_SYSTEM_BT_2020_NC;
+    case AvSpcBt2020Cl: return PL_COLOR_SYSTEM_BT_2020_C;
+    default: break;
+    }
+
+    // 未标注：按分辨率猜测（HD → BT.709，SD → BT.601）。
+    return primaries == AvPriBt2020 ? PL_COLOR_SYSTEM_BT_2020_NC : PL_COLOR_SYSTEM_BT_709;
+}
+
+pl_color_space targetSpace(OutputColorSpace space)
+{
+    pl_color_space out = {};
+    switch (space) {
+    case OutputColorSpace::Hdr10Pq:
+        out.primaries = PL_COLOR_PRIM_BT_2020;
+        out.transfer = PL_COLOR_TRC_PQ;
+        break;
+    case OutputColorSpace::ScRgbLinear:
+        out.primaries = PL_COLOR_PRIM_BT_709;
+        out.transfer = PL_COLOR_TRC_SCRGB;
+        break;
+    case OutputColorSpace::DisplayP3Linear:
+        out.primaries = PL_COLOR_PRIM_DISPLAY_P3;
+        out.transfer = PL_COLOR_TRC_LINEAR;
+        break;
+    case OutputColorSpace::SdrRec709:
+    case OutputColorSpace::Unknown:
+    default:
+        out.primaries = PL_COLOR_PRIM_BT_709;
+        out.transfer = PL_COLOR_TRC_SRGB;
+        break;
+    }
+    return out;
+}
+
+const pl_filter_config* pickFilter(const std::string& name, pl_filter_usage usage,
+                                   const pl_filter_config* fallback)
+{
+    if (name.empty())
+        return fallback;
+    const pl_filter_config* cfg = pl_find_filter_config(name.c_str(), usage);
+    return cfg ? cfg : fallback;
+}
+
+/// 目标帧必须显式声明每个平面的分量数，否则 libplacebo 会断言失败
+/// （target->planes[i].components > 0）。
+void fillTargetFrame(pl_frame* dst, pl_tex tex, OutputColorSpace space)
+{
+    *dst = pl_frame{};
+    dst->num_planes = 1;
+
+    pl_plane& plane = dst->planes[0];
+    plane.texture = tex;
+    plane.components = tex->params.format->num_components;
+    for (int i = 0; i < plane.components && i < 4; i++)
+        plane.component_mapping[i] = i;
+
+    dst->repr = pl_color_repr_rgb;
+    dst->repr.levels = PL_COLOR_LEVELS_FULL;
+    dst->repr.alpha = PL_ALPHA_NONE;
+    dst->repr.bits = tex->params.format->type == PL_FMT_FLOAT
+                         ? pl_bit_encoding{16, 16, 0}
+                         : pl_bit_encoding{8, 8, 0};
+    dst->color = targetSpace(space);
+    dst->crop = pl_rect2df{0, 0, float(tex->params.w), float(tex->params.h)};
+}
+
+} // namespace
+
+PlaceboVkRenderer::PlaceboVkRenderer() = default;
+
+PlaceboVkRenderer::~PlaceboVkRenderer()
+{
+    releasePlanes();
+    if (target_) {
+        pl_tex_destroy(vk_ ? vk_->gpu() : nullptr, &target_);
+        target_ = nullptr;
+    }
+    if (renderer_) {
+        pl_renderer_destroy(&renderer_);
+        renderer_ = nullptr;
+    }
+}
+
+bool PlaceboVkRenderer::init(const RenderSettings& settings, const OutputSpec& out,
+                             void* vkContext, std::string* err)
+{
+    err_.clear();
+    vk_ = static_cast<VkContext*>(vkContext);
+    if (!vk_ || !vk_->valid()) {
+        err_ = "VkContext 无效";
+        if (err)
+            *err = err_;
+        return false;
+    }
+
+    settings_ = settings;
+    output_ = out;
+    actualSpace_ = out.colorSpace == OutputColorSpace::Unknown ? OutputColorSpace::SdrRec709
+                                                               : out.colorSpace;
+
+    renderer_ = pl_renderer_create(vk_->log(), vk_->gpu());
+    if (!renderer_) {        err_ = "无法创建 pl_renderer";
+        if (err)
+            *err = err_;
+        return false;
+    }
+    return true;
+}
+
+void PlaceboVkRenderer::updateSettings(const RenderSettings& settings)
+{
+    settings_ = settings;
+}
+
+void PlaceboVkRenderer::updateOutput(const OutputSpec& out)
+{
+    output_ = out;
+    if (out.colorSpace != OutputColorSpace::Unknown)
+        actualSpace_ = out.colorSpace;
+}
+
+bool PlaceboVkRenderer::ensureTarget(int width, int height, OutputColorSpace space,
+                                     std::string* err)
+{
+    if (!vk_)
+        return false;
+    pl_gpu gpu = vk_->gpu();
+
+    if (target_ && targetW_ == width && targetH_ == height && actualSpace_ == space)
+        return true;
+
+    if (target_) {
+        pl_tex_destroy(gpu, &target_);
+        target_ = nullptr;
+    }
+
+    // SDR 输出用 RGBA8 足够；HDR 需要 16 位浮点承载 PQ/scRGB 范围。
+    const pl_fmt_type wantType = space == OutputColorSpace::SdrRec709
+                                     ? PL_FMT_UNORM
+                                     : PL_FMT_FLOAT;
+    const int wantBytes = space == OutputColorSpace::SdrRec709 ? 1 : 2;
+
+    targetFmt_ = pl_find_fmt(gpu, wantType, 4, wantBytes == 1 ? 8 : 16, 0,
+                             pl_fmt_caps(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE
+                                         | PL_FMT_CAP_HOST_READABLE));
+    if (!targetFmt_)
+        targetFmt_ = pl_find_fmt(gpu, PL_FMT_UNORM, 4, 8, 0,
+                                 pl_fmt_caps(PL_FMT_CAP_RENDERABLE | PL_FMT_CAP_SAMPLEABLE
+                                             | PL_FMT_CAP_HOST_READABLE));
+    if (!targetFmt_) {
+        err_ = "没有可用的渲染目标格式（需要 renderable + host-readable）";
+        if (err)
+            *err = err_;
+        return false;
+    }
+
+    pl_tex_params tp = {};
+    tp.w = width;
+    tp.h = height;
+    tp.format = targetFmt_;
+    tp.sampleable = true;
+    tp.renderable = true;
+    tp.host_readable = true;
+    target_ = pl_tex_create(gpu, &tp);
+    if (!target_) {
+        err_ = "创建渲染目标纹理失败";
+        if (err)
+            *err = err_;
+        return false;
+    }
+
+    targetW_ = width;
+    targetH_ = height;
+    actualSpace_ = space;
+    return true;
+}
+
+bool PlaceboVkRenderer::uploadSource(const DecodedFrame& frame, pl_frame* src, std::string* err)
+{
+    pl_gpu gpu = vk_->gpu();
+    *src = pl_frame{};
+    src->num_planes = frame.numPlanes;
+    if (frame.numPlanes <= 0 || frame.numPlanes > 4) {
+        *err = "帧没有可用的平面数据";
+        return false;
+    }
+
+    bool rgb = true;
+    for (int p = 0; p < frame.numPlanes; p++) {
+        const PlaneInfo& pi = frame.planes[p];
+        // 只填该平面真实存在的分量；其余必须为 0，否则会被当成 4 分量打包格式。
+        int sizes[4] = {0, 0, 0, 0};
+        int shifts[4] = {0, 0, 0, 0};
+        for (int c = 0; c < pi.components && c < 4; c++) {
+            sizes[c] = pi.bits[c];
+            shifts[c] = pi.shifts[c];
+        }
+
+        pl_plane_data data = {};
+        data.type = PL_FMT_UNORM;
+        data.width = pi.width;
+        data.height = pi.height;
+        data.pixel_stride = pi.pixelStride > 0 ? pi.pixelStride : 1;
+        data.row_stride = pi.rowStride;
+        data.pixels = pi.data;
+        pl_plane_data_from_comps(&data, sizes, shifts);
+        // 规范分量序号：RGB(A) 从 0 开始；YCbCr 的第 p 个平面从 p 开始
+        //（NV12 的色度平面是 {1,2}，不是 {0,1}，否则色度会被当成亮度）。
+        const int base = pi.components >= 3 ? 0 : p;
+        for (int c = 0; c < pi.components && c < 4; c++)
+            data.component_map[c] = base + c;
+
+        // 只有一个平面承载 3 个分量 → RGB；其余按 YCbCr 解释。
+        if (p == 0 && pi.components < 3)
+            rgb = false;
+
+        pl_plane plane = {};
+        if (!pl_upload_plane(gpu, &plane, &planeTex_[p], &data)) {
+            *err = "上传第 " + std::to_string(p) + " 个平面失败";
+            return false;
+        }
+        plane.shift_x = 0.0f;  // 大多数内容为 MPEG-2 左对齐色度（S2 解析 AVChromaLocation）
+        plane.shift_y = 0.0f;
+        src->planes[p] = plane;
+    }
+    for (int p = frame.numPlanes; p < 4; p++) {
+        if (planeTex_[p]) {
+            pl_tex_destroy(gpu, &planeTex_[p]);
+            planeTex_[p] = nullptr;
+        }
+    }
+
+    const ColorInfo& ci = frame.color;
+    src->repr = pl_color_repr_unknown;
+    src->repr.sys = mapSystem(ci.matrix, ci.primaries, rgb);
+    src->repr.levels = ci.fullRange ? PL_COLOR_LEVELS_FULL : PL_COLOR_LEVELS_LIMITED;
+    src->repr.alpha = PL_ALPHA_UNKNOWN;
+    src->repr.bits.sample_depth = frame.planes[0].bits[0] > 0 ? frame.planes[0].bits[0] : 8;
+    src->repr.bits.color_depth = frame.bitDepth > 0 ? frame.bitDepth : 8;
+    src->repr.bits.bit_shift = frame.bitShift;
+
+    src->color.primaries = mapPrimaries(ci.primaries);
+    src->color.transfer = mapTransfer(ci.transfer);
+    src->color.hdr.max_cll = float(ci.maxContentLightLevel);
+    src->color.hdr.max_fall = float(ci.maxFrameAverageLightLevel);
+    if (ci.maxLuminance > 0)
+        src->color.hdr.max_luma = float(ci.maxLuminance);
+    if (ci.minLuminance > 0)
+        src->color.hdr.min_luma = float(ci.minLuminance);
+    if (std::isnan(src->color.hdr.max_luma) || src->color.hdr.max_luma < 0)
+        src->color.hdr.max_luma = 0;
+
+    src->crop = pl_rect2df{0, 0, float(frame.width), float(frame.height)};
+    return true;
+}
+
+bool PlaceboVkRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays,
+                                       std::string* err)
+{
+    pl_gpu gpu = vk_->gpu();
+    overlays_.clear();
+    overlayParts_.clear();
+
+    for (size_t i = 0; i < overlays.size(); i++) {
+        const OverlayLayer& layer = overlays[i];
+        if (layer.kind != OverlayLayer::Kind::Bitmap || !layer.pixels
+            || layer.width <= 0 || layer.height <= 0)
+            continue;
+
+        if (i >= 8) {
+            *err = "叠加层数量超过上限（8）";
+            return false;
+        }
+
+        if (!overlayTex_[i] || overlayTex_[i]->params.w != layer.width
+            || overlayTex_[i]->params.h != layer.height) {
+            if (overlayTex_[i])
+                pl_tex_destroy(gpu, &overlayTex_[i]);
+            pl_fmt fmt = pl_find_fmt(gpu, PL_FMT_UNORM, 4, 8, 8,
+                                     pl_fmt_caps(PL_FMT_CAP_SAMPLEABLE));
+            if (!fmt) {
+                *err = "没有可用的叠加层纹理格式";
+                return false;
+            }
+            pl_tex_params tp = {};
+            tp.w = layer.width;
+            tp.h = layer.height;
+            tp.format = fmt;
+            tp.sampleable = true;
+            tp.host_writable = true;
+            overlayTex_[i] = pl_tex_create(gpu, &tp);
+        }
+        if (!overlayTex_[i]) {
+            *err = "创建叠加层纹理失败";
+            return false;
+        }
+
+        pl_tex_transfer_params xfer = {};
+        xfer.tex = overlayTex_[i];
+        xfer.row_pitch = size_t(layer.stride > 0 ? layer.stride : layer.width * 4);
+        xfer.ptr = const_cast<uint8_t*>(layer.pixels);
+        if (!pl_tex_upload(gpu, &xfer)) {
+            *err = "上传叠加层数据失败";
+            return false;
+        }
+
+        pl_overlay_part part = {};
+        part.src = pl_rect2df{0, 0, float(layer.width), float(layer.height)};
+        part.dst = pl_rect2df{float(layer.x), float(layer.y),
+                              float(layer.x + layer.width), float(layer.y + layer.height)};
+        overlayParts_.push_back(part);
+
+        pl_overlay ov = {};
+        ov.tex = overlayTex_[i];
+        ov.mode = PL_OVERLAY_NORMAL;
+        ov.coords = PL_OVERLAY_COORDS_DST_CROP;
+        ov.repr = pl_color_repr_rgb;
+        ov.repr.alpha = PL_ALPHA_INDEPENDENT;
+        ov.color = pl_color_space_srgb;
+        ov.num_parts = 1;
+        overlays_.push_back(ov);
+    }
+
+    // 上面的 push_back 可能让 parts 重新分配，这里统一回填指针。
+    for (size_t i = 0; i < overlays_.size(); i++)
+        overlays_[i].parts = &overlayParts_[i];
+
+    return true;
+}
+
+pl_render_params PlaceboVkRenderer::buildParams() const
+{
+    pl_render_params params = pl_render_default_params;
+
+    params.upscaler = pickFilter(settings_.scale.upscaler, PL_FILTER_UPSCALING,
+                                 &pl_filter_ewa_lanczossharp);
+    params.downscaler = pickFilter(settings_.scale.downscaler, PL_FILTER_DOWNSCALING,
+                                   &pl_filter_hermite);
+    params.plane_upscaler = pickFilter(settings_.scale.chroma, PL_FILTER_UPSCALING,
+                                       &pl_filter_bilinear);
+    params.plane_downscaler = pickFilter(settings_.scale.chroma, PL_FILTER_DOWNSCALING,
+                                         &pl_filter_bilinear);
+    params.antiringing_strength = float(settings_.scale.antiring);
+
+    params.sigmoid_params = settings_.scale.sigmoidUpscaling ? &pl_sigmoid_default_params
+                                                             : nullptr;
+
+    if (settings_.scale.correctDownscaling)
+        params.skip_anti_aliasing = false;
+    if (settings_.scale.linearDownscaling)
+        params.disable_linear_scaling = false;
+
+    debandParams_ = pl_deband_default_params;
+    debandParams_.iterations = settings_.deband.enabled ? settings_.deband.iterations : 0;
+    debandParams_.threshold = float(settings_.deband.threshold);
+    debandParams_.grain = float(settings_.deband.grain);
+    params.deband_params = settings_.deband.enabled ? &debandParams_ : nullptr;
+
+    ditherParams_ = pl_dither_default_params;
+    if (settings_.detail.dither == "none") {
+        params.dither_params = nullptr;
+    } else {
+        ditherParams_.method = settings_.detail.dither == "ordered" ? PL_DITHER_ORDERED_FIXED
+                                                                    : PL_DITHER_BLUE_NOISE;
+        params.dither_params = &ditherParams_;
+    }
+
+    adjustParams_ = pl_color_adjustment_neutral;
+    // UI 语义与 mpv 一致：整形参数 0 为中性，libplacebo 以 1.0 为中性。
+    adjustParams_.gamma = 1.0f + float(settings_.adjust.gamma);
+    adjustParams_.contrast = 1.0f + float(settings_.adjust.contrast);
+    adjustParams_.brightness = float(settings_.adjust.brightness);
+    adjustParams_.saturation = 1.0f + float(settings_.adjust.saturation);
+    adjustParams_.hue = float(settings_.adjust.hue);
+    params.color_adjustment = &adjustParams_;
+
+    colorMapParams_ = pl_color_map_default_params;
+    if (settings_.toneMapping != "clip") {
+        const pl_tone_map_function* fn = pl_find_tone_map_function(settings_.toneMapping.c_str());
+        if (fn)
+            colorMapParams_.tone_mapping_function = fn;
+    }
+    params.color_map_params = &colorMapParams_;
+
+    params.peak_detect_params = &pl_peak_detect_default_params;
+    params.background = PL_CLEAR_COLOR;
+    params.border = PL_CLEAR_COLOR;
+    params.background_color[0] = 0.0f;
+    params.background_color[1] = 0.0f;
+    params.background_color[2] = 0.0f;
+    params.background_transparency = 0.0f;
+
+    return params;
+}
+
+bool PlaceboVkRenderer::render(const DecodedFrame& frame, void* imported,
+                               const std::vector<OverlayLayer>& overlays,
+                               const RenderTarget& target, std::string* err)
+{
+    err_.clear();
+    if (!vk_ || !renderer_) {
+        err_ = "渲染器未初始化";
+        if (err)
+            *err = err_;
+        return false;
+    }
+    if (imported) {
+        err_ = "S1 尚不支持硬件帧直通导入（见 doc/17 §11 S2）";
+        if (err)
+            *err = err_;
+        return false;
+    }
+
+    int width = target.width > 0 ? target.width : frame.width;
+    int height = target.height > 0 ? target.height : frame.height;
+    if (width <= 0 || height <= 0) {
+        err_ = "渲染目标尺寸无效";
+        if (err)
+            *err = err_;
+        return false;
+    }
+
+    const OutputColorSpace space = target.colorSpace == OutputColorSpace::Unknown
+                                       ? actualSpace_
+                                       : target.colorSpace;
+    if (!ensureTarget(width, height, space, err))
+        return false;
+
+    pl_tex dstTex = target_ ? target_ : nullptr;
+    if (target.native) {
+        auto* native = static_cast<pl_tex*>(target.native);
+        if (native && *native)
+            dstTex = *native;
+    }
+    if (!dstTex) {
+        err_ = "没有可用的渲染目标纹理";
+        if (err)
+            *err = err_;
+        return false;
+    }
+
+    pl_frame src = {};
+    if (!uploadSource(frame, &src, err))
+        return false;
+    if (!uploadOverlays(overlays, err))
+        return false;
+
+    pl_frame dst = {};
+    fillTargetFrame(&dst, dstTex, space);
+
+    pl_render_params params = buildParams();
+    // 叠加层挂在「源帧」上：libplacebo 会把它们合成到中间帧/缓存帧。
+    src.overlays = overlays_.empty() ? nullptr : overlays_.data();
+    src.num_overlays = int(overlays_.size());
+
+    if (!pl_render_image(renderer_, &src, &dst, &params)) {
+        err_ = "pl_render_image 失败";
+        if (err)
+            *err = err_;
+        return false;
+    }
+
+    return true;
+}
+
+void PlaceboVkRenderer::clear(const RenderTarget& target)
+{
+    if (!vk_ || !renderer_)
+        return;
+    int width = target.width > 0 ? target.width : targetW_;
+    int height = target.height > 0 ? target.height : targetH_;
+    if (width <= 0 || height <= 0)
+        return;
+    if (!ensureTarget(width, height, actualSpace_, &err_))
+        return;
+
+    pl_frame dst = {};
+    fillTargetFrame(&dst, target_, actualSpace_);
+    const float black[3] = {0.0f, 0.0f, 0.0f};
+    pl_frame_clear(vk_->gpu(), &dst, black);
+}
+
+bool PlaceboVkRenderer::readbackRgba8(std::vector<uint8_t>* rgba, int* width, int* height,
+                                      std::string* err)
+{
+    if (!target_ || !vk_) {
+        if (err)
+            *err = "没有可回读的渲染目标";
+        return false;
+    }
+
+    pl_gpu gpu = vk_->gpu();
+    const int w = target_->params.w;
+    const int h = target_->params.h;
+    const bool isFloat = target_->params.format->type == PL_FMT_FLOAT;
+    const size_t bytesPerPixel = isFloat ? 8 : 4;
+
+    std::vector<uint8_t> raw(size_t(w) * size_t(h) * bytesPerPixel);
+    pl_tex_transfer_params xfer = {};
+    xfer.tex = target_;
+    xfer.row_pitch = size_t(w) * bytesPerPixel;
+    xfer.ptr = raw.data();
+    if (!pl_tex_download(gpu, &xfer)) {
+        if (err)
+            *err = "回读渲染目标失败";
+        return false;
+    }
+
+    rgba->resize(size_t(w) * size_t(h) * 4);
+    for (size_t i = 0; i < size_t(w) * size_t(h); i++) {
+        float rgb[3];
+        if (isFloat) {
+            const float* px = reinterpret_cast<const float*>(raw.data()) + i * 4;
+            rgb[0] = px[0];
+            rgb[1] = px[1];
+            rgb[2] = px[2];
+        } else {
+            const uint8_t* px = raw.data() + i * 4;
+            rgb[0] = px[0] / 255.0f;
+            rgb[1] = px[1] / 255.0f;
+            rgb[2] = px[2] / 255.0f;
+        }
+        for (int c = 0; c < 3; c++) {
+            const float v = std::min(1.0f, std::max(0.0f, rgb[c]));
+            (*rgba)[i * 4 + size_t(c)] = uint8_t(std::lround(v * 255.0f));
+        }
+        (*rgba)[i * 4 + 3] = 255;
+    }
+
+    if (width)
+        *width = w;
+    if (height)
+        *height = h;
+    return true;
+}
+
+void PlaceboVkRenderer::releasePlanes()
+{
+    if (!vk_)
+        return;
+    pl_gpu gpu = vk_->gpu();
+    for (auto& tex : planeTex_) {
+        if (tex)
+            pl_tex_destroy(gpu, &tex);
+    }
+    for (auto& tex : overlayTex_) {
+        if (tex)
+            pl_tex_destroy(gpu, &tex);
+    }
+}
+
+} // namespace cpap::pipeline
+
+
+

@@ -44,6 +44,11 @@ Item {
     /// 光标在本组件内的 x（供顶层气泡定位）。
     readonly property real previewCursorX:
         track.x + (dragging ? dragFraction : hoverFraction) * track.width
+    /// 光标/进度条在“场景坐标”下的位置——供独立顶层预览窗换算屏幕坐标。
+    readonly property real previewCursorSceneX:
+        root.mapToItem(null, previewCursorX, height / 2).x
+    readonly property real previewBarTopSceneY:
+        root.mapToItem(null, 0, 0).y
     readonly property var previewChapter: chapterAt(previewMs)
     /// 按时间找所在章节（缩略图显示的是真实帧时间，章节应该跟帧走）。
     function chapterAt(ms) {

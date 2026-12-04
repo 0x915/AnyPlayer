@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//
+// FFmpeg 解封装实现（IDemuxer）。
+#pragma once
+
+#include <memory>
+#include <string>
+
+#include "cpap/pipeline/demuxer.h"
+
+struct AVFormatContext;
+struct AVStream;
+
+namespace cpap::pipeline {
+
+class FfmpegDemuxer final : public IDemuxer {
+public:
+    FfmpegDemuxer();
+    ~FfmpegDemuxer() override;
+
+    FfmpegDemuxer(const FfmpegDemuxer&) = delete;
+    FfmpegDemuxer& operator=(const FfmpegDemuxer&) = delete;
+
+    bool open(const std::string& url, std::string* err) override;
+    const MediaInfo& info() const override { return info_; }
+
+    bool readPacket(Packet* out) override;
+    bool eof() const override { return eof_; }
+    bool seek(int64_t ptsMs) override;
+    void selectStreams(int videoIndex, int audioIndex) override;
+    const std::string& lastError() const override { return err_; }
+    void close() override;
+
+    /// 解码器需要码流参数来创建 AVCodecContext。
+    AVStream* videoStream() const;
+    AVStream* audioStream() const;
+
+private:
+    AVFormatContext* fmt_ = nullptr;
+    MediaInfo info_;
+    std::string err_;
+    bool eof_ = false;
+    int selectedVideo_ = -1;  ///< AVStream::index，而不是 video[] 的下标
+    int selectedAudio_ = -1;
+    int videoStreamIndex_ = -1;
+    int audioStreamIndex_ = -1;
+};
+
+} // namespace cpap::pipeline

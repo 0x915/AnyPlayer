@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//
+// 视频渲染器唯一实现：libplacebo on Vulkan。
+//
+// 三平台共用同一份算法与参数映射；平台差异只在解码器选哪个 hwaccel 与
+// IFrameBridge 垫片，不在这一层。
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include <libplacebo/gpu.h>
+#include <libplacebo/renderer.h>
+
+#include "cpap/pipeline/video_renderer.h"
+
+namespace cpap::pipeline {
+
+class VkContext;
+
+class PlaceboVkRenderer final : public IVideoRenderer {
+public:
+    PlaceboVkRenderer();
+    ~PlaceboVkRenderer() override;
+
+    PlaceboVkRenderer(const PlaceboVkRenderer&) = delete;
+    PlaceboVkRenderer& operator=(const PlaceboVkRenderer&) = delete;
+
+    bool init(const RenderSettings& settings, const OutputSpec& out,
+              void* vkContext, std::string* err) override;
+    void updateSettings(const RenderSettings& settings) override;
+    void updateOutput(const OutputSpec& out) override;
+
+    bool render(const DecodedFrame& frame, void* imported,
+                const std::vector<OverlayLayer>& overlays,
+                const RenderTarget& target, std::string* err) override;
+    void clear(const RenderTarget& target) override;
+    OutputColorSpace outputColorSpace() const override { return actualSpace_; }
+
+    /// 离屏回读（S1 的静态帧截图 / 像素基线）。RGBA8，首行在上。
+    bool readbackRgba8(std::vector<uint8_t>* rgba, int* width, int* height, std::string* err);
+
+    const std::string& lastError() const { return err_; }
+    int targetWidth() const { return targetW_; }
+    int targetHeight() const { return targetH_; }
+
+private:
+    bool ensureTarget(int width, int height, OutputColorSpace space, std::string* err);
+    bool uploadSource(const DecodedFrame& frame, pl_frame* src, std::string* err);
+    bool uploadOverlays(const std::vector<OverlayLayer>& overlays, std::string* err);
+    pl_render_params buildParams() const;
+    void releasePlanes();
+
+    VkContext* vk_ = nullptr;
+    pl_renderer renderer_ = nullptr;
+    RenderSettings settings_;
+    OutputSpec output_;
+    OutputColorSpace actualSpace_ = OutputColorSpace::SdrRec709;
+
+    pl_tex target_ = nullptr;
+    int targetW_ = 0;
+    int targetH_ = 0;
+    pl_fmt targetFmt_ = nullptr;
+
+    pl_tex planeTex_[4] = {};
+    pl_tex overlayTex_[8] = {};
+
+    // pl_overlay 只保存指针，生命周期必须覆盖 pl_render_image 调用。
+    mutable std::vector<pl_overlay> overlays_;
+    mutable std::vector<pl_overlay_part> overlayParts_;
+
+    // libplacebo 的参数结构体需要稳定地址（渲染时只读取指针），因此常驻成员。
+    mutable pl_deband_params debandParams_{};
+    mutable pl_dither_params ditherParams_{};
+    mutable pl_color_adjustment adjustParams_{};
+    mutable pl_color_map_params colorMapParams_{};
+
+    std::string err_;
+};
+
+} // namespace cpap::pipeline

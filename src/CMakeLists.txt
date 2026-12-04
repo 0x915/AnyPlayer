@@ -10,6 +10,64 @@ add_library(cpap_pipeline_contract INTERFACE)
 target_include_directories(cpap_pipeline_contract INTERFACE pipeline/include)
 target_link_libraries(cpap_pipeline_contract INTERFACE Qt6::Core)
 
+# ---- pipeline：FFmpeg 解码 + libplacebo/Vulkan 渲染（三平台同一套） ----
+set(CPAP_PIPELINE_ENABLED OFF)
+
+if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
+    # 平台差异只有「首选哪个 AVHWDeviceType」，每个平台一个常量实现。
+    if (WIN32)
+        set(_cpap_platform_hw_src pipeline/platform/win32/hw_preference_win32.cpp)
+    elseif (ANDROID)
+        set(_cpap_platform_hw_src pipeline/platform/android/hw_preference_android.cpp)
+    else()
+        set(_cpap_platform_hw_src pipeline/platform/linux/hw_preference_linux.cpp)
+    endif()
+
+    add_library(cpap_pipeline_ffmpeg STATIC
+        pipeline/ffmpeg/ffmpeg_common.cpp
+        pipeline/ffmpeg/ffmpeg_common.h
+        pipeline/ffmpeg/ffmpeg_demuxer.cpp
+        pipeline/ffmpeg/ffmpeg_demuxer.h
+        pipeline/ffmpeg/ffmpeg_decoder.cpp
+        pipeline/ffmpeg/ffmpeg_decoder.h
+        pipeline/ffmpeg/hw_preference.h
+        ${_cpap_platform_hw_src}
+    )
+    target_include_directories(cpap_pipeline_ffmpeg
+        PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+        PRIVATE ${CPAP_FFMPEG_INCLUDE_DIRS})
+    target_link_libraries(cpap_pipeline_ffmpeg
+        PUBLIC cpap_pipeline_contract
+        PRIVATE ${CPAP_FFMPEG_LIBRARIES})
+    cpap_set_warnings(cpap_pipeline_ffmpeg)
+
+    add_library(cpap_pipeline_vulkan STATIC
+        pipeline/vulkan/vk_context.cpp
+        pipeline/vulkan/vk_context.h
+        pipeline/vulkan/placebo_renderer.cpp
+        pipeline/vulkan/placebo_renderer.h
+    )
+    # 头文件暴露 libplacebo/Vulkan 类型，包含路径必须是 PUBLIC 的。
+    target_include_directories(cpap_pipeline_vulkan
+        PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+               ${CPAP_VULKAN_INCLUDE_DIR}
+               ${CPAP_LIBPLACEBO_INCLUDE_DIR})
+    # libplacebo 以动态库形式提供（内部已静态链接 glslang，避免 Debug/Release CRT 混链）。
+    target_link_libraries(cpap_pipeline_vulkan
+        PUBLIC cpap_pipeline_contract
+               ${CPAP_LIBPLACEBO_LIBRARY}
+               ${CPAP_VULKAN_LIBRARY})
+    if (WIN32)
+        target_link_libraries(cpap_pipeline_vulkan PUBLIC shlwapi ole32 dbghelp)
+    endif()
+    cpap_set_warnings(cpap_pipeline_vulkan)
+
+    set(CPAP_PIPELINE_ENABLED ON)
+    message(STATUS "NativePipeline: enabled (FFmpeg + libplacebo/Vulkan)")
+else()
+    message(STATUS "NativePipeline: 依赖不完整，跳过（运行 scripts/fetch-native-deps.ps1）")
+endif()
+
 # ---- input_core：归一化逻辑，不依赖 Qt ----
 add_library(cpap_input_core STATIC
     input/src/action_map.cpp
@@ -264,6 +322,7 @@ qt_add_resources(cpap_app "qml"
         ui/qml/components/MpcTree.qml
         ui/qml/components/FloatingPanel.qml
         ui/qml/components/SidePanel.qml
+        ui/qml/components/PreviewBubble.qml
         ui/qml/components/VideoSurface.qml
         ui/qml/components/VideoSurfaceFbo.qml
         ui/qml/components/VideoSurfaceNative.qml
@@ -411,3 +470,4 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
         )
     endif()
 endif()
+

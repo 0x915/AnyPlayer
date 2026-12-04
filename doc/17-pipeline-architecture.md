@@ -117,11 +117,14 @@ src/
 `FFmpegDecoder::open()` 内部的优先级（三平台同构）：
 
 ```text
-1) AV_HWDEVICE_TYPE_VULKAN      → AVVkFrame，垫片代码为零（libplacebo 可直接导入）
-2) 平台首选 hwaccel             → 需要 IFrameBridge 垫片
+1) 平台首选 hwaccel             → 需要 IFrameBridge 垫片
      Windows: d3d11va   Android: mediacodec   Linux: vaapi
-3) AV_HWDEVICE_TYPE_NONE        → 软件解码（兜底，保证永远能播）
+2) AV_HWDEVICE_TYPE_NONE        → 软件解码（兜底，保证永远能播）
 ```
+
+**解码不使用 Vulkan**：Vulkan 只承担画面算法（libplacebo）。实测 FFmpeg 8.1 的
+`AV_HWDEVICE_TYPE_VULKAN` 会直接访问违例，且它把「解码硬件」和「滤镜硬件」耦合在
+一起，违背 C4（平台接口独立）。硬件帧一律来自平台 hwaccel，再由垫片变成 `VkImage`。
 
 | 平台 | 硬件帧来源 | 垫片 | Vulkan 扩展 | 规模 |
 |---|---|---|---|---|
@@ -275,6 +278,6 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 
 - **ADR-011**：锁定 Vulkan 作为唯一渲染 API，算法面只用 libplacebo；否决 GL/D3D11 多后端（否决理由：算法要写多份，违背 C2）。
 - **ADR-012**：不再使用 `vo=wid` 原生子窗口作为主路径；保留为兼容后端的降级形态（理由：C8 叠加要求）。
-- **ADR-013**：解码统一走 FFmpeg hwaccel 抽象，首选 `AV_HWDEVICE_TYPE_VULKAN`，退路是平台垫片（否决理由记录：DirectShow/LAV 属平台专有且破坏 C2/C4）。
+- **ADR-013**：解码统一走 FFmpeg hwaccel 抽象，**只使用平台 hwaccel**（Windows d3d11va / Android mediacodec / Linux vaapi），Vulkan 不参与解码、只做画面算法；退路是软件解码。（否决理由记录：FFmpeg 的 Vulkan 解码实测崩溃；DirectShow/LAV 属平台专有且破坏 C2/C4。）
 - **ADR-014**：引入闭源引擎（如 MDK）仅作为可选后端，不进默认构建（理由：自有代码开源、不盈利、只带运行库；但避免被单一供应商绑定）。
 - **ADR-015**：UI 一致性用"能力只影响浮层载体"规则 + offscreen 像素基线强制（理由：C3）。
