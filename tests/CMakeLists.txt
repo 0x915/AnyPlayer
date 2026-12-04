@@ -24,7 +24,9 @@ if (TARGET cpap_pipeline_vulkan)
     add_executable(cpap_qt_vk_share_test qt_vk_share_test.cpp)
     target_link_libraries(cpap_qt_vk_share_test PRIVATE
         cpap_pipeline_vulkan
+        cpap_backend_native
         Qt6::Gui Qt6::Quick)
+    target_include_directories(cpap_qt_vk_share_test PRIVATE ${Qt6Gui_PRIVATE_INCLUDE_DIRS})
     cpap_set_warnings(cpap_qt_vk_share_test)
 
     if (CPAP_PIPELINE_RUNTIME_DLLS)
@@ -70,3 +72,4 @@ if (_cpap_qt_bin)
             COMMENT "Copying offscreen platform plugin for scope tests")
     endif()
 endif()
+

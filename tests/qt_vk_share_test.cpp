@@ -27,6 +27,9 @@
 
 #include "pipeline/vulkan/vk_context.h"
 
+#include <libplacebo/renderer.h>
+#include <libplacebo/colorspace.h>
+
 namespace {
 
 bool near(const QColor& c, int r, int g, int b, int tol = 12)
@@ -318,3 +321,6 @@ Item {
     target.destroy();
     return ok ? 0 : 7;
 }
+
+
+

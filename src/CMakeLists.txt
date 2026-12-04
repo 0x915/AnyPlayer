@@ -57,6 +57,8 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
         pipeline/vulkan/vk_context.h
         pipeline/vulkan/placebo_renderer.cpp
         pipeline/vulkan/placebo_renderer.h
+        pipeline/vulkan/vk_video_texture.cpp
+        pipeline/vulkan/vk_video_texture.h
         pipeline/vulkan/vk_surface.h
     )
     # 头文件暴露 libplacebo/Vulkan 类型，包含路径必须是 PUBLIC 的。
@@ -110,6 +112,22 @@ add_library(cpap_player STATIC
 target_link_libraries(cpap_player PUBLIC cpap_core cpap_pipeline_contract Qt6::Core Qt6::Gui Qt6::Quick)
 target_include_directories(cpap_player PUBLIC player/include)
 cpap_set_warnings(cpap_player)
+
+# ---- backend: native（FFmpeg + libplacebo 渲染结果作为 QML 场景纹理） ----
+if (CPAP_PIPELINE_ENABLED)
+    # Qt RHI 的私有头（QRhiTexture 包装原生图像必需；Qt 未提供公开替代）。
+    add_library(cpap_backend_native STATIC
+        backend/native/vk_video_item.cpp
+        backend/native/vk_video_item.h
+    )
+    target_include_directories(cpap_backend_native
+        PUBLIC backend/native
+        PRIVATE ${Qt6Gui_PRIVATE_INCLUDE_DIRS})
+    target_link_libraries(cpap_backend_native PUBLIC
+        cpap_player cpap_pipeline_vulkan cpap_pipeline_ffmpeg
+        Qt6::Core Qt6::Gui Qt6::Quick)
+    cpap_set_warnings(cpap_backend_native)
+endif()
 
 # ---- backend: null ----
 add_library(cpap_backend_null STATIC
@@ -482,5 +500,7 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
         )
     endif()
 endif()
+
+
 
 
