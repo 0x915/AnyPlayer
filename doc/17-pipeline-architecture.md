@@ -257,6 +257,17 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 
 打包只带运行库（`bin/` 现有 `cpap_dist` 机制扩展），不提供依赖源码。
 
+### 6.4.1 硬件解码帧直通（4K 关键）
+
+4K HDR 实测（`samples/hdr-hevc.mkv`，3840x2160 HEVC Main10 + FLAC 24bit）：
+- 解码在 d3d11va 上，但每帧仍会 `av_hwframe_transfer_data` 拷回 CPU 再上传 →
+  4K P010 每帧 12MB，实测 CPU 94%（1080p 仅 9.9%，随像素线性增长）。
+- 已实现完整链路（默认关闭）：`DecoderConfig{passthroughHwFrames, hwDevice}` 让 FFmpeg
+  用渲染器的同一个 ID3D11Device 解码；`D3D11FramePlanes` 把解码纹理按 NV12/P010
+  拆成两个 pl_tex 视图（R8/R8G8 或 R16/R16G16），渲染器走 `ExternalPlanes` 直接采样。
+- 现状：该驱动上 `pl_render_image` 失败（libplacebo 的 d3d11 视频视图采样支持有限），
+  因此 `CPAP_HW_FRAME_PASSTHROUGH=1` 仅作试验。默认仍走「硬件解码 → CPU → GPU 上传」，
+  4K 可实时播放。
 ### 6.4 GPU 内直通（零拷贝）的实测结论
 
 目标：视频像素全程留在显存，不做 GPU→CPU→GPU。
@@ -319,6 +330,7 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 - **ADR-013**：解码统一走 FFmpeg hwaccel 抽象，**只使用平台 hwaccel**（Windows d3d11va / Android mediacodec / Linux vaapi），Vulkan 不参与解码、只做画面算法；退路是软件解码。（否决理由记录：FFmpeg 的 Vulkan 解码实测崩溃；DirectShow/LAV 属平台专有且破坏 C2/C4。）
 - **ADR-014**：引入闭源引擎（如 MDK）仅作为可选后端，不进默认构建（理由：自有代码开源、不盈利、只带运行库；但避免被单一供应商绑定）。**已实测（见 [18 · MDK 后端](18-mdk-backend.md)）**：MDK 的 Vulkan 渲染路径当前不可用，只能走 D3D11 foreign context，因此它无法替代本项目的 Vulkan 算法面，仅保留为 Windows 侧 HDR 增强的可选项。
 - **ADR-015**：UI 一致性用"能力只影响浮层载体"规则 + offscreen 像素基线强制（理由：C3）。
+
 
 
 

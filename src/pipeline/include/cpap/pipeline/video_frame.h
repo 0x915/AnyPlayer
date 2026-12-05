@@ -64,6 +64,18 @@ struct DecodedFrame {
     /// 平台句柄（语义由 memory 决定）。桥接层负责解释。
     std::shared_ptr<void> nativeHandle;
 
+/// 硬件帧描述（memory != Cpu 时有效；字段与平台无关）。
+struct NativeDesc {
+    void* handle = nullptr;   ///< D3D11: ID3D11Texture2D*
+    int arraySlice = 0;
+    int formatTag = 0;        ///< D3D11: DXGI_FORMAT 数值
+    int width = 0;
+    int height = 0;
+    int bitDepth = 0;
+    int chromaShiftX = 1;
+    int chromaShiftY = 1;
+} native;
+
     /// 颜色/元数据
     ColorInfo color;
 

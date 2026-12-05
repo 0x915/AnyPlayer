@@ -520,11 +520,45 @@ bool PlaceboRenderer::render(const DecodedFrame& frame, void* imported,
             *err = err_;
         return false;
     }
+
+    pl_frame src = {};
     if (imported) {
-        err_ = "S1 尚不支持硬件帧直通导入（见 doc/17 §11 S2）";
-        if (err)
-            *err = err_;
-        return false;
+        // 硬件帧直通：调用方已把平台纹理包成 pl_tex（见 ExternalPlanes）。
+        const auto* planes = static_cast<const ExternalPlanes*>(imported);
+        if (!planes || planes->count <= 0)
+            return false;
+        src.num_planes = planes->count;
+        const bool rgb = planes->count == 1 && planes->components[0] >= 3;
+        for (int p = 0; p < planes->count && p < 4; p++) {
+            src.planes[p].texture = planes->textures[p];
+            src.planes[p].components = planes->components[p];
+            const int base = planes->components[p] >= 3 ? 0 : p;
+            for (int c = 0; c < planes->components[p] && c < 4; c++)
+                src.planes[p].component_mapping[c] = base + c;
+            src.planes[p].shift_x = 0.0f;
+            src.planes[p].shift_y = 0.0f;
+        }
+        const ColorInfo& ci = frame.color;
+        src.repr = pl_color_repr_unknown;
+        src.repr.sys = mapSystem(ci.matrix, ci.primaries, rgb);
+        src.repr.levels = ci.fullRange ? PL_COLOR_LEVELS_FULL : PL_COLOR_LEVELS_LIMITED;
+        src.repr.alpha = PL_ALPHA_UNKNOWN;
+        src.repr.bits.sample_depth = frame.bitDepth > 0 ? frame.bitDepth : 8;
+        src.repr.bits.color_depth = frame.bitDepth > 0 ? frame.bitDepth : 8;
+        src.repr.bits.bit_shift = frame.bitShift;
+        src.color = pl_color_space_unknown;
+        src.color.primaries = mapPrimaries(ci.primaries);
+        src.color.transfer = mapTransfer(ci.transfer);
+        src.color.hdr.max_cll = float(ci.maxContentLightLevel);
+        src.color.hdr.max_fall = float(ci.maxFrameAverageLightLevel);
+        if (ci.maxLuminance > 0)
+            src.color.hdr.max_luma = float(ci.maxLuminance);
+        if (ci.minLuminance > 0)
+            src.color.hdr.min_luma = float(ci.minLuminance);
+        src.crop = pl_rect2df{0, 0, float(frame.native.width), float(frame.native.height)};
+    } else {
+        if (!uploadSource(frame, &src, err))
+            return false;
     }
 
     int width = target.width > 0 ? target.width : frame.width;
@@ -555,9 +589,6 @@ bool PlaceboRenderer::render(const DecodedFrame& frame, void* imported,
         return false;
     }
 
-    pl_frame src = {};
-    if (!uploadSource(frame, &src, err))
-        return false;
     if (!uploadOverlays(overlays, err))
         return false;
 

@@ -23,6 +23,10 @@ struct DecoderConfig {
     int threads = 0;
     /// 低延迟模式（用于缩略图解码器）
     bool lowLatency = false;
+    /// 硬件帧直通：不拷回 CPU，直接以平台句柄交给渲染器（省一次 4K 全帧拷贝）
+    bool passthroughHwFrames = false;
+    /// 硬件解码使用的外部设备（Windows: ID3D11Device*），必须与渲染器同一设备。
+    void* hwDevice = nullptr;
 };
 
 class IDecoder {

@@ -48,6 +48,13 @@ public:
     bool readbackFrame(std::vector<uint8_t>* data, int* width, int* height,
                        PixelFormat* format, std::string* err);
 
+    /// 外部纹理平面（硬件帧直通）：调用方把平台纹理包成 pl_tex 后传入。
+    struct ExternalPlanes {
+        pl_tex textures[4] = {};
+        int count = 0;
+        int components[4] = {1, 2, 0, 0};
+    };
+
     const std::string& lastError() const { return err_; }
     int targetWidth() const { return targetW_; }
     int targetHeight() const { return targetH_; }

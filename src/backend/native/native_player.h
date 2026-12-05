@@ -38,6 +38,7 @@ class FfmpegDecoder;
 class FfmpegAudioDecoder;
 class VkContext;
 class GpuVideoTexture;
+class D3D11FramePlanes;
 class PlaceboRenderer;
 } // namespace cpap::pipeline
 
@@ -167,6 +168,11 @@ private:
     std::unique_ptr<pipeline::VkContext> vk_;
     pipeline::GpuContext* gpuContext_ = nullptr;  ///< 外部提供的上下文（回读路径可选）
     std::unique_ptr<pipeline::D3D11Context> d3d11Ctx_;  ///< 由窗口设备创建（零拷贝）
+#if defined(Q_OS_WIN)
+    std::unique_ptr<pipeline::D3D11FramePlanes> framePlanes_;
+#endif
+    std::atomic<void*> decodeDevice_{nullptr};   ///< 供解码线程取用（同一设备解码+渲染）
+    std::atomic<bool> rendererAttempted_{false};
     void* d3d11Device_ = nullptr;
     QQuickWindow* renderWindow_ = nullptr;
     bool zeroCopy_ = false;
@@ -196,6 +202,8 @@ private:
 } // namespace cpap::backend
 
 Q_DECLARE_METATYPE(QImage)
+
+
 
 
 

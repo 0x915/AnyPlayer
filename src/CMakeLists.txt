@@ -18,20 +18,25 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
     if (WIN32)
         set(_cpap_platform_src
             pipeline/platform/win32/hw_preference_win32.cpp
+            pipeline/platform/win32/hw_device_factory.cpp
             pipeline/platform/win32/vk_surface_ext_win32.cpp
             pipeline/platform/win32/gpu_video_texture.cpp
             pipeline/platform/win32/gpu_video_texture.h
             pipeline/platform/win32/d3d11_context.cpp
             pipeline/platform/win32/d3d11_context.h
+            pipeline/platform/win32/d3d11_frame_planes.cpp
+            pipeline/platform/win32/d3d11_frame_planes.h
             pipeline/platform/win32/wasapi_sink.cpp
             pipeline/platform/win32/wasapi_sink.h)
     elseif (ANDROID)
         set(_cpap_platform_src
             pipeline/platform/android/hw_preference_android.cpp
+            pipeline/platform/android/hw_device_factory.cpp
             pipeline/platform/android/vk_surface_ext_android.cpp)
     else()
         set(_cpap_platform_src
             pipeline/platform/linux/hw_preference_linux.cpp
+            pipeline/platform/linux/hw_device_factory.cpp
             pipeline/platform/linux/vk_surface_ext_linux.cpp)
     endif()
 
@@ -39,7 +44,8 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
     add_library(cpap_pipeline_platform STATIC ${_cpap_platform_src})
     target_include_directories(cpap_pipeline_platform
         PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
-        PRIVATE ${CPAP_VULKAN_INCLUDE_DIR} ${CPAP_LIBPLACEBO_INCLUDE_DIR})
+        PRIVATE ${CPAP_VULKAN_INCLUDE_DIR} ${CPAP_LIBPLACEBO_INCLUDE_DIR}
+                ${CPAP_FFMPEG_INCLUDE_DIRS})
     target_link_libraries(cpap_pipeline_platform PUBLIC cpap_pipeline_contract)
     if (WIN32)
         # 平台相关的 Vulkan 类型（共享句柄）需要该宏在 vulkan.h 之前生效。
@@ -535,6 +541,7 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
         )
     endif()
 endif()
+
 
 
 

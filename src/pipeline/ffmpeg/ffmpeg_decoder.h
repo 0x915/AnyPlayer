@@ -56,7 +56,8 @@ private:
     bool openCodec(AVStream* stream, const DecoderConfig& cfg, std::string* err);
     bool tryOpen(AVStream* stream, const AVCodec* codec, int hwType,
                  const DecoderConfig& cfg, std::string* err);
-    bool plugHwDevice(AVStream* stream, const AVCodec* codec, int hwType, std::string* err);
+    bool plugHwDevice(AVStream* stream, const AVCodec* codec, int hwType,
+                      const DecoderConfig& cfg, std::string* detail);
     bool toCpuFrame(AVFrame* src, AVFrame** out, std::string* err);
     /// 把一帧（可能是暂存的）转成输出结构。
     bool decodeToOutput(AVFrame* src, DecodedFrame* out);
@@ -70,6 +71,7 @@ private:
     SwsContext* sws_ = nullptr;
     /// 输入队列满（EAGAIN）时先排空的已解码帧：绝不能丢包，否则会缺参考帧。
     std::deque<AVFrame*> pending_;
+    bool passthroughHw_ = false;   ///< 硬件帧直通（不拷回 CPU）
     int streamIndex_ = -1;  ///< 只解码这个流；其他流的包直接忽略
     int hwPixFmt_ = -1;     ///< 硬件像素格式（AV_PIX_FMT_D3D11 等）
     int tbNum_ = 1;   ///< 码流时间基（避免在头文件里出现 FFmpeg 的 AVRational）
@@ -80,4 +82,5 @@ private:
 };
 
 } // namespace cpap::pipeline
+
 

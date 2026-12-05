@@ -23,6 +23,7 @@
 #include <QtGui/private/qrhid3d11_p.h>
 
 #include "pipeline/platform/win32/d3d11_context.h"
+#include "pipeline/platform/win32/d3d11_frame_planes.h"
 #include "pipeline/platform/win32/gpu_video_texture.h"
 #include "pipeline/platform/win32/wasapi_sink.h"
 #endif
@@ -254,6 +255,10 @@ bool NativePlayer::open(std::string_view url, std::string* error)
     // GPU 设备与渲染器在第一个 renderTick 里惰性创建（那时 Qt 场景图已就绪）。
     running_ = true;
     thread_ = std::thread(&NativePlayer::decodeLoop, this);
+
+    // 主动踢一次渲染器：它负责创建 GPU 上下文与 D3D11 设备，
+    // 解码线程要用同一个设备（否则只能拷回 CPU）。
+    QMetaObject::invokeMethod(this, [this]() { renderTick(); }, Qt::QueuedConnection);
     return true;
 }
 
@@ -430,6 +435,7 @@ bool NativePlayer::ensureRenderer(std::string* err)
 {
     if (renderer_)
         return true;
+    rendererAttempted_.store(true);
 
 #if defined(Q_OS_WIN)
     // 零拷贝：用 Qt 场景图**实际使用**的 D3D11 设备创建 pl_gpu，
@@ -461,6 +467,8 @@ bool NativePlayer::ensureRenderer(std::string* err)
             } else {
                 gpuContext_ = d3d11Ctx_.get();
                 d3d11Device_ = handles->dev;
+                // 让解码线程用同一个设备解码（硬件帧才能零拷贝进渲染器）。
+                decodeDevice_.store(handles->dev);
                 qInfo("[cpap] 零拷贝就绪：使用 Qt 的 D3D11 设备 %p", handles->dev);
             }
         }
@@ -558,6 +566,23 @@ void NativePlayer::decodeLoop()
 
     pipeline::DecoderConfig cfg;
     cfg.preferHardware = true;
+    // 零拷贝：等渲染器就绪后取同一个 D3D11 设备，解码帧不再拷回 CPU。
+    // 现状：硬件帧直通（D3D11 视频视图包裹）在该驱动上 pl_render_image 失败，
+    // 因此默认关闭，用 CPAP_HW_FRAME_PASSTHROUGH=1 可开启试验。
+    if (zeroCopy_ && qEnvironmentVariableIsSet("CPAP_HW_FRAME_PASSTHROUGH")) {
+        for (int i = 0; i < 500; i++) {
+            if (decodeDevice_.load())
+                break;
+            if (rendererAttempted_.load() && !decodeDevice_.load())
+                break;  // 已尝试但拿不到设备（非 D3D11 后端等），按 CPU 路径走
+            sleepMs(10);
+        }
+        if (void* dev = decodeDevice_.load()) {
+            cfg.passthroughHwFrames = true;
+            cfg.hwDevice = dev;
+            qInfo("[cpap] 硬件帧直通已启用（解码与渲染同一 D3D11 设备）");
+        }
+    }
     decoder_ = std::make_unique<pipeline::FfmpegDecoder>();
     if (!decoder_->openStream(*demuxer_, cfg, &err)) {
         PlayerStatus st = status();
@@ -796,12 +821,35 @@ void NativePlayer::renderPendingFrame()
         stepRequest_ = 0;
 
     std::string err;
-    if (!renderer_->render(frame, nullptr, {}, target_, &err)) {
-        if (!renderFailLogged_) {
-            renderFailLogged_ = true;
-            qWarning("[cpap] 渲染失败: %s", err.c_str());
+#if defined(Q_OS_WIN)
+    // 硬件解码帧：直接包成 pl_tex 渲染，不做 CPU 下载（4K 时省下每帧 12MB 的拷贝）。
+    if (frame.memory == pipeline::FrameMemory::D3D11Texture && d3d11Ctx_ && frame.native.handle) {
+        if (!framePlanes_)
+            framePlanes_ = std::make_unique<pipeline::D3D11FramePlanes>();
+        pipeline::PlaceboRenderer::ExternalPlanes planes{};
+        if (framePlanes_->wrap(*d3d11Ctx_, frame.native.handle, frame.native.arraySlice,
+                               frame.native.width, frame.native.height, frame.native.bitDepth,
+                               &planes)) {
+            if (!renderer_->render(frame, &planes, {}, target_, &err)) {
+                if (!renderFailLogged_) {
+                    renderFailLogged_ = true;
+                    qWarning("[cpap] 硬件帧渲染失败: %s", err.c_str());
+                }
+                return;
+            }
+        } else {
+            return;
         }
-        return;
+    } else
+#endif
+    {
+        if (!renderer_->render(frame, nullptr, {}, target_, &err)) {
+            if (!renderFailLogged_) {
+                renderFailLogged_ = true;
+                qWarning("[cpap] 渲染失败: %s", err.c_str());
+            }
+            return;
+        }
     }
 
 #if defined(Q_OS_WIN)
@@ -872,6 +920,8 @@ void NativePlayer::renderPendingFrame()
 }
 
 } // namespace cpap::backend
+
+
 
 
 

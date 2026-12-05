@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "pipeline/ffmpeg/ffmpeg_common.h"
+#include "pipeline/ffmpeg/hw_device_factory.h"
 #include "pipeline/ffmpeg/ffmpeg_demuxer.h"
 #include "pipeline/ffmpeg/hw_preference.h"
 
@@ -206,10 +207,12 @@ bool FfmpegDecoder::tryOpen(AVStream* stream, const AVCodec* codec, int hwType,
             closeCodec();
             return false;
         }
-        if (!plugHwDevice(stream, codec, hwType, detail)) {
+        if (!plugHwDevice(stream, codec, hwType, cfg, detail)) {
             closeCodec();
             return false;
         }
+        // 硬件帧直通：渲染器直接消费平台句柄，不做 CPU 拷贝。
+        passthroughHw_ = cfg.passthroughHwFrames;
     } else {
         ctx_->thread_count = cfg.threads;
         ctx_->thread_type = cfg.lowLatency ? 0 : FF_THREAD_FRAME | FF_THREAD_SLICE;
@@ -233,15 +236,32 @@ bool FfmpegDecoder::tryOpen(AVStream* stream, const AVCodec* codec, int hwType,
 }
 
 bool FfmpegDecoder::plugHwDevice(AVStream* stream, const AVCodec* codec, int hwType,
-                                 std::string* detail)
+                                 const DecoderConfig& cfg, std::string* detail)
 {
     (void)stream;
-    (void)codec;
 
-    int rc = av_hwdevice_ctx_create(&hwDevice_, AVHWDeviceType(hwType), nullptr, nullptr, 0);
-    if (rc < 0) {
-        *detail = "创建硬件设备失败：" + ffmpeg::avErrorString(rc);
-        return false;
+    int rc = 0;
+    // 优先使用调用方提供的设备（Windows: 与渲染器同一个 ID3D11Device）。
+    // 这样解码输出的 D3D11 纹理才能被同一个 libplacebo GPU 上下文直接采样。
+    if (cfg.hwDevice && hwType == AV_HWDEVICE_TYPE_D3D11VA) {
+        // 用渲染器的同一个设备解码（Windows: ID3D11Device），硬件帧才能零拷贝。
+        std::string why;
+        if (createHwDeviceFromNative(hwType, cfg.hwDevice, &hwDevice_, &why)) {
+            rc = 0;
+        } else {
+            detail->assign(why);
+            rc = av_hwdevice_ctx_create(&hwDevice_, AVHWDeviceType(hwType), nullptr, nullptr, 0);
+            if (rc < 0) {
+                *detail = "创建硬件设备失败：" + ffmpeg::avErrorString(rc);
+                return false;
+            }
+        }
+    } else {
+        rc = av_hwdevice_ctx_create(&hwDevice_, AVHWDeviceType(hwType), nullptr, nullptr, 0);
+        if (rc < 0) {
+            *detail = "创建硬件设备失败：" + ffmpeg::avErrorString(rc);
+            return false;
+        }
     }
     hwPixFmt_ = hwPixelFormat(codec, hwType);
     if (hwPixFmt_ == int(AV_PIX_FMT_NONE)) {
@@ -337,6 +357,42 @@ bool FfmpegDecoder::receiveFrame(DecodedFrame* out)
 
 bool FfmpegDecoder::decodeToOutput(AVFrame* src, DecodedFrame* out)
 {
+    // 硬件帧直通：把平台句柄原样交给渲染器，不做 CPU 下载。
+    if (passthroughHw_ && isHwFormat(src->format) && src->data[0]) {
+        const auto* fctx = src->hw_frames_ctx
+                               ? reinterpret_cast<const AVHWFramesContext*>(src->hw_frames_ctx->data)
+                               : nullptr;
+        const int swFormat = fctx ? int(fctx->sw_format) : int(AV_PIX_FMT_NV12);
+        out->memory = FrameMemory::D3D11Texture;
+        out->native.handle = src->data[0];
+        out->native.arraySlice = int(reinterpret_cast<intptr_t>(src->data[1]));
+        out->native.width = src->width;
+        out->native.height = src->height;
+        out->native.formatTag = swFormat;
+        out->native.bitDepth = swFormat == AV_PIX_FMT_P010 ? 10 : 8;
+        out->native.chromaShiftX = 1;
+        out->native.chromaShiftY = 1;
+        out->width = src->width;
+        out->height = src->height;
+        out->bitDepth = out->native.bitDepth;
+        out->bitShift = swFormat == AV_PIX_FMT_P010 ? 6 : 0;
+        out->ptsMs = src->pts != AV_NOPTS_VALUE
+                         ? av_rescale_q(src->pts, AVRational{tbNum_, tbDen_}, AVRational{1, 1000})
+                         : 0;
+        out->durationMs =
+            src->duration > 0
+                ? av_rescale_q(src->duration, AVRational{tbNum_, tbDen_}, AVRational{1, 1000})
+                : 0;
+        // 保持引用：硬件表面在渲染完成前不能被回收。
+        AVFrame* keep = av_frame_alloc();
+        if (keep && av_frame_ref(keep, src) == 0)
+            out->keepAlive = std::shared_ptr<void>(keep, [](void* p) {
+                AVFrame* f = static_cast<AVFrame*>(p);
+                av_frame_free(&f);
+            });
+        return true;
+    }
+
     AVFrame* resolved = nullptr;
     std::string why;
     if (!toCpuFrame(src, &resolved, &why)) {
@@ -471,6 +527,9 @@ void FfmpegDecoder::closeCodec()
 }
 
 } // namespace cpap::pipeline
+
+
+
 
 
 
