@@ -270,9 +270,30 @@ bool FfmpegDecoder::sendPacket(const void* packet)
         pkt = cp->data ? static_cast<const AVPacket*>(cp->data.get()) : nullptr;
     }
 
-    const int rc = avcodec_send_packet(ctx_, pkt);
-    if (rc < 0 && rc != AVERROR(EAGAIN) && rc != AVERROR_EOF) {
-        err_ = "送包失败：" + ffmpeg::avErrorString(rc);
+    // 输入队列可能已满（AVERROR(EAGAIN)）：先把已解码的帧取出暂存，
+    // 再重试送包。丢包会导致后续帧缺失参考帧（4K HEVC 上表现为解码报错并卡死）。
+    for (;;) {
+        const int rc = avcodec_send_packet(ctx_, pkt);
+        if (rc == 0)
+            break;
+        if (rc == AVERROR_EOF)
+            break;
+        if (rc != AVERROR(EAGAIN)) {
+            err_ = "送包失败：" + ffmpeg::avErrorString(rc);
+            return false;
+        }
+
+        AVFrame* spare = av_frame_alloc();
+        if (!spare)
+            return false;
+        const int rr = avcodec_receive_frame(ctx_, spare);
+        if (rr == 0) {
+            pending_.push_back(spare);
+            continue;  // 腾出位置后重试送包
+        }
+        av_frame_free(&spare);
+        // 取不出帧又送不进去：只能放弃这一包（并记录，避免静默）。
+        err_ = "解码器输入/输出同时阻塞";
         return false;
     }
     return true;
@@ -283,6 +304,15 @@ bool FfmpegDecoder::receiveFrame(DecodedFrame* out)
     if (!ctx_ || !decoded_ || !out)
         return false;
     *out = DecodedFrame{};
+
+    // 优先消化送包时为了腾出输入队列而暂存的帧。
+    if (!pending_.empty()) {
+        AVFrame* queued = pending_.front();
+        pending_.pop_front();
+        const bool ok = decodeToOutput(queued, out);
+        av_frame_free(&queued);
+        return ok;
+    }
 
     const int rc = avcodec_receive_frame(ctx_, decoded_);
     if (rc == AVERROR(EAGAIN) || rc == AVERROR_EOF)
@@ -300,16 +330,30 @@ bool FfmpegDecoder::receiveFrame(DecodedFrame* out)
         return false;
     }
 
-    const int64_t ptsMs = decoded_->pts != AV_NOPTS_VALUE
-                              ? av_rescale_q(decoded_->pts, AVRational{tbNum_, tbDen_}, AVRational{1, 1000})
+    const bool ok = decodeToOutput(decoded_, out);
+    av_frame_unref(decoded_);
+    return ok;
+}
+
+bool FfmpegDecoder::decodeToOutput(AVFrame* src, DecodedFrame* out)
+{
+    AVFrame* resolved = nullptr;
+    std::string why;
+    if (!toCpuFrame(src, &resolved, &why)) {
+        err_ = "帧转换失败：" + why;
+        return false;
+    }
+
+    const int64_t ptsMs = src->pts != AV_NOPTS_VALUE
+                              ? av_rescale_q(src->pts, AVRational{tbNum_, tbDen_}, AVRational{1, 1000})
                               : 0;
-    const int64_t durMs = decoded_->duration > 0
-                              ? av_rescale_q(decoded_->duration, AVRational{tbNum_, tbDen_}, AVRational{1, 1000})
+    const int64_t durMs = src->duration > 0
+                              ? av_rescale_q(src->duration, AVRational{tbNum_, tbDen_},
+                                             AVRational{1, 1000})
                               : 0;
 
     ffmpeg::fillDecodedFrame(resolved, ptsMs, durMs, out);
     out->bitDepth = frameBitDepth(resolved);
-    av_frame_unref(decoded_);
     return true;
 }
 
@@ -389,12 +433,18 @@ bool FfmpegDecoder::toCpuFrame(AVFrame* src, AVFrame** out, std::string* err)
 
 void FfmpegDecoder::flush()
 {
+    for (AVFrame* f : pending_)
+        av_frame_free(&f);
+    pending_.clear();
     if (ctx_)
         avcodec_flush_buffers(ctx_);
 }
 
 void FfmpegDecoder::closeCodec()
 {
+    for (AVFrame* f : pending_)
+        av_frame_free(&f);
+    pending_.clear();
     if (decoded_) {
         av_frame_free(&decoded_);
         decoded_ = nullptr;
@@ -421,6 +471,7 @@ void FfmpegDecoder::closeCodec()
 }
 
 } // namespace cpap::pipeline
+
 
 
 
