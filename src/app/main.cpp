@@ -285,12 +285,18 @@ int main(int argc, char** argv) {
         auto mpv = std::make_unique<cpap::MpvPlayer>();
         if (mpv->isReady()) {
             videoSource = mpv.get();
+            // 两种呈现项都要注册：
+            //   · NativeVideoItem —— Windows 原生子窗口（mpv 自建交换链）
+            //   · VideoItem      —— Qt FBO 场景纹理（UI 浮层可压在画面上）
+            // 之前 Windows 只注册了前者，而 caps 声明的是场景纹理，QML 选到
+            // VideoSurfaceFbo 时直接报 "VideoItem is not a type"，视频层不创建，
+            // mpv 一直卡在"打开中"。
+            qmlRegisterType<cpap::MpvVideoItem>("Cpap", 1, 0, "VideoItem");
 #ifdef Q_OS_WIN
-            auto mpvPresenter = std::make_unique<cpap::MpvNativeVideoPresenter>();
             qmlRegisterType<cpap::MpvNativeVideoItem>("Cpap", 1, 0, "NativeVideoItem");
+            auto mpvPresenter = std::make_unique<cpap::MpvNativeVideoPresenter>();
 #else
             auto mpvPresenter = std::make_unique<cpap::MpvVideoPresenter>();
-            qmlRegisterType<cpap::MpvVideoItem>("Cpap", 1, 0, "VideoItem");
 #endif
             mpvPresenter->attach(mpv.get());
             presenter = std::move(mpvPresenter);

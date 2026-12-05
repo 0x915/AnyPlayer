@@ -513,6 +513,8 @@ void HttpInputServer::handleRequest(QTcpSocket* socket, const HttpRequest& reque
         reply = handleHeartbeat(body, &status);
     } else if (method == "POST" && path == QLatin1String("/v1/action")) {
         reply = handleAction(body, &status);
+    } else if (method == "POST" && path == QLatin1String("/v1/open")) {
+        reply = handleOpen(body, &status);
     } else if (method == "POST" && path.startsWith(QLatin1String("/v1/actions/"))) {
         body.insert(QStringLiteral("action"), path.mid(13));
         reply = handleAction(body, &status);
@@ -737,6 +739,30 @@ void HttpInputServer::autoLockForInput(const QJsonObject& body) const {
         return;
     QString error;
     control_->acquire(QString::fromLatin1(RemoteControl::kAutoOwner), 0, &error);
+}
+
+QJsonObject HttpInputServer::handleOpen(const QJsonObject& body, int* status) const {
+    QJsonObject reply;
+    const QString path = body.value(QStringLiteral("path")).toString();
+    if (path.isEmpty() || !controller_) {
+        *status = 400;
+        reply.insert(QStringLiteral("ok"), false);
+        reply.insert(QStringLiteral("error"),
+                     errorObject(QStringLiteral("missing_path"),
+                                 QStringLiteral("缺少 path 字段（或控制器未就绪）")));
+        return reply;
+    }
+
+    const QUrl url = path.contains(QStringLiteral("://")) ? QUrl(path)
+                                                         : QUrl::fromLocalFile(path);
+    // 走和界面完全相同的入口：fileDialog.onAccepted → openUrl。
+    AppController* controller = controller_;
+    QMetaObject::invokeMethod(
+        controller, [controller, url]() { controller->openUrl(url); }, Qt::QueuedConnection);
+
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("url"), url.toString());
+    return reply;
 }
 
 QJsonObject HttpInputServer::handleAction(const QJsonObject& body, int* status) const {

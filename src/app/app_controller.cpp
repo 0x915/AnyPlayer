@@ -100,6 +100,12 @@ void AppController::setVideoPresenter(IVideoPresenter* presenter) {
     videoAvailable_ = nativePipeline_ || (presenter_ && presenter_->available());
 }
 
+void AppController::setNativePipeline(bool enabled) {
+    nativePipeline_ = enabled;
+    // 不能直接写 videoAvailable_ = enabled：mpv 后端的 presenter 是可用的话，
+    // 这里一旦置 false，VideoSurface 就不会创建视频层（打开文件卡在"打开中"）。
+    videoAvailable_ = enabled || (presenter_ && presenter_->available());
+}
 void AppController::setVideoSource(QObject* source) {
     if (videoSource_ == source) return;
     videoSource_ = source;

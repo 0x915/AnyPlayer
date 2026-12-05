@@ -101,8 +101,10 @@ public:
 
     void setVideoPresenter(IVideoPresenter* presenter);
     void setVideoSource(QObject* source);
-    /// 原生管线没有 IVideoPresenter：直接声明视频层可用。
-    void setNativePipeline(bool enabled) { nativePipeline_ = enabled; videoAvailable_ = enabled; }
+    /// 原生管线没有 IVideoPresenter：视频层由场景纹理承载，仍然可用。
+    /// 注意不能直接覆写 videoAvailable_：main 里先 setVideoPresenter 再 setNativePipeline，
+    /// mpv 后端会被这一句打成"不可用"，视频层永不创建（表现为打开文件卡在"打开中"）。
+    void setNativePipeline(bool enabled);
 
 public slots:
     void openUrl(const QUrl& url);

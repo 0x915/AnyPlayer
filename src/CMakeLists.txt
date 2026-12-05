@@ -558,6 +558,15 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
             )
         endif()
 
+        # 管线运行库（FFmpeg / libplacebo / libass + freetype/harfbuzz/fribidi / spirv-cross）。
+        # 漏了这一步，bin/ 里的 exe 会因为找不到 avcodec/ass 等 DLL 直接起不来。
+        if (CPAP_PIPELINE_RUNTIME_DLLS)
+            list(APPEND _cpap_dist_cmds
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        ${CPAP_PIPELINE_RUNTIME_DLLS} "${_cpap_dist}/"
+            )
+        endif()
+
         add_custom_target(cpap_dist ALL
             ${_cpap_dist_cmds}
             DEPENDS cpap_app

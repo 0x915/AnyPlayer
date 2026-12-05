@@ -347,6 +347,19 @@ POST /v1/text
 
 向当前焦点控件提交文本；`submit:true` 会再发一个 Enter。复杂 IME 输入为 best-effort，优先在启动参数/设置文件里准备数据。
 
+### 5.9 打开媒体：`POST /v1/open`
+
+走**和界面完全相同**的入口（`fileDialog.onAccepted → AppController::openUrl`），
+因此可以用来验证"从界面打开文件能不能播"，不需要操作系统文件对话框：
+
+```http
+POST /v1/open
+{"path":"D:/videos/movie.mkv"}
+```
+
+`path` 可以是本地路径或带 `://` 的 URL；返回 `{"ok":true,"url":"file:///..."}`。
+打开是异步的，随后用 `/v1/state` 轮询 `hasMedia` / `positionMs` 判断是否真的播出画面。
+
 ### 5.8 回放：`POST /v1/batch`
 
 用于确定性测试，**使用虚拟时钟，不 sleep**：
@@ -552,7 +565,7 @@ curl -s -X POST \
 | QML Shortcut | 选项窗口的 `Shortcut`（如 Esc）不一定被合成事件触发 |
 | 原生窗口边框 | 拖拽/缩放属于 OS 行为，不在应用层锁的拦截范围 |
 | 原生视频 surface | 可能不出现在 Qt `grabWindow` 截图中；用播放状态判断 |
-| 直接打开媒体 | 没有任意文件打开接口；启动时传媒体路径，或使用交互式 `App.Open` |
+| 直接打开媒体 | 用 `POST /v1/open`（走界面同一入口）；启动参数也可直接传媒体路径 |
 | 桌面全局截图 | **禁止使用**；会被其他窗口覆盖，结果不可信 |
 
 ---
@@ -571,6 +584,7 @@ curl -s -X POST \
 | POST | `/v1/control/lock` | 加锁 |
 | POST | `/v1/control/unlock` | 解锁 |
 | POST | `/v1/control/heartbeat` | 续租 |
+| POST | `/v1/open` | 打开媒体（等同界面选中文件） |
 | POST | `/v1/action` | 语义动作 |
 | POST | `/v1/key` | 键盘 |
 | POST | `/v1/pointer` | 原始指针 |
@@ -579,3 +593,4 @@ curl -s -X POST \
 | POST | `/v1/gesture` | 语义手势 |
 | POST | `/v1/text` | 焦点文本 |
 | POST | `/v1/batch` | 虚拟时钟回放 |
+

@@ -115,8 +115,8 @@
 | [17](17-pipeline-architecture.md) §6.4 GPU 零拷贝 | `d3d11_context.cpp`、`gpu_video_texture.*`、`d3d11_video_item.*`、`NativePlayer::renderFrameNow` | ✅ Windows 默认：libplacebo 直接渲染进 Qt 的 D3D11 纹理，视频像素不进 CPU（`CPAP_FORCE_READBACK=1` 可回退） |
 | [17](17-pipeline-architecture.md) §11 S3 HDR 直通 | `PlaceboVkRenderer::readbackFrame`（FP16）、`NativePlayer::setHdrOutput`、`displayHdrActive()`（DXGI） | ✅ Windows：scRGB 线性 FP16 → Qt HDR 交换链，实测峰值 4.898 |
 | [17](17-pipeline-architecture.md) §7 IAudioSink（Windows） | `src/pipeline/platform/win32/wasapi_sink.cpp`、`src/pipeline/ffmpeg/ffmpeg_audio_decoder.cpp` | ✅ float32/多声道/独占优先；音频时钟驱动视频（差 ≤3ms） |
-| [17](17-pipeline-architecture.md) §6.5 字幕（libass 独立叠加层） | `src/pipeline/subtitle/ass_engine.*`、`ass_script.*`、`src/pipeline/ffmpeg/ffmpeg_subtitle_decoder.*`、`src/pipeline/platform/*/system_fonts.cpp` | ✅ 完整 ASS（样式/动画/特效/定位）+ 内嵌字体；明文轨道走同一渲染路径，字体/颜色/描边/位置可调 |
-| [17](17-pipeline-architecture.md) §6.6 渲染分辨率与超采样 | `D3d11VideoItem::renderScale`、`NativePlayer::setSurfaceSize`、`video/renderScale` | ✅ 1x/1.5x/2x/3x（`CPAP_RENDER_SCALE` 可覆盖） |
+| [17](17-pipeline-architecture.md) §6.5 字幕（libass 独立叠加层） | `src/pipeline/subtitle/ass_engine.*`、`ass_script.*`、`src/pipeline/ffmpeg/ffmpeg_subtitle_decoder.*`、`src/pipeline/platform/*/system_fonts.cpp` | ✅ 完整 ASS（样式/动画/特效/定位）+ 内嵌字体；明文轨道走同一渲染路径，字体/颜色/描边/位置可调 || [17](17-pipeline-architecture.md) §6.6 渲染分辨率与超采样 | `D3d11VideoItem::renderScale`、`NativePlayer::setSurfaceSize`、`video/renderScale` / `subtitles/renderScale` | ✅ 字幕单独超采样（默认 2x，视频分辨率不变）；整帧超采样 1x~3x |
+| 发行目录（bin/）运行期依赖 | `src/CMakeLists.txt` 的 `cpap_dist` 目标（`CPAP_PIPELINE_RUNTIME_DLLS`） | ✅ FFmpeg / libplacebo / libass 等 DLL 会随 Release 构建同步进 `bin/`（漏拷会导致 exe 起不来） |
 | [18](18-mdk-backend.md) MDK 可选后端 | `tests/mdk_probe.cpp`（`cpap_mdk_probe`，仅 SDK 存在时编译） | ⚠️ 编译/链接/初始化通过；Vulkan 渲染路径实测崩溃（上游 WIP） |
 
 
