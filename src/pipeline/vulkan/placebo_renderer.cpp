@@ -2,6 +2,8 @@
 #include "pipeline/vulkan/placebo_renderer.h"
 
 #include <algorithm>
+#include <cstring>
+#include <cstdio>
 #include <cmath>
 #include <cstring>
 
@@ -608,34 +610,32 @@ bool PlaceboVkRenderer::readbackRgba8(std::vector<uint8_t>* rgba, int* width, in
     const int h = target_->params.h;
     const bool isFloat = target_->params.format->type == PL_FMT_FLOAT;
     const size_t bytesPerPixel = isFloat ? 8 : 4;
-
     std::vector<uint8_t> raw(size_t(w) * size_t(h) * bytesPerPixel);
     pl_tex_transfer_params xfer = {};
     xfer.tex = target_;
     xfer.row_pitch = size_t(w) * bytesPerPixel;
-    xfer.ptr = raw.data();
-    if (!pl_tex_download(gpu, &xfer)) {
+    xfer.ptr = raw.data();    if (!pl_tex_download(gpu, &xfer)) {
         if (err)
             *err = "回读渲染目标失败";
         return false;
     }
 
+    if (!isFloat) {
+        // SDR 快速路径：目标就是 RGBA8 UNORM，直接搬字节（逐像素转换会慢 20 倍）。
+        rgba->resize(raw.size());
+        std::memcpy(rgba->data(), raw.data(), raw.size());
+        if (width)
+            *width = w;
+        if (height)
+            *height = h;
+        return true;
+    }
+
     rgba->resize(size_t(w) * size_t(h) * 4);
     for (size_t i = 0; i < size_t(w) * size_t(h); i++) {
-        float rgb[3];
-        if (isFloat) {
-            const float* px = reinterpret_cast<const float*>(raw.data()) + i * 4;
-            rgb[0] = px[0];
-            rgb[1] = px[1];
-            rgb[2] = px[2];
-        } else {
-            const uint8_t* px = raw.data() + i * 4;
-            rgb[0] = px[0] / 255.0f;
-            rgb[1] = px[1] / 255.0f;
-            rgb[2] = px[2] / 255.0f;
-        }
+        const float* px = reinterpret_cast<const float*>(raw.data()) + i * 4;
         for (int c = 0; c < 3; c++) {
-            const float v = std::min(1.0f, std::max(0.0f, rgb[c]));
+            const float v = std::min(1.0f, std::max(0.0f, px[c]));
             (*rgba)[i * 4 + size_t(c)] = uint8_t(std::lround(v * 255.0f));
         }
         (*rgba)[i * 4 + 3] = 255;
@@ -664,6 +664,9 @@ void PlaceboVkRenderer::releasePlanes()
 }
 
 } // namespace cpap::pipeline
+
+
+
 
 
 
