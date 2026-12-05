@@ -214,6 +214,8 @@ FFmpeg 解码 → 重采样（swresample，仅非直通） → IAudioSink → �
 | Linux | PipeWire（回退 PulseAudio / ALSA） | float32、多声道、直通取决于路由 |
 
 同步：`playedSamples()` 为唯一时钟源；视频以「音频时钟 + 显示刷新」调度；无音频流时退化为系统单调时钟。
+
+> **当前实现状态（agent-ffmpeg）**：IAudioSink 仍是契约，未接入实现；NativePlayer 用单调时钟按 PTS 节流（无音频）。音频接入是下一步（Windows WASAPI 优先）。
 直通协商失败时自动回落 PCM（并在日志与「媒体信息」写明），不允许静音或崩溃。
 
 ## 8. 输入与 UI 一致性（C3 / C5）
@@ -260,8 +262,8 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 | 阶段 | 内容 | 验收（必须同时满足 C1/C3） |
 |---|---|---|
 | **S0** | 契约落地（已完成：`src/pipeline/include/**`）、`VideoSurface` 按 caps 选择、预览浮层改穿透窗 | 现有 mpv 后端功能零回归；Windows + Android 都能跑 |
-| **S1** | `FFmpegDecoder` + `PlaceboVkRenderer`，Windows 静态帧 | 单帧截图与 mpv 输出目视一致；软解/硬解都能出图 |
-| **S2** | 单 `VkDevice` 与 Qt 共享 + `SceneTextureSink` | QML 浮层可叠在画面上；播放 1080p60 不丢帧 |
+| **S1** | `FFmpegDecoder` + `PlaceboVkRenderer`，Windows 静态帧（✅ 已完成） | 单帧截图与 mpv 输出目视一致；软解/硬解都能出图 |
+| **S2** | `FFmpegDecoder`+`PlaceboVkRenderer` 已接入现有 UI（`--backend native`，Windows SDR/HDR 可播）；`SceneTexture` 走「渲染→回读→QSGTexture」（1-2ms/帧），`VkImage`→`QRhiTexture` 零拷贝已验证可行待切换 | 浮层可叠在画面上 ✅；1080p60 待测 |
 | **S3** | HDR：`QSG_RHI_HDR` 优先，失败走自建交换链 | HDR10 源直通；SDR 源不被错误 tone map |
 | **S4** | Android：`AHardwareBuffer` 垫片 + AAudio | 手机/平板播放、触摸交互、旋转一致 |
 | **S5** | Linux：dmabuf 垫片 + PipeWire（SDR） | Wayland/X11 播放 |
@@ -291,4 +293,6 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 - **ADR-013**：解码统一走 FFmpeg hwaccel 抽象，**只使用平台 hwaccel**（Windows d3d11va / Android mediacodec / Linux vaapi），Vulkan 不参与解码、只做画面算法；退路是软件解码。（否决理由记录：FFmpeg 的 Vulkan 解码实测崩溃；DirectShow/LAV 属平台专有且破坏 C2/C4。）
 - **ADR-014**：引入闭源引擎（如 MDK）仅作为可选后端，不进默认构建（理由：自有代码开源、不盈利、只带运行库；但避免被单一供应商绑定）。**已实测（见 [18 · MDK 后端](18-mdk-backend.md)）**：MDK 的 Vulkan 渲染路径当前不可用，只能走 D3D11 foreign context，因此它无法替代本项目的 Vulkan 算法面，仅保留为 Windows 侧 HDR 增强的可选项。
 - **ADR-015**：UI 一致性用"能力只影响浮层载体"规则 + offscreen 像素基线强制（理由：C3）。
+
+
 
