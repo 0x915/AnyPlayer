@@ -25,6 +25,7 @@
 | 15 | [文档到代码映射](15-implementation-map.md) | 每条契约的实现位置与状态 | 所有人 |
 | 16 | [Android 首版](16-android.md) | 命令行工具链、NullPlayer APK、验收清单 | 客户端 / 构建 |
 | 17 | [管线架构](17-pipeline-architecture.md) | **NativePipeline（FFmpeg + libplacebo/Vulkan）**、契约、叠加、HDR/音频、阶段计划 | 所有人 |
+| 18 | [MDK 可选后端](18-mdk-backend.md) | HDR + UI 叠加方案的实测评估（Vulkan WIP、D3D11 可行） | 所有人 |
 
 ## 三条不可违反的规则
 

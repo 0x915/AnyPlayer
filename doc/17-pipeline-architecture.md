@@ -289,5 +289,6 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 - **ADR-011**：锁定 Vulkan 作为唯一渲染 API，算法面只用 libplacebo；否决 GL/D3D11 多后端（否决理由：算法要写多份，违背 C2）。
 - **ADR-012**：不再使用 `vo=wid` 原生子窗口作为主路径；保留为兼容后端的降级形态（理由：C8 叠加要求）。
 - **ADR-013**：解码统一走 FFmpeg hwaccel 抽象，**只使用平台 hwaccel**（Windows d3d11va / Android mediacodec / Linux vaapi），Vulkan 不参与解码、只做画面算法；退路是软件解码。（否决理由记录：FFmpeg 的 Vulkan 解码实测崩溃；DirectShow/LAV 属平台专有且破坏 C2/C4。）
-- **ADR-014**：引入闭源引擎（如 MDK）仅作为可选后端，不进默认构建（理由：自有代码开源、不盈利、只带运行库；但避免被单一供应商绑定）。
+- **ADR-014**：引入闭源引擎（如 MDK）仅作为可选后端，不进默认构建（理由：自有代码开源、不盈利、只带运行库；但避免被单一供应商绑定）。**已实测（见 [18 · MDK 后端](18-mdk-backend.md)）**：MDK 的 Vulkan 渲染路径当前不可用，只能走 D3D11 foreign context，因此它无法替代本项目的 Vulkan 算法面，仅保留为 Windows 侧 HDR 增强的可选项。
 - **ADR-015**：UI 一致性用"能力只影响浮层载体"规则 + offscreen 像素基线强制（理由：C3）。
+

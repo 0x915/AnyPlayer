@@ -29,8 +29,27 @@ if (TARGET cpap_pipeline_vulkan)
     target_include_directories(cpap_qt_vk_share_test PRIVATE ${Qt6Gui_PRIVATE_INCLUDE_DIRS})
     cpap_set_warnings(cpap_qt_vk_share_test)
 
-    if (CPAP_PIPELINE_RUNTIME_DLLS)
-        add_custom_command(TARGET cpap_pipeline_frame POST_BUILD
+    # MDK 可选后端探测：仅在 third_party/deps/mdk 存在时编译，不影响默认构建。
+set(_cpap_mdk_root "${CMAKE_SOURCE_DIR}/third_party/deps/mdk")
+if (TARGET cpap_pipeline_vulkan AND EXISTS "${_cpap_mdk_root}/lib/mdk.lib")
+    add_executable(cpap_mdk_probe mdk_probe.cpp)
+    target_include_directories(cpap_mdk_probe PRIVATE
+        "${_cpap_mdk_root}/include"
+        ${CPAP_VULKAN_INCLUDE_DIR})
+    target_link_libraries(cpap_mdk_probe PRIVATE
+        cpap_pipeline_vulkan
+        "${_cpap_mdk_root}/lib/mdk.lib"
+        Qt6::Gui)
+    cpap_set_warnings(cpap_mdk_probe)
+    add_custom_command(TARGET cpap_mdk_probe POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${_cpap_mdk_root}/bin/mdk.dll"
+                "$<TARGET_FILE_DIR:cpap_mdk_probe>/"
+        COMMENT "Copying mdk.dll for the probe")
+endif()
+
+if (CPAP_PIPELINE_RUNTIME_DLLS)
+    add_custom_command(TARGET cpap_pipeline_frame POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     ${CPAP_PIPELINE_RUNTIME_DLLS} "$<TARGET_FILE_DIR:cpap_pipeline_frame>"
             COMMENT "Copying FFmpeg/glslang runtime DLLs next to cpap_pipeline_frame")
@@ -72,5 +91,6 @@ if (_cpap_qt_bin)
             COMMENT "Copying offscreen platform plugin for scope tests")
     endif()
 endif()
+
 
 

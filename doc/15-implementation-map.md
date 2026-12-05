@@ -107,5 +107,8 @@
 | [17](17-pipeline-architecture.md) §7 IAudioSink | `audio_sink.h` | ✅ 契约；WASAPI/AAudio/PipeWire 待 S4/S5 |
 | [17](17-pipeline-architecture.md) §6.2 RenderSettings | `render_settings.h` | ✅ 契约；与 `video/*` 设置一一对应 |
 | [17](17-pipeline-architecture.md) §3 依赖规则 | `src/CMakeLists.txt` 中 `cpap_pipeline_contract`（INTERFACE） | ✅ 头文件目标已挂到 `cpap_player` |
-| [17](17-pipeline-architecture.md) §11 S0 | `VideoSurface.qml` 按 caps 选择 + 预览浮层穿透窗 | ⏳ 待实施 |
+| [17](17-pipeline-architecture.md) §11 S0 | `VideoSurface.qml` 按 caps 选择 + 预览浮层穿透窗 | ✅ |
+| [17](17-pipeline-architecture.md) §6.3 单设备共享 | `tests/qt_vk_share_test.cpp` | ✅ Qt 场景图跑在我们的 VkDevice 上（像素断言通过） |
+| [17](17-pipeline-architecture.md) §11 S2 | `src/backend/native/native_player.cpp`、`video_texture_item.cpp`、`VideoSurfaceTexture.qml` | ✅ `--backend native` 可在既有界面播放（回读呈现，零拷贝待接入） |
+| [18](18-mdk-backend.md) MDK 可选后端 | `tests/mdk_probe.cpp`（`cpap_mdk_probe`，仅 SDK 存在时编译） | ⚠️ 编译/链接/初始化通过；Vulkan 渲染路径实测崩溃（上游 WIP） |
 
