@@ -305,6 +305,33 @@ void testCancelPendingTap() {
     CHECK(emitted.empty());
 }
 
+void testFlushPendingTap() {
+    std::vector<InputEvent> emitted;
+    GestureRecognizer recognizer;
+    recognizer.setEmit([&](const InputEvent& e) { emitted.push_back(e); });
+
+    InputEvent press;
+    press.device = DeviceClass::Touch;
+    press.phase = InputPhase::Press;
+    press.pointerId = 1;
+    press.x = 10;
+    press.y = 20;
+    press.timeMs = 1000;
+    recognizer.feed(press);
+    InputEvent release = press;
+    release.phase = InputPhase::Release;
+    release.timeMs = 1040;
+    recognizer.feed(release);
+
+    CHECK(emitted.empty());
+    recognizer.flushPendingTap();
+    CHECK(emitted.size() == 1);
+    if (emitted.size() == 1) {
+        CHECK(emitted[0].tapCount == 1);
+        CHECK(emitted[0].timeMs == 1040);
+    }
+}
+
 void testClamps() {
     CHECK(clampPosition(-5, 1000) == 0);
     CHECK(clampPosition(1500, 1000) == 1000);
@@ -339,6 +366,7 @@ int main() {
     testMouseLongPressDoesNotOpenMenu();
     testMouseDoubleClickWindow();
     testCancelPendingTap();
+    testFlushPendingTap();
     testClamps();
     testStateEquality();
 

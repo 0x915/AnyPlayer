@@ -5,6 +5,7 @@
 
 #include "cpap/input/action.h"
 
+#include <QHash>
 #include <QObject>
 #include <QPointF>
 #include <QRectF>
@@ -39,6 +40,8 @@ class AppController : public QObject {
     Q_PROPERTY(bool sidePanelVisible READ sidePanelVisible WRITE setSidePanelVisible NOTIFY sidePanelVisibleChanged)
     Q_PROPERTY(int autohideMs READ autohideMs WRITE setAutohideMs NOTIFY autohideMsChanged)
     Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
+    /// 远程控制锁生效时，窗口标题显示“远程控制中”。
+    Q_PROPERTY(bool remoteControlled READ remoteControlled NOTIFY remoteControlledChanged)
     Q_PROPERTY(bool nativeVideo READ nativeVideo CONSTANT)
     /// 使用 NativePipeline（FFmpeg + libplacebo）：视频层由场景纹理承载。
     Q_PROPERTY(bool nativePipeline READ nativePipeline CONSTANT)
@@ -77,6 +80,8 @@ public:
     int autohideMs() const;
     void setAutohideMs(int ms);
     QPointF pointerPos() const { return pointerPos_; }
+    bool remoteControlled() const { return remoteControlled_; }
+    void setRemoteControlled(bool value);
     bool nativeVideo() const;
     bool nativePipeline() const { return nativePipeline_; }
     bool gpuZeroCopy() const { return gpuZeroCopy_; }
@@ -115,8 +120,12 @@ public slots:
     void requestOptions();
     void requestOptionsAt(int page);
 
-    /// 由组件级 InputScope 命中绑定后调用
+    /// 由组件级 InputScope 命中绑定后调用；返回是否命中已知动作。
+    Q_INVOKABLE bool triggerActionByName(const QString& action, QPointF scenePos);
     Q_INVOKABLE void triggerAction(const QString& action, QPointF scenePos);
+
+    /// 每个窗口一个纯视觉远程光标模型；QML 通过 window 对象获取。
+    Q_INVOKABLE QObject* remoteCursorFor(QObject* window);
     /// 原生视频平面尺寸（物理像素），窗口/旋转变化时调用。
     Q_INVOKABLE void updateNativeSurfaceSize(int width, int height);
 
@@ -157,6 +166,7 @@ signals:
     void pointerPosChanged();
     void sidePanelVisibleChanged();
     void uiModeChanged();
+    void remoteControlledChanged();
 
 private:
     void handleAction(ActionId action);
@@ -175,6 +185,8 @@ private:
     float lastVolume_ = -1.0f;
     bool lastMuted_ = false;
     QPointF pointerPos_;
+    bool remoteControlled_ = false;
+    QHash<QObject*, QObject*> cursorModels_;
     QString screen_ = QStringLiteral("home");
     bool fullscreen_ = false;
     bool controlsVisible_ = true;

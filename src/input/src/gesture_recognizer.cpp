@@ -110,6 +110,14 @@ void GestureRecognizer::feed(const InputEvent& event) {
     }
 }
 
+void GestureRecognizer::flushPendingTap() {
+    if (!hasPendingTap_) return;
+    InputEvent tap = pendingTap_;
+    tap.timeMs = pendingTapMs_;
+    hasPendingTap_ = false;
+    emitEvent(tap);
+}
+
 void GestureRecognizer::poll(uint64_t nowMs) {
     // 延迟派发单击（鼠标使用系统双击间隔，触摸使用 300ms）
     if (hasPendingTap_) {

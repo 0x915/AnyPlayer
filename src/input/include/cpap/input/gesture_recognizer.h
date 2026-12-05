@@ -27,6 +27,9 @@ public:
     /// 取消尚未派发的单击（例如右键菜单打开时）。
     void cancelPendingTap() { hasPendingTap_ = false; }
 
+    /// 立即派发尚未发出的单击（远程语义 tap 不等双击窗口）。
+    void flushPendingTap();
+
     /// 喂入原始指针事件（Mouse/Touch/Pen）。
     void feed(const InputEvent& event);
 
@@ -34,6 +37,8 @@ public:
     void poll(uint64_t nowMs);
 
     void reset();
+
+    bool active() const { return active_; }
 
     // 阈值（doc/02 §3）
     static constexpr uint32_t kLongPressMs = 500;

@@ -6,6 +6,7 @@
 #include "cpap/player/video_presenter.h"
 
 #include "platform_capabilities.h"
+#include "remote/remote_cursor.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -525,7 +526,7 @@ void AppController::updateNativeSurfaceSize(int width, int height) {
     if (player_) player_->setSurfaceSize(width, height);
 }
 
-void AppController::triggerAction(const QString& action, QPointF scenePos) {
+bool AppController::triggerActionByName(const QString& action, QPointF scenePos) {
     pointerPos_ = scenePos;
     emit pointerPosChanged();
     qInfo() << "[cpap] component action" << action << scenePos;
@@ -534,10 +535,37 @@ void AppController::triggerAction(const QString& action, QPointF scenePos) {
         const auto id = static_cast<ActionId>(i);
         if (action == QString::fromLatin1(toString(id))) {
             handleAction(id);
-            return;
+            return true;
         }
     }
     qWarning() << "[cpap] unknown component action" << action;
+    return false;
+}
+
+void AppController::triggerAction(const QString& action, QPointF scenePos) {
+    triggerActionByName(action, scenePos);
+}
+
+QObject* AppController::remoteCursorFor(QObject* window) {
+    if (!window) return nullptr;
+    auto it = cursorModels_.constFind(window);
+    if (it != cursorModels_.constEnd())
+        return it.value();
+
+    auto* model = new RemoteCursorModel(this);
+    cursorModels_.insert(window, model);
+    QObject::connect(window, &QObject::destroyed, this, [this, window] {
+        if (QObject* removed = cursorModels_.take(window))
+            removed->deleteLater();
+    });
+    return model;
+}
+
+void AppController::setRemoteControlled(bool value) {
+    if (remoteControlled_ == value) return;
+    remoteControlled_ = value;
+    emit remoteControlledChanged();
+    showToast(value ? tr("远程控制中，长按 ESC 强制解锁") : tr("已解除远程控制"));
 }
 
 void AppController::back() {

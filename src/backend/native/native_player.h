@@ -9,10 +9,12 @@
 #pragma once
 
 #include <QImage>
+#include <QTimer>
 #include <QObject>
 #include <QString>
 
 #include <atomic>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -24,6 +26,7 @@
 #include "cpap/pipeline/gpu_context.h"
 #include "cpap/pipeline/render_settings.h"
 #include "cpap/pipeline/video_caps.h"
+#include "cpap/pipeline/video_renderer.h"
 
 namespace cpap::pipeline {
 class FfmpegDemuxer;
@@ -84,7 +87,13 @@ signals:
     void statusChanged();
 
 private:
-    void runLoop();
+    // 解码线程
+    void decodeLoop();
+    // GUI 线程（渲染与节拍）
+    void renderTick();
+    bool startRendering(std::string* err);
+    void stopRendering();
+
     void pushStatus(const PlayerStatus& st);
     void stopThread();
 
@@ -100,16 +109,21 @@ private:
     std::atomic<int64_t> seekTargetMs_{0};
     std::atomic<int> stepRequest_{0};
     std::atomic<bool> stopRequested_{false};
+    std::atomic<bool> eofReached_{false};
 
-    // 工作线程独占
-    std::unique_ptr<pipeline::VkContext> vk_;
-    pipeline::GpuContext* gpuContext_ = nullptr;  ///< 非空则走零拷贝（由 main 提供并持有）
-    void* d3d11Device_ = nullptr;
-    std::unique_ptr<pipeline::PlaceboRenderer> renderer_;
-#if defined(Q_OS_WIN)
-    std::unique_ptr<pipeline::GpuVideoTexture> gpuTexture_;
-    pl_tex zeroCopyTarget_ = nullptr;
-#endif
+    // 单帧交接：解码线程投递，GUI 线程消费（避免两个线程同时用 GPU 设备）
+    std::mutex frameMutexQueue_;
+    std::condition_variable frameCv_;
+    pipeline::DecodedFrame pendingFrame_;
+    bool hasPending_ = false;
+    pipeline::RenderTarget target_;
+    QTimer* renderTimer_ = nullptr;
+    int64_t lastStatusPush_ = 0;
+    bool clockStarted_ = false;
+    int64_t clockBase_ = 0;
+    int64_t ptsBase_ = 0;
+
+    // 解码线程独占
     std::unique_ptr<pipeline::FfmpegDemuxer> demuxer_;
     std::unique_ptr<pipeline::FfmpegDecoder> decoder_;
     std::unique_ptr<pipeline::FfmpegAudioDecoder> audioDecoder_;
@@ -119,6 +133,16 @@ private:
     std::vector<float> audioScratch_;
     int audioOutChannels_ = 0;
     int audioOutRate_ = 48000;
+
+    // GUI 线程独占（GPU 设备与渲染器）
+    std::unique_ptr<pipeline::VkContext> vk_;
+    pipeline::GpuContext* gpuContext_ = nullptr;  ///< 非空则走零拷贝（由 main 提供并持有）
+    void* d3d11Device_ = nullptr;
+    std::unique_ptr<pipeline::PlaceboRenderer> renderer_;
+#if defined(Q_OS_WIN)
+    std::unique_ptr<pipeline::GpuVideoTexture> gpuTexture_;
+    pl_tex zeroCopyTarget_ = nullptr;
+#endif
     pipeline::RenderSettings settings_;
     pipeline::VideoCaps caps_;
     bool hdrOutput_ = false;
@@ -132,6 +156,8 @@ private:
 } // namespace cpap::backend
 
 Q_DECLARE_METATYPE(QImage)
+
+
 
 
 

@@ -107,4 +107,16 @@ InputScope* InputScope::forItem(QQuickItem* item) {
     return nullptr;
 }
 
+QList<InputScope*> InputScope::all() {
+    return registry();
+}
+
+InputScope* InputScope::findById(const QString& id) {
+    for (InputScope* scope : registry()) {
+        if (scope && scope->scopeId() == id)
+            return scope;
+    }
+    return nullptr;
+}
+
 } // namespace cpap

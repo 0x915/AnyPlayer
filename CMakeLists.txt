@@ -23,7 +23,7 @@ if (ANDROID)
     set(CPAP_WITH_SDL3 OFF CACHE BOOL "" FORCE)
 endif()
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick QuickControls2)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Quick QuickControls2 Network)
 qt_standard_project_setup()
 
 if (WIN32)

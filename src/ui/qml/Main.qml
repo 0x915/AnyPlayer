@@ -17,9 +17,10 @@ ApplicationWindow {
     minimumHeight: (app.windowChromeAvailable && !app.embeddedUi) ? 400 : 0
     color: app.nativeSurfaceMode ? "transparent" : Mpc.bg
     flags: app.windowChromeAvailable ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
-    title: (app.player.hasMedia && app.player.title.length > 0
-            && window.settingBool("ui/titleBarFileName", true))
-           ? (app.player.title + " - cpAnyPlayer") : "cpAnyPlayer"
+    title: ((app.player.hasMedia && app.player.title.length > 0
+             && window.settingBool("ui/titleBarFileName", true))
+            ? (app.player.title + " - cpAnyPlayer") : "cpAnyPlayer")
+           + (app.remoteControlled ? qsTr(" · 远程控制中") : "")
 
     property bool maximized: false
     property rect normalGeometry: Qt.rect(0, 0, 1200, 720)
@@ -209,6 +210,22 @@ ApplicationWindow {
                     color: Mpc.text
                     font.pixelSize: 12
                     elide: Text.ElideRight
+                }
+
+                Rectangle {
+                    visible: app.remoteControlled
+                    Layout.preferredWidth: titleRemote.implicitWidth + 12
+                    Layout.preferredHeight: 18
+                    radius: 9
+                    color: "#33FF6B6B"
+                    Text {
+                        id: titleRemote
+                        anchors.centerIn: parent
+                        text: "REMOTE"
+                        color: "#FF8A8A"
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
                 }
             }
 
@@ -1015,6 +1032,37 @@ ApplicationWindow {
             text: app.toast
             color: Mpc.text
             font.pixelSize: Mpc.fontPx
+        }
+    }
+
+    // ---------- 远程虚拟光标（纯视觉，穿透所有输入） ----------
+    Item {
+        anchors.fill: parent
+        z: 100000
+        enabled: false
+        RemoteCursor {
+            model: app.remoteCursorFor(window)
+        }
+    }
+
+    // 全屏 / 无标题栏时也能看到远程控制标记
+    Rectangle {
+        visible: app.remoteControlled && (!app.windowChromeAvailable || app.fullscreen)
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.margins: 10
+        z: 100001
+        width: 74
+        height: 20
+        radius: 4
+        color: "#CC7A1F1F"
+        enabled: false
+        Text {
+            anchors.centerIn: parent
+            text: "REMOTE"
+            color: "#FFB4B4"
+            font.pixelSize: 10
+            font.bold: true
         }
     }
 

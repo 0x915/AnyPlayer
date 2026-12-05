@@ -105,6 +105,59 @@ ctest --test-dir build --output-on-failure
 **左键不再弹菜单**：单击播放/暂停，双击全屏，右键/长按才是菜单。
 **绑定表没有平台列**：Android 接上键盘后 Alt+F4 同样生效，Windows 触屏长按同样弹菜单。
 
+## 远程输入（Agent / 自动化）
+
+完整的 Agent 使用指南（接口、锁、坐标、截图规范）见 [doc/19-remote-input-agent-guide.md](doc/19-remote-input-agent-guide.md)。
+
+默认关闭。启动时加 `--remote-input` 才监听，且默认只绑回环地址：
+
+```powershell
+# 启动日志会打印 http://127.0.0.1:7099/v1 (token: ...)
+.\build\cpap_app.exe --remote-input --remote-token <token> .\samples\sample.mp4
+
+# 指定端口 / 绑定地址（局域网需显式开启并自行评估风险）
+.\build\cpap_app.exe --remote-input=7099 --remote-bind=127.0.0.1 --remote-token <token>
+```
+
+除 `/v1/health` 外，所有请求都需要 `Authorization: Bearer <token>`。
+
+| 接口 | 说明 |
+|---|---|
+| `GET /v1/health` | 存活、PID、锁状态 |
+| `GET /v1/state` | 播放 / UI / 窗口 / 作用域 / 设备 / 光标状态 |
+| `GET /v1/windows` | 窗口列表（`main`、`options`…） |
+| `GET /v1/scopes` | 可寻址的 `InputScope` |
+| `GET /v1/catalog` | 动作、键、手势、设备名 |
+| `POST /v1/action` | 语义动作，如 `{"action":"Playback.Toggle"}` |
+| `POST /v1/key` | 键盘，如 `{"key":"Space","phase":"tap"}` |
+| `POST /v1/pointer` | 指针，如 `{"op":"tap","x":500,"y":300,"device":"touch"}` |
+| `POST /v1/wheel` | 滚轮 |
+| `POST /v1/gamepad` | 手柄按键 |
+| `POST /v1/gesture` | `tap / doubletap / longpress / drag / swipe / wheel` |
+| `POST /v1/batch` | 虚拟时钟回放（不 sleep，适合确定性测试） |
+| `POST /v1/text` | 向焦点控件提交文本，可带 `submit: true` |
+| `GET /v1/screenshot` | 主窗口 PNG（含 Qt 场景与虚拟光标） |
+| `POST /v1/control/lock` | 加锁：吞掉系统键鼠/触摸，只接受 HTTP |
+| `POST /v1/control/unlock` | 解锁 |
+| `POST /v1/control/heartbeat` | 续租锁（配合 `leaseMs`） |
+
+```powershell
+$h = @{ Authorization = "Bearer <token>"; "Content-Type" = "application/json" }
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:7099/v1/control/lock `
+  -Headers $h -Body '{"owner":"agent","leaseMs":60000}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:7099/v1/gesture `
+  -Headers $h -Body '{"type":"tap","target":{"scope":"video"}}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:7099/v1/control/unlock `
+  -Headers $h -Body '{"owner":"agent"}'
+```
+
+- 首次输入（`action/key/pointer/gesture/batch/text`）会自动加锁，避免远程操作时被真实鼠标/键盘打断；如不希望加锁，在该请求体加 `"lock": false`。
+- 加锁时窗口标题显示「远程控制中」；系统键盘长按 **ESC 1.5s** 可强制解锁。
+- 诊断：`GET /v1/control` 的 `swallowedEvents` / `lastBlockedType` 可确认系统输入是否真的被应用层吞掉；`/v1/state` 的 `pointerPos` 可观察原生鼠标是否仍进入应用。
+- 远程鼠标为实心光标，触摸/笔为空心光标，长按显示空心进度弧；光标只作视觉提示，不接收输入。
+- Android 可先 `adb forward tcp:7099 tcp:7099`，再使用同一套接口。
+- 安全：默认仅回环、Bearer token、拒绝浏览器 `Origin`/`Host`；请求体上限 64KB。
+
 ## 目录
 
 ```

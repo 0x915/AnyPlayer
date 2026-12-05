@@ -61,6 +61,12 @@ public:
     /// 从焦点项向上查找所属作用域。
     static InputScope* forItem(QQuickItem* item);
 
+    /// 当前所有作用域（供远程控制/自动化枚举）。
+    static QList<InputScope*> all();
+
+    /// 按 scopeId 查找作用域。
+    static InputScope* findById(const QString& id);
+
 signals:
     void scopeIdChanged();
     void capturesPointerChanged();

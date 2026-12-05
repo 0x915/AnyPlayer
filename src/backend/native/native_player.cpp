@@ -175,8 +175,23 @@ bool NativePlayer::open(std::string_view url, std::string* error)
     stepRequest_ = 1;  // 先出首帧，暂停时也有画面
     stopRequested_ = false;
     paused_ = false;   // 与 libmpv 一致：打开即播
+    eofReached_ = false;
+
+    // GPU 设备与渲染器都在 GUI 线程创建/使用（D3D11 同设备跨线程会卡死）。
+    {
+        std::string renderErr;
+        if (!startRendering(&renderErr)) {
+            PlayerStatus st = status();
+            st.state = PlaybackState::Error;
+            st.error = ErrorCode::Internal;
+            st.errorDetail = renderErr;
+            pushStatus(st);
+            return false;
+        }
+    }
+
     running_ = true;
-    thread_ = std::thread(&NativePlayer::runLoop, this);
+    thread_ = std::thread(&NativePlayer::decodeLoop, this);
     return true;
 }
 
@@ -184,8 +199,30 @@ void NativePlayer::stopThread()
 {
     running_ = false;
     stopRequested_ = true;
+    frameCv_.notify_all();
     if (thread_.joinable())
         thread_.join();
+    stopRendering();
+}
+
+void NativePlayer::stopRendering()
+{
+    if (renderTimer_) {
+        renderTimer_->stop();
+        renderTimer_->deleteLater();
+        renderTimer_ = nullptr;
+    }
+    {
+        std::lock_guard<std::mutex> lock(frameMutexQueue_);
+        hasPending_ = false;
+        pendingFrame_ = pipeline::DecodedFrame{};
+    }
+    renderer_.reset();
+#if defined(Q_OS_WIN)
+    gpuTexture_.reset();
+    zeroCopyTarget_ = nullptr;
+#endif
+    vk_.reset();
 }
 
 void NativePlayer::close()
@@ -197,8 +234,6 @@ void NativePlayer::close()
     audioSink_.reset();
     decoder_.reset();
     demuxer_.reset();
-    renderer_.reset();
-    vk_.reset();
     std::lock_guard<std::mutex> lock(frameMutex_);
     lastFrame_ = QImage();
 }
@@ -327,27 +362,75 @@ FrameImage NativePlayer::grabFrame()
     return out;
 }
 
-void NativePlayer::runLoop()
-{
-    std::string err;
 
-    // ---- Vulkan 设备 + 渲染器 ----
+bool NativePlayer::startRendering(std::string* err)
+{
+    // GPU 设备与渲染器只在 GUI 线程创建和销毁：
+    // D3D11 设备被两个线程同时使用会卡死，因此渲染一律在 GUI 线程的定时器里做。
+    const int width = status_.media.width > 0 ? status_.media.width : 1280;
+    const int height = status_.media.height > 0 ? status_.media.height : 720;
+
+    pipeline::OutputSpec out;
+    out.width = width;
+    out.height = height;
+    out.colorSpace = hdrOutput_ ? pipeline::OutputColorSpace::ScRgbLinear
+                                : pipeline::OutputColorSpace::SdrRec709;
+    out.bitDepth = hdrOutput_ ? 16 : 8;
+    out.hdrSupported = hdrOutput_;
+    out.sdrWhiteNits = 203.0;
+
     if (!gpuContext_) {
         vk_ = std::make_unique<pipeline::VkContext>();
         pipeline::VkContextOptions vkOpts;
         vkOpts.swapchainColorspace = true;
-        if (!vk_->create(vkOpts, &err)) {
-            PlayerStatus st = status();
-            st.state = PlaybackState::Error;
-            st.error = ErrorCode::Internal;
-            st.errorDetail = "Vulkan: " + err;
-            pushStatus(st);
-            running_ = false;
-            return;
+        if (!vk_->create(vkOpts, err)) {
+            *err = "Vulkan: " + *err;
+            return false;
         }
     }
 
-    // ---- 解封装 + 解码 ----
+    renderer_ = std::make_unique<pipeline::PlaceboRenderer>();
+    pipeline::GpuContext* gpuCtx = gpuContext_ ? gpuContext_ : vk_.get();
+    if (!renderer_->init(settings_, out, gpuCtx, err)) {
+        *err = "渲染器: " + *err;
+        return false;
+    }
+
+    target_ = pipeline::RenderTarget{};
+    target_.width = out.width;
+    target_.height = out.height;
+    target_.bitDepth = out.bitDepth;
+    target_.colorSpace = out.colorSpace;
+
+#if defined(Q_OS_WIN)
+    if (gpuContext_ && d3d11Device_) {
+        gpuTexture_ = std::make_unique<pipeline::GpuVideoTexture>();
+        if (!gpuTexture_->create(*gpuContext_, d3d11Device_, out.width, out.height, hdrOutput_,
+                                 err)) {
+            *err = "零拷贝纹理: " + *err;
+            return false;
+        }
+        zeroCopyTarget_ = gpuTexture_->placeboTexture();
+        target_.native = &zeroCopyTarget_;
+        qInfo("[cpap] 零拷贝呈现：D3D11 %dx%d %s", out.width, out.height,
+              hdrOutput_ ? "RGBA16F(scRGB)" : "RGBA8");
+    }
+#endif
+
+    if (!renderTimer_) {
+        renderTimer_ = new QTimer(this);
+        // 约 120Hz 的渲染节拍：真正的帧率由 PTS/音频时钟决定。
+        renderTimer_->setInterval(8);
+        connect(renderTimer_, &QTimer::timeout, this, &NativePlayer::renderTick);
+        renderTimer_->start();
+    }
+    return true;
+}
+
+void NativePlayer::decodeLoop()
+{
+    std::string err;
+
     demuxer_ = std::make_unique<pipeline::FfmpegDemuxer>();
     if (!demuxer_->open(url_, &err)) {
         PlayerStatus st = status();
@@ -378,31 +461,7 @@ void NativePlayer::runLoop()
         return;
     }
 
-    pipeline::OutputSpec out;
-    out.width = video->width;
-    out.height = video->height;
-    // HDR 显示：源按 scRGB 线性输出（Qt 的 scRGB 交换链接受线性光）；
-    // SDR 显示：libplacebo 做 HDR→SDR tone map。
-    out.colorSpace = hdrOutput_ ? pipeline::OutputColorSpace::ScRgbLinear
-                                : pipeline::OutputColorSpace::SdrRec709;
-    out.bitDepth = hdrOutput_ ? 16 : 8;
-    out.hdrSupported = hdrOutput_;
-    out.sdrWhiteNits = 203.0;
-
-    renderer_ = std::make_unique<pipeline::PlaceboRenderer>();
-    pipeline::GpuContext* gpuCtx = gpuContext_ ? gpuContext_ : vk_.get();
-    if (!renderer_->init(settings_, out, gpuCtx, &err)) {
-        PlayerStatus st = status();
-        st.state = PlaybackState::Error;
-        st.error = ErrorCode::Internal;
-        st.errorDetail = "渲染器: " + err;
-        pushStatus(st);
-        running_ = false;
-        return;
-    }
-
     // ---- 音频输出（平台实现：Windows WASAPI）----
-    // 优先独占模式 + 源采样率/声道数（最高规格）；不支持时回落共享模式。
     if (demuxer_->info().hasAudio()) {
         int preferredRate = 48000;
         int preferredChannels = 2;
@@ -410,7 +469,6 @@ void NativePlayer::runLoop()
             preferredRate = a->sampleRate > 0 ? a->sampleRate : 48000;
             preferredChannels = a->channels > 0 ? a->channels : 2;
         }
-
         auto* sink = new pipeline::WasapiSink();
         pipeline::AudioFormat want;
         want.sampleRate = preferredRate;
@@ -422,15 +480,13 @@ void NativePlayer::runLoop()
             const pipeline::AudioFormat actual = sink->actualFormat();
             audioDecoder_ = std::make_unique<pipeline::FfmpegAudioDecoder>();
             std::string decErr;
-            if (!audioDecoder_->open(*demuxer_, actual.sampleRate, actual.channels, &decErr)) {
+            if (!audioDecoder_->open(*demuxer_, actual.sampleRate, actual.channels, &decErr))
                 audioDecoder_.reset();
-            }
             audioScratch_.resize(size_t(actual.channels) * 8192);
             audioOutChannels_ = actual.channels;
             audioOutRate_ = actual.sampleRate;
-            qInfo("[cpap] 音频输出: %s %dHz %dch %s",
-                  sink->platformTag(), actual.sampleRate, actual.channels,
-                  sink->exclusiveMode() ? "(独占)" : "(共享)");
+            qInfo("[cpap] 音频输出: %s %dHz %dch %s", sink->platformTag(), actual.sampleRate,
+                  actual.channels, sink->exclusiveMode() ? "(独占)" : "(共享)");
         } else {
             delete sink;
             qWarning("[cpap] 音频输出不可用: %s", audioErr.c_str());
@@ -449,52 +505,17 @@ void NativePlayer::runLoop()
     caps_.hdrToSdrToneMap = true;
     caps_.scrgb = hdrOutput_;
     caps_.maxBitDepth = hdrOutput_ ? 16 : 8;
-    caps_.detail = QStringLiteral("ffmpeg-%1 / vulkan+libplacebo / %2 / %3")
+    caps_.detail = QStringLiteral("ffmpeg-%1 / libplacebo / %2 / %3")
                        .arg(QString::fromStdString(decoder_->hwTag()),
-                            hdrOutput_ ? QStringLiteral("scRGB-FP16")
-                                       : QStringLiteral("SDR"),
+                            hdrOutput_ ? QStringLiteral("scRGB-FP16") : QStringLiteral("SDR"),
                             video->color.transfer == 16 ? QStringLiteral("HDR源")
                                                         : QStringLiteral("SDR源"));
 
     PlayerStatus st = status();
     st.state = paused_.load() ? PlaybackState::Paused : PlaybackState::Playing;
     st.hwdecActive = decoder_->kind() == pipeline::DecoderKind::FFmpegHw;
-    // scRGB 线性输出到 HDR 交换链时，如实报告为 HDR 输出。
     st.outputHdr = hdrOutput_ ? HdrKind::Hdr10 : HdrKind::Sdr;
     pushStatus(st);
-
-    pipeline::RenderTarget target;
-    target.width = out.width;
-    target.height = out.height;
-    target.bitDepth = out.bitDepth;
-    target.colorSpace = out.colorSpace;
-
-#if defined(Q_OS_WIN)
-    // 零拷贝：渲染进与 Qt 共享的 D3D11 纹理，渲染完直接把纹理交给场景图。
-    if (gpuContext_ && d3d11Device_) {
-        gpuTexture_ = std::make_unique<pipeline::GpuVideoTexture>();
-        if (!gpuTexture_->create(*gpuContext_, d3d11Device_, out.width, out.height, hdrOutput_,
-                                 &err)) {
-            PlayerStatus st = status();
-            st.state = PlaybackState::Error;
-            st.error = ErrorCode::Internal;
-            st.errorDetail = "零拷贝纹理: " + err;
-            pushStatus(st);
-            running_ = false;
-            return;
-        }
-        zeroCopyTarget_ = gpuTexture_->placeboTexture();
-        target.native = &zeroCopyTarget_;
-        qInfo("[cpap] 零拷贝呈现：D3D11 %dx%d %s", out.width, out.height,
-              hdrOutput_ ? "RGBA16F(scRGB)" : "RGBA8");
-    }
-#endif
-
-    // ---- 播放循环 ----
-    int64_t clockBase = 0;
-    int64_t ptsBase = 0;
-    int64_t lastStatusPush = 0;
-    bool started = false;
 
     while (running_.load()) {
         if (stopRequested_.load())
@@ -511,26 +532,24 @@ void NativePlayer::runLoop()
                     audioClockBaseSamples_ = audioSink_->playedSamples();
                     audioClockBaseMs_ = targetMs;
                 }
-                started = false;
+                eofReached_ = false;
                 PlayerStatus s = status();
                 s.positionMs = targetMs;
+                s.state = paused_.load() ? PlaybackState::Paused : PlaybackState::Playing;
                 pushStatus(s);
             }
             continue;
         }
 
         if (paused_.load() && stepRequest_.load() == 0) {
-            sleepMs(10);
+            sleepMs(5);
             continue;
         }
 
         pipeline::Packet packet;
         if (!demuxer_->readPacket(&packet)) {
             if (demuxer_->eof()) {
-                PlayerStatus s = status();
-                s.state = PlaybackState::Ended;
-                pushStatus(s);
-                running_ = false;
+                eofReached_ = true;
                 break;
             }
             sleepMs(2);
@@ -545,7 +564,6 @@ void NativePlayer::runLoop()
         }
         packet.data.reset();
 
-        // 音频包：解码并写入平台音频输出（不阻塞视频路径以外的逻辑）。
         if (!isVideo) {
             if (audioSink_ && audioDecoder_) {
                 int got = 0;
@@ -562,133 +580,162 @@ void NativePlayer::runLoop()
         if (!decoder_->receiveFrame(&frame))
             continue;
 
-        // 时钟：有音频时以音频时钟为准（音画同步），无音频时退化到单调时钟。
-        if (!started) {
-            started = true;
-            clockBase = steadyMs();
-            ptsBase = frame.ptsMs;
-            if (audioSink_) {
-                audioClockBaseSamples_ = audioSink_->playedSamples();
-                audioClockBaseMs_ = frame.ptsMs;
+        // 交接给 GUI 线程渲染：同一时刻只保留一帧（背压，避免解码跑飞）。
+        std::unique_lock<std::mutex> lock(frameMutexQueue_);
+        frameCv_.wait(lock, [this] { return !hasPending_ || !running_; });
+        if (!running_)
+            break;
+        pendingFrame_ = frame;
+        hasPending_ = true;
+        lock.unlock();
+        QMetaObject::invokeMethod(this, [this]() { renderTick(); }, Qt::QueuedConnection);
+    }
+
+    // 通知 GUI：解码结束（剩余帧会在 renderTick 里播完）。
+    if (running_.load())
+        QMetaObject::invokeMethod(this, [this]() { renderTick(); }, Qt::QueuedConnection);
+}
+
+void NativePlayer::renderTick()
+{
+    if (!running_.load() || !renderer_) {
+        if (renderTimer_)
+            renderTimer_->stop();
+        return;
+    }
+
+    // 音频时钟（或单调时钟）决定这一帧是否该显示。
+    const bool stepping = stepRequest_.load() != 0;
+    if (paused_.load() && !stepping)
+        return;
+
+    pipeline::DecodedFrame frame;
+    {
+        std::lock_guard<std::mutex> lock(frameMutexQueue_);
+        if (!hasPending_) {
+            if (eofReached_.load()) {
+                PlayerStatus s = status();
+                s.state = PlaybackState::Ended;
+                pushStatus(s);
+                running_ = false;
             }
+            return;
         }
-        if (stepRequest_.load() != 0) {
-            stepRequest_ = 0;
-            clockBase = steadyMs() - (frame.ptsMs - ptsBase);
+
+        const int64_t pts = pendingFrame_.ptsMs;
+        if (!clockStarted_ || stepping) {
+            clockStarted_ = true;
+            clockBase_ = steadyMs();
+            ptsBase_ = pts;
             if (audioSink_) {
                 audioClockBaseSamples_ = audioSink_->playedSamples();
-                audioClockBaseMs_ = frame.ptsMs;
-            }
-        } else if (!paused_.load()) {
-            if (audioSink_) {
-                // 音频时钟：已播放样本 → 媒体时间；视频落后就丢弃，超前就等待。
-                const long long played = audioSink_->playedSamples();
-                const int64_t audioMs =
-                    audioClockBaseMs_.load()
-                    + (played - audioClockBaseSamples_.load()) * 1000
-                          / std::max(1, audioOutRate_);
-                if (frame.ptsMs < audioMs - 60) {
-                    continue;  // 落后超过 60ms：丢帧追赶
-                }
-                if (frame.ptsMs > audioMs) {
-                    const int64_t wait = std::min<int64_t>(frame.ptsMs - audioMs, 200);
-                    if (wait > 1)
-                        sleepMs(wait);
-                }
-            } else {
-                const int64_t deadline = clockBase + (frame.ptsMs - ptsBase);
-                const int64_t wait = deadline - steadyMs();
-                if (wait > 0)
-                    sleepMs(std::min<int64_t>(wait, 200));
+                audioClockBaseMs_ = pts;
             }
         }
 
-        if (!renderer_->render(frame, nullptr, {}, target, &err))
-            continue;
+        if (audioSink_ && !stepping) {
+            const long long played = audioSink_->playedSamples();
+            const int64_t audioMs = audioClockBaseMs_.load()
+                                    + (played - audioClockBaseSamples_.load()) * 1000
+                                          / qMax(1, audioOutRate_);
+            if (pts > audioMs + 5) {
+                // 还没到时间：保留这一帧，下个 tick 再看。
+                return;
+            }
+            if (pts < audioMs - 80) {
+                // 太晚了：丢弃，追赶音频。
+                hasPending_ = false;
+                pendingFrame_ = pipeline::DecodedFrame{};
+                frameCv_.notify_all();
+                return;
+            }
+        } else if (!stepping) {
+            const int64_t deadline = clockBase_ + (pts - ptsBase_);
+            if (deadline > steadyMs() + 2)
+                return;
+        }
+
+        frame = pendingFrame_;
+        hasPending_ = false;
+        pendingFrame_ = pipeline::DecodedFrame{};
+    }
+    frameCv_.notify_all();
+
+    if (stepping)
+        stepRequest_ = 0;
+
+    std::string err;
+    if (!renderer_->render(frame, nullptr, {}, target_, &err))
+        return;
 
 #if defined(Q_OS_WIN)
-        // 零拷贝路径：GPU 内的纹理直接交给 Qt，不做任何回读。
-        if (gpuTexture_ && gpuTexture_->valid()) {
-            gpuTexture_->finishWrites();
-            emit frameTextureReady(quintptr(gpuTexture_->d3d11Texture()), out.width, out.height,
-                                   hdrOutput_);
-            const int64_t nowMs = steadyMs();
-            if (nowMs - lastStatusPush > 200) {
-                lastStatusPush = nowMs;
-                PlayerStatus s = status();
-                s.positionMs = frame.ptsMs;
-                pushStatus(s);
-            }
-            continue;
-        }
-#endif
-
-        std::vector<uint8_t> pixels;
-        int w = 0;
-        int h = 0;
-        pipeline::PlaceboRenderer::PixelFormat pixelFormat;
-        if (!renderer_->readbackFrame(&pixels, &w, &h, &pixelFormat, &err))
-            continue;
-
-        // HDR 输出是 scRGB 线性 FP16，SDR 是 RGBA8；两者都能被 Qt 场景图采样。
-        const bool fp16 = pixelFormat == pipeline::PlaceboRenderer::PixelFormat::Rgba16F;
-        QImage image(w, h, fp16 ? QImage::Format_RGBA16FPx4 : QImage::Format_RGBA8888);
-        if (image.isNull())
-            continue;
-        const int bytesPerPixel = fp16 ? 8 : 4;
-        for (int y = 0; y < h; y++) {
-            std::memcpy(image.scanLine(y),
-                        pixels.data() + size_t(y) * size_t(w) * size_t(bytesPerPixel),
-                        size_t(w) * size_t(bytesPerPixel));
-        }
-        const QImage copy = image;
-        {
-            std::lock_guard<std::mutex> lock(frameMutex_);
-            lastFrame_ = copy;
-        }
-
-        // HDR 直通的客观证据：scRGB 线性 FP16 中应出现 >1.0 的分量
-        //（1.0 ≈ SDR 白点，>1.0 即高光余量）。只在首帧打印一次。
-        if (hdrOutput_ && !hdrPeakLogged_) {
-            hdrPeakLogged_ = true;
-            const auto* half = reinterpret_cast<const quint16*>(pixels.data());
-            float peak = 0.0f;
-            const size_t count = size_t(w) * size_t(h) * 4;
-            for (size_t i = 0; i < count; i++)
-                peak = std::max(peak, halfToFloat(half[i]));
-            qInfo("[cpap] HDR 输出峰值 = %.3f（>1.0 表示存在高于 SDR 白点的高光）", peak);
-        }
-
-        emit frameReady(copy);  // 跨线程：自动 queued
-
-        const int64_t now = steadyMs();
-        if (now - lastStatusPush > 200) {
-            lastStatusPush = now;
-            if (audioSink_ && qEnvironmentVariableIsSet("CPAP_AUDIO_DEBUG")) {
-                const long long played = audioSink_->playedSamples();
-                const int64_t audioMs =
-                    audioClockBaseMs_.load()
-                    + (played - audioClockBaseSamples_.load()) * 1000
-                          / std::max(1, audioOutRate_);
-                qInfo("[cpap] 音频诊断: played=%lld 样本 audioMs=%lld videoPts=%lld 缓冲=%.2fs",
-                      played, (long long)audioMs, (long long)frame.ptsMs,
-                      audioSink_->bufferedSeconds());
-            }
+    if (gpuTexture_ && gpuTexture_->valid()) {
+        gpuTexture_->finishWrites();
+        emit frameTextureReady(quintptr(gpuTexture_->d3d11Texture()), target_.width, target_.height,
+                               hdrOutput_);
+        const int64_t nowMs = steadyMs();
+        if (nowMs - lastStatusPush_ > 200) {
+            lastStatusPush_ = nowMs;
             PlayerStatus s = status();
             s.positionMs = frame.ptsMs;
             pushStatus(s);
         }
+        return;
+    }
+#endif
+
+    std::vector<uint8_t> pixels;
+    int w = 0;
+    int h = 0;
+    pipeline::PlaceboRenderer::PixelFormat pixelFormat;
+    if (!renderer_->readbackFrame(&pixels, &w, &h, &pixelFormat, &err))
+        return;
+
+    const bool fp16 = pixelFormat == pipeline::PlaceboRenderer::PixelFormat::Rgba16F;
+    QImage image(w, h, fp16 ? QImage::Format_RGBA16FPx4 : QImage::Format_RGBA8888);
+    if (image.isNull())
+        return;
+    const int bytesPerPixel = fp16 ? 8 : 4;
+    for (int y = 0; y < h; y++) {
+        std::memcpy(image.scanLine(y),
+                    pixels.data() + size_t(y) * size_t(w) * size_t(bytesPerPixel),
+                    size_t(w) * size_t(bytesPerPixel));
+    }
+    {
+        std::lock_guard<std::mutex> lock(frameMutex_);
+        lastFrame_ = image;
+    }
+
+    if (hdrOutput_ && !hdrPeakLogged_) {
+        hdrPeakLogged_ = true;
+        const auto* half = reinterpret_cast<const quint16*>(pixels.data());
+        float peak = 0.0f;
+        const size_t count = size_t(w) * size_t(h) * 4;
+        for (size_t i = 0; i < count; i++)
+            peak = std::max(peak, halfToFloat(half[i]));
+        qInfo("[cpap] HDR 输出峰值 = %.3f（>1.0 表示存在高于 SDR 白点的高光）", peak);
+    }
+
+    emit frameReady(image);
+
+    const int64_t now = steadyMs();
+    if (now - lastStatusPush_ > 200) {
+        lastStatusPush_ = now;
+        if (audioSink_ && qEnvironmentVariableIsSet("CPAP_AUDIO_DEBUG")) {
+            const long long played = audioSink_->playedSamples();
+            const int64_t audioMs =
+                audioClockBaseMs_.load()
+                + (played - audioClockBaseSamples_.load()) * 1000 / qMax(1, audioOutRate_);
+            qInfo("[cpap] 音频诊断: played=%lld 样本 audioMs=%lld videoPts=%lld 缓冲=%.2fs",
+                  played, (long long)audioMs, (long long)frame.ptsMs,
+                  audioSink_->bufferedSeconds());
+        }
+        PlayerStatus s = status();
+        s.positionMs = frame.ptsMs;
+        pushStatus(s);
     }
 }
 
 } // namespace cpap::backend
-
-
-
-
-
-
-
-
 
 

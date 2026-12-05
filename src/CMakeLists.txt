@@ -111,8 +111,10 @@ cpap_set_warnings(cpap_input_core)
 add_library(cpap_input_qt STATIC
     input/src/input_router.cpp
     input/src/input_scope.cpp
+    input/src/remote_event.cpp
     input/include/cpap/input/input_router.h
     input/include/cpap/input/input_scope.h
+    input/include/cpap/input/remote_event.h
 )
 target_link_libraries(cpap_input_qt PUBLIC cpap_input_core Qt6::Core Qt6::Gui Qt6::Quick)
 cpap_set_warnings(cpap_input_qt)
@@ -265,9 +267,15 @@ qt_add_executable(cpap_app
     app/app_controller.h
     app/settings_store.cpp
     app/settings_store.h
+    remote/http_input_server.cpp
+    remote/http_input_server.h
+    remote/remote_control.cpp
+    remote/remote_control.h
+    remote/remote_cursor.cpp
+    remote/remote_cursor.h
 )
 
-target_include_directories(cpap_app PRIVATE platform)
+target_include_directories(cpap_app PRIVATE platform app ${CMAKE_CURRENT_SOURCE_DIR})
 target_sources(cpap_app PRIVATE
     platform/platform_capabilities.cpp
     platform/platform_capabilities.h
@@ -292,7 +300,7 @@ target_link_libraries(cpap_app PRIVATE
     cpap_input_qt
     cpap_player
     cpap_backend_null
-    Qt6::Core Qt6::Gui Qt6::Quick Qt6::QuickControls2
+    Qt6::Core Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Network
 )
 
 target_compile_definitions(cpap_app PRIVATE
@@ -378,6 +386,7 @@ qt_add_resources(cpap_app "qml"
         ui/qml/components/FloatingPanel.qml
         ui/qml/components/SidePanel.qml
         ui/qml/components/PreviewBubble.qml
+        ui/qml/components/RemoteCursor.qml
         ui/qml/components/VideoSurface.qml
         ui/qml/components/VideoSurfaceFbo.qml
         ui/qml/components/VideoSurfaceNative.qml

@@ -16,6 +16,13 @@ enum class DeviceClass {
     Gamepad,
 };
 
+/// 事件来源。远程/回放事件不参与设备能力探测，避免改变 UI 尺寸与焦点提示。
+enum class InputOrigin {
+    Native,
+    Remote,
+    Replay,
+};
+
 enum class InputPhase {
     Press,
     Release,
@@ -66,6 +73,7 @@ inline constexpr Modifiers AltGr  = 1u << 4;
 struct InputEvent {
     DeviceClass device = DeviceClass::Keyboard;
     InputPhase phase = InputPhase::Press;
+    InputOrigin origin = InputOrigin::Native;
 
     // 指针
     int pointerId = 0;

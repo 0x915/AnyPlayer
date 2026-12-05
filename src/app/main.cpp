@@ -9,6 +9,9 @@
 #include "cpap/input/input_scope.h"
 #include "cpap/player/player_service.h"
 
+#include "remote/http_input_server.h"
+#include "remote/remote_control.h"
+
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
 #include "backend/native/native_player.h"
 #include "backend/native/video_texture_item.h"
@@ -51,6 +54,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QRandomGenerator>
 #include <QSettings>
 #include <QSGRendererInterface>
 #include <QTimer>
@@ -68,6 +72,34 @@ int main(int argc, char** argv) {
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
     QGuiApplication app(argc, argv);
+
+    bool remoteInputEnabled = false;
+    quint16 remotePort = 7099;
+    QString remoteBind = QStringLiteral("127.0.0.1");
+    QString remoteToken;
+    {
+        const QStringList args = QCoreApplication::arguments();
+        for (int i = 0; i < args.size(); ++i) {
+            const QString& arg = args.at(i);
+            if (arg == QLatin1String("--remote-input")) {
+                remoteInputEnabled = true;
+            } else if (arg.startsWith(QLatin1String("--remote-input="))) {
+                remoteInputEnabled = true;
+                const quint16 port = arg.mid(15).toUShort();
+                if (port > 0) remotePort = port;
+            } else if (arg == QLatin1String("--remote-port") && i + 1 < args.size()) {
+                const quint16 port = args.at(++i).toUShort();
+                if (port > 0) remotePort = port;
+            } else if (arg.startsWith(QLatin1String("--remote-bind="))) {
+                remoteBind = arg.mid(14);
+            } else if (arg == QLatin1String("--remote-token") && i + 1 < args.size()) {
+                remoteToken = args.at(++i);
+            }
+        }
+        if (remoteToken.isEmpty())
+            remoteToken = qEnvironmentVariable("CPAP_REMOTE_TOKEN");
+    }
+
     app.setApplicationName(QStringLiteral("cpAnyPlayer"));
     app.setApplicationDisplayName(QStringLiteral("cpAnyPlayer"));
     app.setOrganizationName(QStringLiteral("cpap"));
@@ -314,6 +346,18 @@ int main(int argc, char** argv) {
 
     cpap::InputRouter inputRouter;
     cpap::AppController controller(playerService, &inputRouter);
+
+    cpap::RemoteControl remoteControl;
+    app.installEventFilter(&remoteControl);
+    QObject::connect(&remoteControl, &cpap::RemoteControl::lockedChanged,
+                     &controller, [&controller, &remoteControl] {
+        controller.setRemoteControlled(remoteControl.locked());
+    });
+    QObject::connect(&remoteControl, &cpap::RemoteControl::forceUnlocked,
+                     &controller, [&controller] {
+        controller.showToast(QStringLiteral("已强制解除远程控制"));
+    });
+
     controller.setVideoPresenter(presenter.get());
     controller.setVideoSource(videoSource);
     controller.setNativeSurfaceMode(androidNativeSurface);
@@ -411,6 +455,30 @@ int main(int argc, char** argv) {
         }
     }
 
+    std::unique_ptr<cpap::HttpInputServer> remoteServer;
+    if (remoteInputEnabled) {
+        if (remoteToken.isEmpty()) {
+            const quint64 a = QRandomGenerator::system()->generate64();
+            const quint64 b = QRandomGenerator::system()->generate64();
+            remoteToken = QString::fromLatin1(
+                QByteArray::number(a, 16).rightJustified(16, '0')
+                + QByteArray::number(b, 16).rightJustified(16, '0'));
+        }
+        if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
+            remoteServer = std::make_unique<cpap::HttpInputServer>(
+                &inputRouter, &controller, &remoteControl, window);
+            QString error;
+            if (!remoteServer->start(remotePort, remoteToken, remoteBind, &error)) {
+                qWarning().noquote() << "[cpap] remote input failed:" << error;
+            } else {
+                qInfo().noquote()
+                    << QStringLiteral("[cpap] remote input: http://%1:%2/v1 (token: %3)")
+                           .arg(remoteBind).arg(static_cast<int>(remotePort)).arg(remoteToken);
+                controller.showToast(QStringLiteral("远程输入已启用"));
+            }
+        }
+    }
+
     // 便于自动化冒烟测试：cpap_app.exe <media>
     const QStringList args = QCoreApplication::arguments();
     QString mediaPath;
@@ -418,7 +486,9 @@ int main(int argc, char** argv) {
         QString arg = args.at(i);
         // 带值的诊断参数：跳过其值，避免被误当成媒体路径（如 --size 1280x800）
         if (arg == QLatin1String("--size") || arg == QLatin1String("--grab")
-            || arg == QLatin1String("--gpu") || arg == QLatin1String("--backend")) {
+            || arg == QLatin1String("--gpu") || arg == QLatin1String("--backend")
+            || arg == QLatin1String("--remote-port")
+            || arg == QLatin1String("--remote-token")) {
             ++i;
             continue;
         }

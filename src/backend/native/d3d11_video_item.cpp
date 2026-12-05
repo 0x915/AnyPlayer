@@ -67,7 +67,8 @@ QSGNode* D3d11VideoItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
         QRhiTexture::NativeTexture native;
         native.object = quint64(texture_);
         native.layout = 0;  // D3D11 不使用 layout
-        if (rhiTexture_->createFrom(native)) {
+        const bool created = rhiTexture_->createFrom(native);
+        if (created) {
             sgTexture_ = window()->createTextureFromRhiTexture(rhiTexture_);
             if (sgTexture_) {
                 sgTexture_->setFiltering(QSGTexture::Linear);
@@ -102,6 +103,8 @@ QSGNode* D3d11VideoItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*)
 }
 
 } // namespace cpap::backend
+
+
 
 
 
