@@ -194,6 +194,7 @@ Item {
         property bool subtitleBold: false
         property bool subtitleItalic: false
         property string subtitleAlignment: "2"
+        property string subtitleRenderScale: "2"
 
         // 音频
         property int defaultVolume: 100
@@ -259,6 +260,7 @@ Item {
         draft.subtitleBold = app.settings.get("subtitles/bold", false)
         draft.subtitleItalic = app.settings.get("subtitles/italic", false)
         draft.subtitleAlignment = String(app.settings.get("subtitles/alignment", 2))
+        draft.subtitleRenderScale = String(app.settings.get("subtitles/renderScale", 2.0))
 
         draft.defaultVolume = Math.round(app.settings.get("audio/volume", 100))
         draft.mutedOnStart = app.settings.get("audio/muted", false)
@@ -323,6 +325,7 @@ Item {
         app.settings.set("subtitles/bold", draft.subtitleBold)
         app.settings.set("subtitles/italic", draft.subtitleItalic)
         app.settings.set("subtitles/alignment", parseInt(draft.subtitleAlignment))
+        app.settings.set("subtitles/renderScale", parseFloat(draft.subtitleRenderScale))
         app.settings.set("audio/volume", draft.defaultVolume)
         app.settings.set("audio/muted", draft.mutedOnStart)
         app.settings.sync()
@@ -337,7 +340,8 @@ Item {
             shadow: draft.subtitleShadow,
             bold: draft.subtitleBold,
             italic: draft.subtitleItalic,
-            alignment: parseInt(draft.subtitleAlignment)
+            alignment: parseInt(draft.subtitleAlignment),
+            renderScale: parseFloat(draft.subtitleRenderScale)
         }, draft.subtitleVisible)
         app.player.setVolume(draft.defaultVolume)
         app.player.setMuted(draft.mutedOnStart)
@@ -1932,10 +1936,23 @@ Item {
                                             draft: panel.draftRef
                                             key: "subtitleItalic"
                                         }
+                                        OptRow {
+                                            label: qsTr("渲染倍数")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "subtitleRenderScale"
+                                                values: ["1", "1.5", "2", "3"]
+                                                labels: [qsTr("1x（跟随视频分辨率）"),
+                                                         qsTr("1.5x"),
+                                                         qsTr("2x（默认，字幕单独超采样）"),
+                                                         qsTr("3x（更慢）")]
+                                            }
+                                        }
                                     }
 
                                     OptPlaceholder {
-                                        text: qsTr("以上样式只作用于 SRT / 纯文本字幕；ASS/SSA 字幕按脚本自带的样式、动画与特效渲染（与 VSFilter 行为一致）。颜色写成 #RRGGBB。")
+                                        text: qsTr("以上样式只作用于 SRT / 纯文本字幕；ASS/SSA 字幕按脚本自带的样式、动画与特效渲染（与 VSFilter 行为一致）。颜色写成 #RRGGBB。\n渲染倍数只放大字幕的画布：字幕先按 N 倍分辨率光栅化，再由 GPU 缩小叠加到视频上，视频渲染分辨率不变。")
                                     }
                                 }
                             }

@@ -258,6 +258,7 @@ void AppController::pushSubtitleOptions() {
 
     player_->setSubtitleFontSize(num("subtitles/fontSize", 55));
     player_->setSubtitleVisible(boolean("subtitles/visible", true));
+    opt("subtitle-render-scale", QString::number(num("subtitles/renderScale", 2.0), 'f', 2));
     opt("font-family", str("subtitles/fontFamily", "sans-serif"));
     opt("primary-color", str("subtitles/primaryColor", "#FFFFFF"));
     opt("outline-color", str("subtitles/outlineColor", "#000000"));
@@ -308,6 +309,8 @@ void AppController::applySubtitleStyle(const QVariantMap& style, bool visible) {
         settings_->set(QStringLiteral("subtitles/italic"), style.value(QStringLiteral("italic")));
     if (style.contains(QStringLiteral("alignment")))
         settings_->set(QStringLiteral("subtitles/alignment"), style.value(QStringLiteral("alignment")));
+    if (style.contains(QStringLiteral("renderScale")))
+        settings_->set(QStringLiteral("subtitles/renderScale"), style.value(QStringLiteral("renderScale")));
     settings_->set(QStringLiteral("subtitles/visible"), visible);
     settings_->sync();
     pushSubtitleOptions();

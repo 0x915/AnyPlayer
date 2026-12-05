@@ -16,6 +16,7 @@
       · freetype / fribidi 是 FTL / LGPL，DLL 形态也最省心（可替换）。
 
     许可：libass(ISC) / freetype(FTL 或 GPLv2，选 FTL) / harfbuzz(MIT) / fribidi(LGPL-2.1+)
+    / libunibreak(MIT，静态链进 ass-9.dll，不额外占运行库)
     全部允许只分发运行库；仓库不提供依赖源码，本脚本记录版本与构建方式。
 
 .NOTES
@@ -43,6 +44,7 @@ $sources = @(
     @{ Name = 'fribidi-1.0.16';  Url = 'https://github.com/fribidi/fribidi/releases/download/v1.0.16/fribidi-1.0.16.tar.xz'; Dir = 'fribidi-1.0.16' },
     @{ Name = 'freetype-2.13.3'; Url = 'https://github.com/freetype/freetype/archive/refs/tags/VER-2-13-3.tar.gz'; Dir = 'freetype-VER-2-13-3' },
     @{ Name = 'harfbuzz-10.1.0'; Url = 'https://github.com/harfbuzz/harfbuzz/releases/download/10.1.0/harfbuzz-10.1.0.tar.xz'; Dir = 'harfbuzz-10.1.0' },
+    @{ Name = 'libunibreak-6.1'; Url = 'https://github.com/adah1972/libunibreak/releases/download/libunibreak_6_1/libunibreak-6.1.tar.gz'; Dir = 'libunibreak-6.1' },
     @{ Name = 'libass-0.17.3';   Url = 'https://github.com/libass/libass/releases/download/0.17.3/libass-0.17.3.tar.xz'; Dir = 'libass-0.17.3' }
 )
 
@@ -113,6 +115,12 @@ $ftFlags = @(
     '-DFT_DISABLE_HARFBUZZ=ON', '-DFT_DISABLE_BROTLI=ON', '-DFT_ENABLE_ERROR_STRINGS=ON',
     "-DCMAKE_INSTALL_PREFIX=`"$root`"", '-DCMAKE_INSTALL_LIBDIR=lib', '-DCMAKE_INSTALL_BINDIR=bin'
 ) -join ' '
+# libunibreak 是静态库：编译参数对齐 libass（Release CRT）。
+$ubFlags = @(
+    '-DCMAKE_BUILD_TYPE=Release',
+    '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL',
+    "-DCMAKE_INSTALL_PREFIX=`"$root`""
+) -join ' '
 if (-not (Test-Built 'freetype')) {
     $lines.Add("`"$cmake`" -S `"$src\freetype-VER-2-13-3`" -B `"$build\freetype`" -G Ninja $ftFlags")
     $lines.Add($nul)
@@ -136,12 +144,58 @@ if (-not (Test-Built 'harfbuzz')) {
     $lines.Add($nul)
 } else { Write-Host '跳过 harfbuzz（已构建）' }
 
+# ---- libunibreak（自建 CMake 工程，静态库）----
+# libass 用它做 CJK / 泰文断行；缺了它中文长句不会换行，会直接溢出画面。
+# 上游只带 autotools / Makefile.msvc，这里生成一个最小 CMake 工程直接编静态库，
+# 由 libass 静态链进 ass.dll（不需要额外运行库）。
+$ubSrc = Join-Path $src 'libunibreak-6.1'
+$ubProj = Join-Path $build 'libunibreak-cmake'
+if (-not (Test-Built 'unibreak')) {
+    New-Item -ItemType Directory -Force -Path $ubProj | Out-Null
+    # CMake 里不能出现反斜杠路径（会被当成转义）。
+    $ubSrcFwd = $ubSrc.Replace('\', '/')
+    $rootFwd = $root.Replace('\', '/')
+    $ubCmake = @"
+cmake_minimum_required(VERSION 3.20)
+project(unibreak C)
+file(GLOB UB_SRC "$ubSrcFwd/src/*.c")
+list(FILTER UB_SRC EXCLUDE REGEX ".*/tests[.]c$")
+add_library(unibreak STATIC `${UB_SRC})
+target_include_directories(unibreak PUBLIC "$ubSrcFwd/src")
+install(TARGETS unibreak ARCHIVE DESTINATION lib)
+install(FILES "$ubSrcFwd/src/linebreak.h" "$ubSrcFwd/src/wordbreak.h"
+              "$ubSrcFwd/src/graphemebreak.h" "$ubSrcFwd/src/unibreakbase.h"
+              "$ubSrcFwd/src/unibreakdef.h" DESTINATION include)
+install(FILES "$ubProj/libunibreak.pc" DESTINATION lib/pkgconfig)
+"@
+    [System.IO.File]::WriteAllText((Join-Path $ubProj 'CMakeLists.txt'), ($ubCmake -replace '\\', '/'),
+                                   [System.Text.ASCIIEncoding]::new())
+    $pc = @"
+prefix=$rootFwd
+includedir=`${prefix}/include
+libdir=`${prefix}/lib
+
+Name: libunibreak
+Description: Line breaking library for Unicode text
+Version: 6.1
+Libs: -L`${libdir} -lunibreak
+Cflags: -I`${includedir}
+"@
+    [System.IO.File]::WriteAllText((Join-Path $ubProj 'libunibreak.pc'), $pc,
+                                   [System.Text.ASCIIEncoding]::new())
+
+    $lines.Add("`"$cmake`" -S `"$ubProj`" -B `"$build\libunibreak`" -G Ninja $ubFlags")
+    $lines.Add($nul)
+    $lines.Add("`"$cmake`" --build `"$build\libunibreak`" --target install")
+    $lines.Add($nul)
+} else { Write-Host '跳过 libunibreak（已构建）' }
+
 # ---- libass（meson, DLL）----
 if (-not (Test-Built 'ass')) {
     $lines.Add("cd /d `"$src\libass-0.17.3`"")
     $lines.Add("meson setup `"$build\libass`" . --buildtype=release --default-library=shared " +
                "-Dfontconfig=disabled -Ddirectwrite=enabled -Dasm=disabled -Dtest=false " +
-               "-Dprofile=false -Dc_args=/utf-8 $prefix")
+               "-Dprofile=false -Dlibunibreak=enabled -Dc_args=/utf-8 $prefix")
     $lines.Add($nul)
     $lines.Add("meson compile -C `"$build\libass`"")
     $lines.Add($nul)

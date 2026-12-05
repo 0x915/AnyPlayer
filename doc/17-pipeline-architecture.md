@@ -207,22 +207,36 @@ Qt 用 `QQuickRenderControl` 把 UI 渲染到一张 `VkImage`，我们的合成 
 
 | 层 | 由谁画 | 落点 |
 |---|---|---|
-| ① 视频 | libplacebo（缩放/色度/去色带/抖动/色调映射） | 渲染目标纹理 |
-| ② 字幕 | libass → RGBA8 位图 → `pl_overlay`（同一趟 `pl_render_image`） | 同上，`PL_OVERLAY_COORDS_DST_CROP` |
+| ① 视频 | libplacebo（缩放/色度/去色带/抖动/色调映射/色彩调整） | 渲染目标纹理 |
+| ② 字幕 | libass → RGBA8 位图 → `pl_overlay`（**视频渲染完之后的单独一趟**） | 同一张纹理，`PL_OVERLAY_COORDS_DST_CROP` |
 | ③ UI | Qt 场景图（进度条/控制栏/面板/预览） | 纹理之上 |
+
+**顺序是硬约束**：字幕必须在所有 VK 滤镜之后合成，否则视频的缩放/锐化/去色带/调色会把文字一起处理。
+实现上分成两趟 `pl_render_image`：
+
+1. 视频趟：`pl_render_image(image, target, params)` —— 所有滤镜只作用在这里，源帧**不带** overlays；
+2. 字幕趟：`pl_render_image(nullptr, target, overlayParams)` —— libplacebo 的"只画叠加层"路径
+   （`draw_empty_overlays`），`PL_CLEAR_SKIP` 不清屏，直接把字幕混到已有画面上。
+
+两趟用**两个 `pl_renderer` 实例**，避免参数集来回切换导致缓存抖动。
+实测验证：把视频 `saturation` 调到 0（整帧变灰）后，视频区 108807 个灰像素 / 273 个彩色像素，
+而字幕仍是纯绿 + 纯橙（14484 / 13841 像素）——滤镜确实碰不到字幕。
 
 为什么字幕必须独立成层、且交给 libplacebo 合成：
 
-- **HDR 正确**：`pl_overlay.color = sRGB` + `pl_color_space` 映射，SDR 字幕在同一趟色彩管线里映射到 scRGB/PQ 目标，
+- **HDR 正确**：`pl_overlay.color = sRGB` + `pl_color_space` 映射，SDR 字幕在字幕趟里映射到 scRGB/PQ 目标，
   不会像"Qt 层叠加"那样需要额外的 SDR→HDR 分支；
 - **对齐免费**：叠加层坐标与视频输出矩形同源，任何宽高比下都不用在 UI 里复刻 letterbox 几何；
 - **跨平台零分叉**：Android/Linux 走同一份代码，不需要各平台各写一套字幕合成；
-- **可省重传**：只合成字幕实际占据的包围盒，`ass_render_frame` 的 `detect_change` 为 0 时直接复用。
+- **几乎零额外开销**：只合成字幕包围盒；libass 报 `detect_change == 0` 时直接复用上次位图，
+  纹理按内容版本号（`OverlayLayer.revision`）跳过重传。
 
 实现要点（踩过的坑）：
 
 - `ASS_Image.color` 是 **0xRRGGBBAA**（低字节是不透明度的反值）。按"低字节=R"解会把白色文字解成透明青色。
 - 叠加层 `pl_overlay.repr.bits` 必须显式给 `{8,8,0}`，否则 libplacebo 归一化时按 0 位深除法，颜色会算成垃圾。
+- **CJK 折行**要同时满足两件事：libass 编译时带 libunibreak，且运行时
+  `ass_track_set_feature(track, ASS_FEATURE_WRAP_UNICODE, 1)`；缺任一条，中文长句不会换行、直接横着溢出画面。
 - 事件由解码线程投递、libass 只在渲染线程使用，中间用一个命令队列（字体/轨道/事件/flush）串起来。
 - 内嵌字体来自容器：FFmpeg 把 mkv 的字体附件放在 `AVCodecParameter.extradata`（不作为数据包出现），
   取出后 `ass_add_font` 注册；Windows 的系统字体由 libass 的 DirectWrite 提供者枚举，
@@ -230,17 +244,25 @@ Qt 用 `QQuickRenderControl` 把 UI 渲染到一张 `VkImage`，我们的合成 
 - 明文轨道（SRT/纯文本）由 `ass_script.cpp` 生成一份带用户样式的 V4+ 头部，再走同一条 ASS 渲染路径，
   所以"调字体/颜色/描边/位置"不会引入第二套渲染代码；ASS/SSA 轨道保持脚本自身样式（与 VSFilter 一致）。
 
-### 6.6 渲染分辨率与超采样
+### 6.6 两个独立的"倍数"，别再混为一谈
 
-渲染目标 = **视频分辨率 × 倍数**（`video/renderScale`，1.0~3.0，`CPAP_RENDER_SCALE` 可临时覆盖）。
-1.0 时是原分辨率，Qt 只做贴图；2.0 时视频缩放与字幕都在双倍分辨率上完成，再由 Qt 缩小，
-字幕边缘和缩放痕迹都更干净（代价是 GPU 填充率）。
+| 旋钮 | 作用范围 | 默认 | 代价 |
+|---|---|---|---|
+| `subtitles/renderScale`（`CPAP_SUBTITLE_SCALE`） | **只放大 libass 的画布**：字幕按 N 倍光栅化，再由 GPU 缩小叠进字幕矩形 | 2.0 | 只有字幕包围盒的像素（约 0.19 MP × 4），实测 0.78 s → 1.05 s（每 4 s 播放） |
+| `video/renderScale`（`CPAP_RENDER_SCALE`） | **整帧**渲染目标 = 视频分辨率 × N，视频缩放/色调映射/去色带都在这个尺寸上跑 | 1.0 | 整帧像素 ×4，实测 2.06 s → 3.81 s（每 4 s 播放） |
 
-这条路径有一个硬约束（实测）：**渲染目标的尺寸不能跟着窗口大小变**。
-窗口缩放时重建 Qt 的 `QRhiTexture`（连同 `pl_d3d11_wrap` 与渲染器缓存）在 D3D11 上会导致
-访问违例——即使先 `pl_gpu_finish()` + `pl_renderer_flush_cache()` + 延迟一帧释放也一样。
-因此渲染目标的尺寸只由"视频分辨率 × 倍数"决定，与窗口无关；窗口缩放交给 Qt 的贴图变换。
+字幕超采样不需要视频跟着放大：`OverlayLayer` 把"位图像素尺寸"（`pixelWidth/Height`）和"显示矩形"
+（`width/height` + `x/y`）分开，`pl_overlay_part.src` 用前者、`dst` 用后者，采样缩小由 GPU 在字幕趟里完成。
+
+硬约束（实测）：**渲染目标的尺寸不能跟着窗口大小变**。窗口缩放时重建 Qt 的 `QRhiTexture`
+（连同 `pl_d3d11_wrap` 与渲染器缓存）在 D3D11 上会导致访问违例——即使先 `pl_gpu_finish()`
++ `pl_renderer_flush_cache()` + 延迟一帧释放也一样。因此渲染目标尺寸只由"视频分辨率 × 倍数"决定，
+与窗口无关；窗口缩放交给 Qt 的贴图变换。
 （要做到窗口缩放后仍按显示分辨率渲染，需要改用"自建交换链 + QQuickRenderControl"路线，见 §6.3 路线 B。）
+
+字幕超采样的收益与显示倍率有关：当视频纹理被 Qt **放大**到显示矩形时收益有限（实测边缘梯度 +0.7%，
+近白像素 +2.3%）；当整帧按 2x 渲染再被 Qt 缩小时收益明显（+10% / +25%），因为那等于"先放大再缩小"变成
+"大图缩小"。要拿到更强的抗锯齿，需要 §6.3 路线 B 让 libplacebo 自己做最后一步缩放。
 
 
 ## 7. 音频管线（C7）

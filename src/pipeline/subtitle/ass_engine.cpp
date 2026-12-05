@@ -173,6 +173,7 @@ bool AssEngine::loadHeader(const std::string& header, std::string* err)
     ass_process_codec_private(track_, header.data(), int(header.size()));
     eventCount_ = 0;
     applyFrameSize();
+    configureTrack();
     return true;
 }
 
@@ -200,7 +201,18 @@ bool AssEngine::loadScript(const std::string& script, std::string* err)
     }
     track_ = track;
     applyFrameSize();
+    configureTrack();
     return true;
+}
+
+void AssEngine::configureTrack()
+{
+    if (!track_)
+        return;
+    // CJK 没有空格，靠默认的"按空格断行"根本切不开：长句会横着溢出画面。
+    // 打开 Unicode 断行（libunibreak）才能按字符规则折行。
+    if (ass_track_set_feature(track_, ASS_FEATURE_WRAP_UNICODE, 1) != 0 && log_)
+        log_(2, "libass 不支持 Unicode 断行（未编译 libunibreak）");
 }
 
 void AssEngine::addEvent(const std::string& chunk, int64_t startMs, int64_t durationMs)
@@ -219,22 +231,35 @@ void AssEngine::flush()
     eventCount_ = 0;
 }
 
-bool AssEngine::render(int64_t nowMs, SubtitleBitmap* out, bool* changed)
+bool AssEngine::render(int64_t nowMs, const SubtitleBitmap** out, bool* changed)
 {
     if (!out)
         return false;
-    out->clear();
+    *out = &cached_;
     if (changed)
         *changed = false;
-    if (!renderer_ || !track_)
+    if (!renderer_ || !track_) {
+        cached_.clear();
+        cacheValid_ = false;
         return false;
+    }
 
     int detect = 0;
     ASS_Image* head = ass_render_frame(renderer_, track_, nowMs, &detect);
+    // 内容没变：直接复用上次合成结果（超采样位图有 4 倍像素，重合成很贵）。
+    if (detect == 0 && cacheValid_) {
+        if (changed)
+            *changed = false;
+        return true;
+    }
     if (changed)
-        *changed = detect != 0;
-    if (!head)
-        return true;   // 当前无字幕
+        *changed = true;
+    cacheValid_ = true;
+
+    if (!head) {
+        cached_.clear();   // 当前无字幕
+        return true;
+    }
 
     int x0 = std::numeric_limits<int>::max();
     int y0 = x0;
@@ -248,8 +273,10 @@ bool AssEngine::render(int64_t nowMs, SubtitleBitmap* out, bool* changed)
         x1 = std::max(x1, img->dst_x + img->w);
         y1 = std::max(y1, img->dst_y + img->h);
     }
-    if (x1 <= x0 || y1 <= y0)
+    if (x1 <= x0 || y1 <= y0) {
+        cached_.clear();
         return true;
+    }
 
     // 裁到显示区域，避免 libass 边界外的像素撑大纹理。
     if (frameWidth_ > 0 && frameHeight_ > 0) {
@@ -257,8 +284,10 @@ bool AssEngine::render(int64_t nowMs, SubtitleBitmap* out, bool* changed)
         y0 = std::max(y0, 0);
         x1 = std::min(x1, frameWidth_);
         y1 = std::min(y1, frameHeight_);
-        if (x1 <= x0 || y1 <= y0)
+        if (x1 <= x0 || y1 <= y0) {
+            cached_.clear();
             return true;
+        }
     }
 
     const int w = x1 - x0;
@@ -312,11 +341,12 @@ bool AssEngine::render(int64_t nowMs, SubtitleBitmap* out, bool* changed)
         }
     }
 
-    out->x = x0;
-    out->y = y0;
-    out->width = w;
-    out->height = h;
-    out->pixels = std::move(scratch_);
+    cached_.x = x0;
+    cached_.y = y0;
+    cached_.width = w;
+    cached_.height = h;
+    cached_.pixels = std::move(scratch_);
+    *out = &cached_;
     return true;
 }
 

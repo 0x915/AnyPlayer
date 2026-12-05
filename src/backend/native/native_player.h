@@ -89,6 +89,9 @@ public:
     void setRenderScale(double scale) { renderScale_ = scale; }
     Q_INVOKABLE double renderScale() const { return renderScale_; }
 
+    /// 字幕单独超采样倍数：只放大 libass 画布，视频渲染分辨率不变（默认 2.0）。
+    void setSubtitleRenderScale(double scale);
+
     /// 零拷贝模式：渲染结果直接作为纹理交给 Qt（需 setRenderWindow 提供窗口）。
     void enableZeroCopy(bool enabled) { zeroCopy_ = enabled; }
     /// 渲染窗口：用它的 D3D11 设备创建我们的 GPU 上下文与纹理（同一设备才能被采样）。
@@ -213,10 +216,11 @@ private:
 
     // 渲染线程独占（libass 与字幕位图）
     std::unique_ptr<pipeline::AssEngine> ass_;
-    pipeline::SubtitleBitmap subBitmap_;
     bool assFailed_ = false;
-    int subOverlayW_ = 0;
+    int subOverlayW_ = 0;      ///< libass 画布尺寸（= 显示尺寸 × 字幕倍数）
     int subOverlayH_ = 0;
+    uint64_t subRevision_ = 0; ///< 位图内容版本（未变则不重传纹理）
+    double subtitleScale_ = 2.0;  ///< 字幕单独超采样倍数（视频分辨率不跟着放大）
 
     // GUI 线程独占（GPU 设备与渲染器）
     std::unique_ptr<pipeline::VkContext> vk_;
@@ -259,6 +263,7 @@ private:
 } // namespace cpap::backend
 
 Q_DECLARE_METATYPE(QImage)
+
 
 
 

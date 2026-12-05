@@ -61,9 +61,10 @@ public:
     void setFrameSize(int width, int height);
     void setStorageSize(int width, int height);
 
-    /// 渲染 nowMs 时刻的字幕。empty() 为真表示这一帧没有字幕。
-    /// changed 只在 libass 报告画面变化时为真，调用方可以据此省掉重传。
-    bool render(int64_t nowMs, SubtitleBitmap* out, bool* changed);
+    /// 渲染 nowMs 时刻的字幕。*out 指向内部缓存（不要长期持有）：
+    /// libass 报告画面未变时直接返回上次结果，不重复合成。
+    /// changed 为真表示这一帧的位图内容与上一帧不同。
+    bool render(int64_t nowMs, const SubtitleBitmap** out, bool* changed);
 
     /// 兜底字体族（明文样式之外的 ASS 轨道缺字体时使用）。
     void setDefaultFontFamily(const std::string& family);
@@ -74,6 +75,7 @@ public:
 private:
     void applyFonts();
     void applyFrameSize();
+    void configureTrack();
 
     ass_library* library_ = nullptr;
     ass_renderer* renderer_ = nullptr;
@@ -93,6 +95,8 @@ private:
     int storageHeight_ = 0;
 
     std::vector<uint8_t> scratch_;
+    SubtitleBitmap cached_;      ///< 上一次合成结果（内容未变时复用）
+    bool cacheValid_ = false;
 };
 
 } // namespace cpap::pipeline

@@ -35,12 +35,26 @@ struct RenderTarget {
 /// 统一交给算法面合成，避免「平台各自画 UI」。
 struct OverlayLayer {
     enum class Kind { Text, Bitmap } kind = Kind::Bitmap;
+
+    /// 目标位置与显示尺寸（渲染目标的像素）。d 为 0 时回退到 pixelWidth/Height。
     int x = 0;
     int y = 0;
     int width = 0;
     int height = 0;
+
+    /// 位图实际像素尺寸。可以与 width/height 不同：字幕超采样时位图更大，
+    /// 由 GPU 在合成时采样缩小（视频不需要跟着放大）。
+    int pixelWidth = 0;
+    int pixelHeight = 0;
+
     const uint8_t* pixels = nullptr;  ///< RGBA8，kind == Bitmap
     int stride = 0;
+
+    /// 位图内容版本号。相同表示内容没变，渲染器可以复用上次上传的纹理。
+    uint64_t revision = 0;
+
+    int sourceWidth() const { return pixelWidth > 0 ? pixelWidth : width; }
+    int sourceHeight() const { return pixelHeight > 0 ? pixelHeight : height; }
 };
 
 class IVideoRenderer {

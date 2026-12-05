@@ -195,6 +195,10 @@ PlaceboRenderer::~PlaceboRenderer()
         pl_renderer_destroy(&renderer_);
         renderer_ = nullptr;
     }
+    if (overlayRenderer_) {
+        pl_renderer_destroy(&overlayRenderer_);
+        overlayRenderer_ = nullptr;
+    }
 }
 
 bool PlaceboRenderer::init(const RenderSettings& settings, const OutputSpec& out,
@@ -379,8 +383,10 @@ bool PlaceboRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays,
 
     for (size_t i = 0; i < overlays.size(); i++) {
         const OverlayLayer& layer = overlays[i];
-        if (layer.kind != OverlayLayer::Kind::Bitmap || !layer.pixels
-            || layer.width <= 0 || layer.height <= 0)
+        const int texW = layer.sourceWidth();
+        const int texH = layer.sourceHeight();
+        if (layer.kind != OverlayLayer::Kind::Bitmap || !layer.pixels || layer.width <= 0
+            || layer.height <= 0 || texW <= 0 || texH <= 0)
             continue;
 
         if (i >= 8) {
@@ -388,8 +394,8 @@ bool PlaceboRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays,
             return false;
         }
 
-        if (!overlayTex_[i] || overlayTex_[i]->params.w != layer.width
-            || overlayTex_[i]->params.h != layer.height) {
+        if (!overlayTex_[i] || overlayTex_[i]->params.w != texW
+            || overlayTex_[i]->params.h != texH) {
             if (overlayTex_[i])
                 pl_tex_destroy(gpu, &overlayTex_[i]);
             pl_fmt fmt = pl_find_fmt(gpu, PL_FMT_UNORM, 4, 8, 8,
@@ -399,29 +405,36 @@ bool PlaceboRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays,
                 return false;
             }
             pl_tex_params tp = {};
-            tp.w = layer.width;
-            tp.h = layer.height;
+            tp.w = texW;
+            tp.h = texH;
             tp.format = fmt;
             tp.sampleable = true;
             tp.host_writable = true;
             overlayTex_[i] = pl_tex_create(gpu, &tp);
+            overlayRevision_[i] = 0;   // 尺寸变了必须重传
         }
         if (!overlayTex_[i]) {
             *err = "创建叠加层纹理失败";
             return false;
         }
 
-        pl_tex_transfer_params xfer = {};
-        xfer.tex = overlayTex_[i];
-        xfer.row_pitch = size_t(layer.stride > 0 ? layer.stride : layer.width * 4);
-        xfer.ptr = const_cast<uint8_t*>(layer.pixels);
-        if (!pl_tex_upload(gpu, &xfer)) {
-            *err = "上传叠加层数据失败";
-            return false;
+        // 内容没变就不重传：字幕位图通常每秒只变几次，而超采样后位图有 4 倍像素。
+        const bool needUpload = overlayRevision_[i] != layer.revision || layer.revision == 0;
+        if (needUpload) {
+            pl_tex_transfer_params xfer = {};
+            xfer.tex = overlayTex_[i];
+            xfer.row_pitch = size_t(layer.stride > 0 ? layer.stride : texW * 4);
+            xfer.ptr = const_cast<uint8_t*>(layer.pixels);
+            if (!pl_tex_upload(gpu, &xfer)) {
+                *err = "上传叠加层数据失败";
+                return false;
+            }
+            overlayRevision_[i] = layer.revision;
         }
 
         pl_overlay_part part = {};
-        part.src = pl_rect2df{0, 0, float(layer.width), float(layer.height)};
+        // src 是位图像素（可能大于显示尺寸 → 由 GPU 采样缩小），dst 是显示矩形。
+        part.src = pl_rect2df{0, 0, float(texW), float(texH)};
         part.dst = pl_rect2df{float(layer.x), float(layer.y),
                               float(layer.x + layer.width), float(layer.y + layer.height)};
         overlayParts_.push_back(part);
@@ -597,20 +610,64 @@ bool PlaceboRenderer::render(const DecodedFrame& frame, void* imported,
     if (!uploadOverlays(overlays, err))
         return false;
 
-    // 渲染目标就是 Qt 那张纹理（尺寸 = 显示区域 × 超采样倍数）：
-    // 视频缩放与字幕合成都在这一趟里完成，Qt 只做 1:1 贴图。
     pl_frame dst = {};
     fillTargetFrame(&dst, nativeTex ? nativeTex : ownTex, space);
 
+    // ① 视频：VK 滤镜（缩放/色度/去色带/抖动/色调映射/锐化/抖动）只作用在这一步。
+    //    叠加层不挂在源帧上——否则 libplacebo 会把它们合成进「滤镜后的中间帧」，
+    //    视频调色/缩放参数就有机会影响字幕。
     pl_render_params params = buildParams();
-    // 叠加层挂在「源帧」上：libplacebo 会把它们合成到中间帧/缓存帧。
-    src.overlays = overlays_.empty() ? nullptr : overlays_.data();
-    src.num_overlays = int(overlays_.size());
-
+    src.overlays = nullptr;
+    src.num_overlays = 0;
     if (!pl_render_image(renderer_, &src, &dst, &params)) {
         err_ = "pl_render_image 失败";
         if (err)
             *err = err_;
+        return false;
+    }
+
+    // ② 字幕：绝对的最后一步。image=NULL 走 libplacebo 的「只画叠加层」路径，
+    //    直接混到已经渲染好的目标纹理上，视频滤镜不再参与。
+    if (!overlays_.empty()) {
+        if (!blendOverlays(dst, err))
+            return false;
+    }
+    return true;
+}
+
+bool PlaceboRenderer::blendOverlays(pl_frame& dst, std::string* err)
+{
+    if (!vk_)
+        return false;
+    // 叠加层单独一个渲染器实例：和主渲染器混用会让 libplacebo 的缓存来回失效。
+    if (!overlayRenderer_) {
+        overlayRenderer_ = pl_renderer_create(vk_->log(), vk_->gpu());
+        if (!overlayRenderer_) {
+            err_ = "创建叠加层渲染器失败";
+            return false;
+        }
+    }
+
+    dst.overlays = overlays_.data();
+    dst.num_overlays = int(overlays_.size());
+
+    pl_render_params params = pl_render_default_params;
+    // 目标里已经有视频了：绝不能清除，只做混合。
+    params.background = PL_CLEAR_SKIP;
+    params.border = PL_CLEAR_SKIP;
+    params.skip_target_clearing = true;
+    params.deband_params = nullptr;
+    params.dither_params = nullptr;
+    params.peak_detect_params = nullptr;
+    params.color_adjustment = nullptr;
+    params.sigmoid_params = nullptr;
+    params.upscaler = &pl_filter_bilinear;
+    params.downscaler = &pl_filter_bilinear;
+    params.plane_upscaler = &pl_filter_bilinear;
+    params.plane_downscaler = &pl_filter_bilinear;
+
+    if (!pl_render_image(overlayRenderer_, nullptr, &dst, &params)) {
+        err_ = "叠加层合成失败";
         return false;
     }
     return true;
@@ -740,6 +797,8 @@ void PlaceboRenderer::releasePlanes()
         if (tex)
             pl_tex_destroy(gpu, &tex);
     }
+    for (auto& rev : overlayRevision_)
+        rev = 0;
 }
 
 } // namespace cpap::pipeline

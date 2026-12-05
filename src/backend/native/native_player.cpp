@@ -81,6 +81,12 @@ NativePlayer::NativePlayer(QObject* parent) : QObject(parent)
         if (scale >= 1.0 && scale <= 3.0)
             renderScale_ = scale;
     }
+    // 字幕超采样倍数（只影响字幕画布）：CPAP_SUBTITLE_SCALE=2
+    if (qEnvironmentVariableIsSet("CPAP_SUBTITLE_SCALE")) {
+        const double scale = qEnvironmentVariable("CPAP_SUBTITLE_SCALE").toDouble();
+        if (scale >= 1.0 && scale <= 3.0)
+            subtitleScale_ = scale;
+    }
 }
 
 NativePlayer::~NativePlayer()
@@ -325,7 +331,6 @@ void NativePlayer::stopRendering()
     }
     renderer_.reset();
     ass_.reset();
-    subBitmap_.clear();
     subOverlayW_ = subOverlayH_ = 0;
 #if defined(Q_OS_WIN)
     if (d3d11Ctx_ && gpuContext_ == static_cast<pipeline::GpuContext*>(d3d11Ctx_.get()))
@@ -533,6 +538,17 @@ void NativePlayer::setSubtitleOption(std::string_view name, std::string_view val
         subtitleStyleDirty_ = true;
 }
 
+/// 字幕超采样倍数：只放大 libass 的光栅化画布，视频渲染目标尺寸不变。
+void NativePlayer::setSubtitleRenderScale(double scale)
+{
+    const double clamped = std::clamp(scale, 1.0, 3.0);
+    if (std::abs(clamped - subtitleScale_) < 0.001)
+        return;
+    subtitleScale_ = clamped;
+    subRevision_ = 0;   // 画布变化 → 重传
+    qInfo("[cpap] 字幕渲染倍数 = %.2fx（视频渲染分辨率不变）", subtitleScale_);
+}
+
 pipeline::SubtitleStyle NativePlayer::subtitleStyle() const
 {
     std::lock_guard<std::mutex> lock(subStyleMutex_);
@@ -610,7 +626,6 @@ void NativePlayer::drainSubtitleQueue()
             break;
         case SubCommand::Kind::Flush:
             ass_->flush();
-            subBitmap_.clear();
             break;
         }
     }
@@ -621,33 +636,46 @@ void NativePlayer::appendSubtitleOverlay(int64_t ptsMs,
 {
     if (!out || !ass_ || !subtitleVisible_.load())
         return;
-    // 显示尺寸 = 渲染目标尺寸（视频分辨率 × 超采样倍数），存储尺寸 = 视频像素。
-    // libass 据此把 PlayRes 坐标换算到这个分辨率，字幕因此不需要任何二次缩放。
+    // 显示尺寸 = 渲染目标尺寸；存储尺寸 = 视频像素（决定 PlayRes 的换算基准）。
     const int w = target_.width > 0 ? target_.width : videoWidth_;
     const int h = target_.height > 0 ? target_.height : videoHeight_;
     if (w <= 0 || h <= 0)
         return;
-    if (w != subOverlayW_ || h != subOverlayH_) {
+
+    // 字幕单独超采样：libass 在 (显示尺寸 × 倍数) 的画布上光栅化，
+    // 视频渲染目标保持原尺寸不变，最后由 GPU 把位图采样缩进字幕矩形。
+    const double scale = subtitleScale_ > 0.0 ? subtitleScale_ : 1.0;
+    const int sw = int(std::lround(w * scale));
+    const int sh = int(std::lround(h * scale));
+    if (sw != subOverlayW_ || sh != subOverlayH_) {
         ass_->setStorageSize(videoWidth_ > 0 ? videoWidth_ : w,
                              videoHeight_ > 0 ? videoHeight_ : h);
-        ass_->setFrameSize(w, h);
-        subOverlayW_ = w;
-        subOverlayH_ = h;
+        ass_->setFrameSize(sw, sh);
+        subOverlayW_ = sw;
+        subOverlayH_ = sh;
+        subRevision_ = 0;   // 画布变了，位图必须重传
     }
 
+    const pipeline::SubtitleBitmap* bmp = nullptr;
     bool changed = false;
-    ass_->render(ptsMs, &subBitmap_, &changed);
-    if (subBitmap_.empty())
+    ass_->render(ptsMs, &bmp, &changed);
+    if (!bmp || bmp->empty())
         return;
+    if (changed || subRevision_ == 0)
+        subRevision_++;
 
     pipeline::OverlayLayer layer;
     layer.kind = pipeline::OverlayLayer::Kind::Bitmap;
-    layer.x = subBitmap_.x;
-    layer.y = subBitmap_.y;
-    layer.width = subBitmap_.width;
-    layer.height = subBitmap_.height;
-    layer.stride = subBitmap_.width * 4;
-    layer.pixels = subBitmap_.pixels.data();
+    // 位图像素（可能大于显示尺寸）与显示矩形分开给：GPU 负责缩小。
+    layer.pixelWidth = bmp->width;
+    layer.pixelHeight = bmp->height;
+    layer.width = std::max(1, int(std::lround(bmp->width / scale)));
+    layer.height = std::max(1, int(std::lround(bmp->height / scale)));
+    layer.x = int(std::lround(bmp->x / scale));
+    layer.y = int(std::lround(bmp->y / scale));
+    layer.stride = bmp->width * 4;
+    layer.pixels = bmp->pixels.data();
+    layer.revision = subRevision_;
     out->push_back(layer);
 }
 
@@ -719,6 +747,11 @@ void NativePlayer::setVideoOption(std::string_view name, std::string_view value)
             return;
         renderScale_ = scale;
         qInfo("[cpap] 渲染分辨率倍数 = %.2fx", renderScale_);
+        return;
+    }
+
+    if (key == "subtitle-render-scale") {
+        setSubtitleRenderScale(num > 0.0 ? num : 1.0);
         return;
     }
 
@@ -1346,6 +1379,7 @@ void NativePlayer::renderPendingFrame()
 }
 
 } // namespace cpap::backend
+
 
 
 

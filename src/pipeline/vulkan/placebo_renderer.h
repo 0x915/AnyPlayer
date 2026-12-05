@@ -65,11 +65,14 @@ private:
     bool ensureTarget(int width, int height, OutputColorSpace space, std::string* err);
     bool uploadSource(const DecodedFrame& frame, pl_frame* src, std::string* err);
     bool uploadOverlays(const std::vector<OverlayLayer>& overlays, std::string* err);
+    /// 最后一趟：把叠加层混到已经渲染好的目标纹理上（不经过任何视频滤镜）。
+    bool blendOverlays(pl_frame& dst, std::string* err);
     pl_render_params buildParams() const;
     void releasePlanes();
 
     GpuContext* vk_ = nullptr;
     pl_renderer renderer_ = nullptr;
+    pl_renderer overlayRenderer_ = nullptr;   ///< 只做字幕合成，避免和主渲染器抢缓存
     RenderSettings settings_;
     OutputSpec output_;
     OutputColorSpace actualSpace_ = OutputColorSpace::SdrRec709;
@@ -81,6 +84,7 @@ private:
 
     pl_tex planeTex_[4] = {};
     pl_tex overlayTex_[8] = {};
+    uint64_t overlayRevision_[8] = {};   ///< 已上传的位图版本号（0 = 需要重传）
 
     // pl_overlay 只保存指针，生命周期必须覆盖 pl_render_image 调用。
     mutable std::vector<pl_overlay> overlays_;
