@@ -431,6 +431,15 @@ bool NativePlayer::ensureRenderer(std::string* err)
     if (zeroCopy_) {
         if (!renderWindow_ || !renderWindow_->rhi())
             return false;  // 场景图还没就绪，下个 tick 再试
+        // 只有 D3D11 后端才有 ID3D11Device；其他后端必须回落，否则会误解释句柄。
+        const QByteArray backend = renderWindow_->rhi()->backendName();
+        if (backend != QByteArrayLiteral("D3D11")) {
+            qWarning("[cpap] 场景图后端是 %s，零拷贝仅支持 D3D11，回落回读路径",
+                     backend.constData());
+            zeroCopy_ = false;
+            emit zeroCopyUnavailable();
+            return startRendering(err);
+        }
         auto* handles = static_cast<QRhiD3D11NativeHandles*>(
             const_cast<QRhiNativeHandles*>(renderWindow_->rhi()->nativeHandles()));
         if (!handles || !handles->dev) {
