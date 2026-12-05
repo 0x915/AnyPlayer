@@ -1,6 +1,6 @@
 # 17 · 管线架构（NativePipeline：FFmpeg + libplacebo/Vulkan）
 
-> 目标分支：`agent-ffmpeg`（`agent` 分支保留完整的 libmpv 实现作为参照与兼容后端）
+> 目标分支：`agent-ffmpeg`（`agent` 分支保留了完整的 libmpv 实现作为历史参照；本分支已**彻底移除** libmpv 后端与依赖）
 >
 > 一句话：**算法面唯一（libplacebo on Vulkan），解码面可换（FFmpeg hwaccel），呈现面分两条路（场景纹理 / 原生交换链），UI 永远是一套。**
 
@@ -51,8 +51,7 @@ mpv 本身是个跨平台缝合怪，它的分层方式正是我们需要的形�
                 │ IPlayerBackend（可替换引擎）
 ┌───────────────┴──────────────────────────────────────────────┐
 │ IPlayerBackend 实现                                           │
-│  ├ NativePipeline（本分支目标）：FFmpeg + libplacebo/Vulkan    │
-│  └ MpvBackend（agent 分支已有）：libmpv vo=gpu-next            │
+│  └ NativePipeline（当前唯一后端）：FFmpeg + libplacebo/Vulkan  │
 └───────────────▲──────────────────────────────────────────────┘
                 │ pipeline 契约（src/pipeline/include/cpap/pipeline）
 ┌───────────────┴──────────────────────────────────────────────┐
@@ -93,7 +92,6 @@ src/
 │     ├─ android/                   # AHardwareBuffer→VkImage 垫片、AAudio sink
 │     └─ linux/                     # dmabuf→VkImage 垫片、PipeWire sink
 ├─ player/                          # 语义层（不变）
-├─ backend/mpv/                     # 兼容后端（agent 分支已有，后续保持可用）
 ├─ input/                           # 归一化输入（不变）
 ├─ ui/                              # QML（不变）
 └─ platform/                        # 窗口外壳/DWM/工作区（已有）
@@ -309,13 +307,11 @@ FFmpeg 解码 → 重采样（swresample，仅非直通） → IAudioSink → �
 | Qt 6.8 | UI / 输入 / 窗口 | LGPL-3 | 动态库 |
 | libass | 字幕（可选） | ISC | 动态库 |
 | SDL3 | 输入（已有） | Zlib | 动态库 |
-| libmpv | 兼容后端（可选） | LGPL-2.1+ | 动态库 |
 
-CMake 选项（规划）：
+CMake 选项：
 
 ```cmake
 option(CPAP_PIPELINE_FFMPEG "FFmpeg + libplacebo/Vulkan 管线" ON)
-option(CPAP_BACKEND_MPV     "保留 libmpv 兼容后端"        ON)
 option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 ```
 
@@ -362,13 +358,13 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 
 | 阶段 | 内容 | 验收（必须同时满足 C1/C3） |
 |---|---|---|
-| **S0** | 契约落地（已完成：`src/pipeline/include/**`）、`VideoSurface` 按 caps 选择、预览浮层改穿透窗 | 现有 mpv 后端功能零回归；Windows + Android 都能跑 |
-| **S1** | `FFmpegDecoder` + `PlaceboVkRenderer`，Windows 静态帧（✅ 已完成） | 单帧截图与 mpv 输出目视一致；软解/硬解都能出图 |
+| **S0** | 契约落地（已完成：`src/pipeline/include/**`）、`VideoSurface` 按 caps 选择 | 现有功能零回归；Windows + Android 都能跑 |
+| **S1** | `FFmpegDecoder` + `PlaceboVkRenderer`，Windows 静态帧（✅ 已完成） | 单帧截图与参照输出目视一致；软解/硬解都能出图 |
 | **S2** | `FFmpegDecoder`+`PlaceboVkRenderer` 已接入现有 UI（`--backend native`，Windows SDR/HDR 可播）；`SceneTexture` 走「渲染→回读→QSGTexture」（1-2ms/帧），`VkImage`→`QRhiTexture` 零拷贝已验证可行待切换 | 浮层可叠在画面上 ✅；1080p60 待测 |
 | **S3** | ✅ 已完成（Windows）：Qt 用 D3D11 后端 + `QSG_RHI_HDR=scrgb` 建出 scRGB 交换链；libplacebo 输出 scRGB 线性 FP16（`PL_COLOR_TRC_SCRGB`），Qt 负责 UI 的 HDR 合成 | 实测峰值 4.898（≈1000nits / 203nits 白点）证明高光未被压到 SDR；显示器 HDR 关闭时自动回落 SDR tone map |
 | **S4** | Android：`AHardwareBuffer` 垫片 + AAudio | 手机/平板播放、触摸交互、旋转一致 |
 | **S5** | Linux：dmabuf 垫片 + PipeWire（SDR） | Wayland/X11 播放 |
-| **S6** | 多引擎切换（`CPAP_BACKEND_MPV`）与能力矩阵测试 | 两后端 UI 逐像素一致（offscreen 基线） |
+| **S6** | ✅ 已提前完成：libmpv 后端与其依赖已彻底移除，`NativePipeline` 成为唯一后端（`--backend` 参数保留但只接受 native） | UI 与既有交互零回归（`cpap_scope_tests` 基线） |
 
 ## 12. 风险与验证
 
@@ -383,7 +379,7 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 
 验证基线：
 1. `QSG_RHI_BACKEND=vulkan` + `QSG_RHI_HDR=hdr10` 日志确认交换链类型；
-2. 同一帧在 mpv 后端与 NativePipeline 下的截图 PSNR/ΔE 对比（允许小于阈值）；
+2. 同一帧在 SDR/HDR 两条输出路径下的截图 PSNR/ΔE 对比（允许小于阈值）；
 3. `null` 后端 + offscreen 截图基线（`cpap_scope_tests` 基建扩展）；
 4. 播放 4K60 HDR10 / 1080p24 SDR / 多声道直通三组素材的回归脚本。
 

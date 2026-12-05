@@ -1,17 +1,13 @@
 import QtQuick
 
-// 唯一按「后端能力」选择视频实现的槽位（doc/17 §6.3）。
-// 几何恒定，能力差异只影响浮层载体，不影响布局与交互。
+// 视频层槽位（doc/17 §6.3）：NativePipeline 是唯一后端，
+// 视频渲染进 Qt 场景纹理，浮层（进度条/控制栏/预览）都是普通 QML 项叠在上面。
 Item {
     id: root
 
     Loader {
         anchors.fill: parent
         active: app.videoAvailable
-        source: app.nativePipeline
-                ? Qt.resolvedUrl("VideoSurfaceTexture.qml")
-                : (app.player.videoNativeSurface
-                   ? Qt.resolvedUrl("VideoSurfaceNative.qml")
-                   : Qt.resolvedUrl("VideoSurfaceFbo.qml"))
+        source: Qt.resolvedUrl("VideoSurfaceTexture.qml")
     }
 }

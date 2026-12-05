@@ -18,7 +18,6 @@
 namespace cpap {
 
 class InputRouter;
-class IVideoPresenter;
 
 class AppController : public QObject {
     Q_OBJECT
@@ -29,8 +28,6 @@ class AppController : public QObject {
     Q_PROPERTY(bool focusVisible READ focusVisible NOTIFY focusVisibleChanged)
     Q_PROPERTY(bool contextMenuOpen READ contextMenuOpen NOTIFY contextMenuOpenChanged)
     Q_PROPERTY(bool dialogOpen READ dialogOpen NOTIFY dialogOpenChanged)
-    Q_PROPERTY(bool nativeSurfaceMode READ nativeSurfaceMode WRITE setNativeSurfaceMode
-               NOTIFY nativeSurfaceModeChanged)
     Q_PROPERTY(bool hasTouch READ hasTouch NOTIFY deviceProfileChanged)
     Q_PROPERTY(bool hasPointer READ hasPointer NOTIFY deviceProfileChanged)
     Q_PROPERTY(bool hasGamepad READ hasGamepad NOTIFY deviceProfileChanged)
@@ -54,7 +51,6 @@ class AppController : public QObject {
     Q_PROPERTY(bool embeddedUi READ embeddedUi NOTIFY uiModeChanged)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
     Q_PROPERTY(bool videoAvailable READ videoAvailable CONSTANT)
-    Q_PROPERTY(QObject* videoSource READ videoSource NOTIFY videoSourceChanged)
     Q_PROPERTY(cpap::SettingsStore* settings READ settings CONSTANT)
 
 public:
@@ -67,8 +63,6 @@ public:
     bool focusVisible() const { return focusVisible_; }
     bool contextMenuOpen() const { return contextMenuOpen_; }
     bool dialogOpen() const { return dialogOpen_; }
-    bool nativeSurfaceMode() const { return nativeSurfaceMode_; }
-    void setNativeSurfaceMode(bool enabled);
     bool hasTouch() const;
     bool hasPointer() const;
     bool hasGamepad() const;
@@ -96,14 +90,9 @@ public:
     bool embeddedUi() const;
     QString backendName() const;
     bool videoAvailable() const { return videoAvailable_; }
-    QObject* videoSource() const { return videoSource_; }
     SettingsStore* settings() const { return settings_; }
 
-    void setVideoPresenter(IVideoPresenter* presenter);
-    void setVideoSource(QObject* source);
-    /// 原生管线没有 IVideoPresenter：视频层由场景纹理承载，仍然可用。
-    /// 注意不能直接覆写 videoAvailable_：main 里先 setVideoPresenter 再 setNativePipeline，
-    /// mpv 后端会被这一句打成"不可用"，视频层永不创建（表现为打开文件卡在"打开中"）。
+    /// 是否使用 NativePipeline（现在它是唯一后端）。
     void setNativePipeline(bool enabled);
 
 public slots:
@@ -132,8 +121,8 @@ public slots:
 
     /// 每个窗口一个纯视觉远程光标模型；QML 通过 window 对象获取。
     Q_INVOKABLE QObject* remoteCursorFor(QObject* window);
-    /// 原生视频平面尺寸（物理像素），窗口/旋转变化时调用。
-    Q_INVOKABLE void updateNativeSurfaceSize(int width, int height);
+    /// 视频平面尺寸（物理像素），窗口/旋转变化时调用。
+    Q_INVOKABLE void updateVideoSurfaceSize(int width, int height);
 
     /// 应用字幕字号/可见性（设置对话框调用）
     Q_INVOKABLE void applySubtitleStyle(const QVariantMap& style, bool visible);
@@ -161,7 +150,6 @@ signals:
     void focusVisibleChanged();
     void contextMenuOpenChanged();
     void dialogOpenChanged();
-    void nativeSurfaceModeChanged();
     void gpuZeroCopyChanged();
     void deviceProfileChanged();
     void toastChanged();
@@ -170,7 +158,6 @@ signals:
     void openFileRequested();
     void openUrlRequested();
     void optionsRequested(int page);
-    void videoSourceChanged();
     void userActivity();
     void statusBarVisibleChanged();
     void autohideMsChanged();
@@ -191,7 +178,6 @@ private:
 
     PlayerService* player_ = nullptr;
     InputRouter* router_ = nullptr;
-    IVideoPresenter* presenter_ = nullptr;
     SettingsStore* settings_ = nullptr;
     QString currentUrl_;
     int64_t pendingResumeMs_ = 0;
@@ -206,14 +192,11 @@ private:
     bool focusVisible_ = false;
     bool contextMenuOpen_ = false;
     bool dialogOpen_ = false;
-    bool nativeSurfaceMode_ = false;
     int contentHandle_ = -1;
     QString toast_;
     bool videoAvailable_ = false;
     bool nativePipeline_ = false;
     bool gpuZeroCopy_ = false;
-    QObject* videoSource_ = nullptr;
 };
 
 } // namespace cpap
-

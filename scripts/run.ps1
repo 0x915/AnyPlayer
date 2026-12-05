@@ -26,7 +26,7 @@ param(
     # Force the Vulkan render API for this session.
     [switch]$Vulkan,
 
-    # Run in the current console (shows qDebug/mpv logs) instead of detaching.
+    # Run in the current console (shows qDebug logs) instead of detaching.
     [switch]$Console,
 
     [Parameter(ValueFromRemainingArguments = $true)]
@@ -158,9 +158,12 @@ if ($qtRoot) {
     Write-Host '  qt  : (not found - relying on DLLs deployed next to the exe)'
 }
 
-# mpv runtime may live in third_party instead of next to the exe.
-$mpvDir = Join-Path $root 'third_party\mpv'
-if (Test-Path (Join-Path $mpvDir 'mpv-2.dll')) { $paths += $mpvDir }
+# Native pipeline runtime (FFmpeg / libplacebo / libass) may live in third_party\deps.
+foreach ($sub in @('third_party\deps\ffmpeg\bin', 'third_party\deps\libplacebo\bin',
+                   'third_party\deps\subtitle\bin')) {
+    $d = Join-Path $root $sub
+    if (Test-Path $d) { $paths += $d }
+}
 
 # Platform plugin: prefer the deployed folder, then the Qt installation.
 $deployedPlatforms = Join-Path $pick.Dir 'platforms'

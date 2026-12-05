@@ -154,7 +154,6 @@ cpap_set_warnings(cpap_input_qt)
 add_library(cpap_player STATIC
     player/src/player_service.cpp
     player/include/cpap/player/player_service.h
-    player/include/cpap/player/video_presenter.h
 )
 target_link_libraries(cpap_player PUBLIC cpap_core cpap_pipeline_contract Qt6::Core Qt6::Gui Qt6::Quick)
 target_include_directories(cpap_player PUBLIC player/include)
@@ -188,79 +187,10 @@ endif()
 add_library(cpap_backend_null STATIC
     backend/null/src/null_player.cpp
     backend/null/include/cpap/backend/null/null_player.h
-    backend/null/include/cpap/backend/null/null_video_presenter.h
 )
 target_include_directories(cpap_backend_null PUBLIC backend/null/include)
 target_link_libraries(cpap_backend_null PUBLIC cpap_core cpap_player Qt6::Core)
 cpap_set_warnings(cpap_backend_null)
-
-# ---- backend: libmpv（可选） ----
-set(CPAP_MPV_ENABLED OFF)
-
-if (CPAP_WITH_MPV)
-    # Android 交叉编译时 Qt 工具链把 find_library 限制在 sysroot 内，
-    # HINTS 里的第三方库不会被搜到；这里直接指定预编译目录。
-    if (ANDROID)
-        set(_cpap_mpv_root "${CMAKE_SOURCE_DIR}/third_party/mpv/android")
-        # Qt 的 ANDROID_ABI 是 arm64-v8a；目录命名用 arm64_v8a
-        set(_cpap_mpv_abi "${ANDROID_ABI}")
-        string(REPLACE "-" "_" _cpap_mpv_abi "${_cpap_mpv_abi}")
-        if (EXISTS "${_cpap_mpv_root}/include/mpv/client.h"
-            AND EXISTS "${_cpap_mpv_root}/${_cpap_mpv_abi}/lib/libmpv.so")
-            set(CPAP_MPV_INCLUDE_DIR "${_cpap_mpv_root}/include")
-            set(CPAP_MPV_LIBRARY "${_cpap_mpv_root}/${_cpap_mpv_abi}/lib/libmpv.so")
-        endif()
-    endif()
-
-    if (NOT CPAP_MPV_LIBRARY)
-        find_path(CPAP_MPV_INCLUDE_DIR
-            NAMES mpv/client.h
-            HINTS
-                "${CMAKE_SOURCE_DIR}/third_party/mpv/include"
-                "${CMAKE_SOURCE_DIR}/third_party/mpv"
-        )
-        find_library(CPAP_MPV_LIBRARY
-            NAMES mpv-2 mpv
-            HINTS
-                "${CMAKE_SOURCE_DIR}/third_party/mpv/lib"
-                "${CMAKE_SOURCE_DIR}/third_party/mpv"
-        )
-    endif()
-
-    if (CPAP_MPV_INCLUDE_DIR AND CPAP_MPV_LIBRARY)
-        set(CPAP_MPV_ENABLED ON)
-        add_library(cpap_backend_mpv STATIC
-            backend/mpv/src/mpv_player.cpp
-            backend/mpv/src/mpv_preview_thumbnailer.cpp
-            backend/mpv/src/mpv_video_item.cpp
-            backend/mpv/src/mpv_video_presenter.cpp
-            backend/mpv/include/cpap/backend/mpv/mpv_player.h
-            backend/mpv/include/cpap/backend/mpv/mpv_preview_thumbnailer.h
-            backend/mpv/include/cpap/backend/mpv/mpv_video_item.h
-            backend/mpv/include/cpap/backend/mpv/mpv_video_presenter.h
-        )
-        if (WIN32)
-            target_sources(cpap_backend_mpv PRIVATE
-                backend/mpv/src/mpv_native_video_item.cpp
-                backend/mpv/src/mpv_native_video_presenter.cpp
-                backend/mpv/include/cpap/backend/mpv/mpv_native_video_item.h
-                backend/mpv/include/cpap/backend/mpv/mpv_native_video_presenter.h
-            )
-        endif()
-        target_include_directories(cpap_backend_mpv PUBLIC
-            backend/mpv/include
-            ${CPAP_MPV_INCLUDE_DIR}
-        )
-        target_link_libraries(cpap_backend_mpv PUBLIC
-            cpap_core cpap_player Qt6::Core Qt6::Gui Qt6::Quick
-            ${CPAP_MPV_LIBRARY}
-        )
-        cpap_set_warnings(cpap_backend_mpv)
-        message(STATUS "libmpv found: ${CPAP_MPV_LIBRARY}")
-    else()
-        message(STATUS "libmpv not found — building with the null backend only")
-    endif()
-endif()
 
 # ---- 手柄：SDL3（可选，使用官方 prebuilt devel 包） ----
 set(CPAP_SDL3_ENABLED OFF)
@@ -320,10 +250,6 @@ if (ANDROID)
         platform/android_content_uri.h
         platform/android_file_picker.cpp
         platform/android_file_picker.h
-        platform/android_video_surface.cpp
-        platform/android_video_surface.h
-        platform/android_vulkan.cpp
-        platform/android_vulkan.h
     )
 endif()
 
@@ -348,21 +274,6 @@ if (ANDROID)
         QT_ANDROID_TARGET_SDK_VERSION 35
         QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_SOURCE_DIR}/android"
     )
-endif()
-
-if (CPAP_MPV_ENABLED)
-    target_link_libraries(cpap_app PRIVATE cpap_backend_mpv)
-    target_compile_definitions(cpap_app PRIVATE CPAP_WITH_MPV=1)
-    if (ANDROID)
-        # 预编译 libmpv 及其 FFmpeg 依赖；libplayer.so 是 mpv-android 的 JNI 包装，不需要
-        file(GLOB CPAP_MPV_RUNTIME_LIBS
-            "${CMAKE_SOURCE_DIR}/third_party/mpv/android/${_cpap_mpv_abi}/lib/*.so")
-        list(FILTER CPAP_MPV_RUNTIME_LIBS EXCLUDE REGEX "/libplayer\\.so$")
-        # 包含 mpv-android 自带的 libc++_shared.so：它由更新的 NDK 构建，
-        # 我们 NDK 26 的 libc++ 缺少 libmpv 需要的 __from_chars_floating_point 符号。
-        set_target_properties(cpap_app PROPERTIES
-            QT_ANDROID_EXTRA_LIBS "${CPAP_MPV_RUNTIME_LIBS}")
-    endif()
 endif()
 
 if (CPAP_PIPELINE_ENABLED)
@@ -419,8 +330,6 @@ qt_add_resources(cpap_app "qml"
         ui/qml/components/PreviewBubble.qml
         ui/qml/components/RemoteCursor.qml
         ui/qml/components/VideoSurface.qml
-        ui/qml/components/VideoSurfaceFbo.qml
-        ui/qml/components/VideoSurfaceNative.qml
         ui/qml/components/VideoSurfaceTexture.qml
         ui/qml/components/WindowControl.qml
         ui/qml/components/options/OptCheck.qml
@@ -460,18 +369,6 @@ else()
     set_target_properties(cpap_app PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 
-# 运行期把 mpv-2.dll 拷到输出目录
-if (CPAP_MPV_ENABLED)
-    get_filename_component(CPAP_MPV_BIN_DIR "${CPAP_MPV_LIBRARY}" DIRECTORY)
-    file(GLOB CPAP_MPV_DLLS "${CPAP_MPV_BIN_DIR}/mpv-2.dll" "${CPAP_MPV_BIN_DIR}/*.dll")
-    if (CPAP_MPV_DLLS)
-        add_custom_command(TARGET cpap_app POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CPAP_MPV_DLLS} $<TARGET_FILE_DIR:cpap_app>
-            COMMENT "Copying mpv runtime DLLs"
-        )
-    endif()
-endif()
-
 if (CPAP_SDL3_DLLS)
     add_custom_command(TARGET cpap_app POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CPAP_SDL3_DLLS} $<TARGET_FILE_DIR:cpap_app>
@@ -509,7 +406,7 @@ endif()
 #   bin/
 #   ├─ cpap_app.exe
 #   ├─ Qt6*.dll、platforms/、qml/ ...   （windeployqt 部署）
-#   ├─ mpv-2.dll                        （若启用）
+#   ├─ FFmpeg / libplacebo / libass 等管线运行库
 #   └─ SDL3.dll                         （若启用）
 # 新增依赖后重新构建即可，windeployqt 会重新部署该目录。
 option(CPAP_SYNC_DIST "Mirror the built app and its runtime into a release-layout dist folder" ON)
@@ -546,12 +443,6 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
             )
         endif()
 
-        if (CPAP_MPV_DLLS)
-            list(APPEND _cpap_dist_cmds
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CPAP_MPV_DLLS} "${_cpap_dist}/"
-            )
-        endif()
-
         if (CPAP_SDL3_DLLS)
             list(APPEND _cpap_dist_cmds
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CPAP_SDL3_DLLS} "${_cpap_dist}/"
@@ -575,6 +466,8 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
         )
     endif()
 endif()
+
+
 
 
 

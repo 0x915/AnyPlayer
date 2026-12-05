@@ -55,20 +55,18 @@ private:
     void collectRetired();
 
     QSize size_;          ///< 视频像素尺寸（决定 HDR 格式与宽高比）
-    QSize renderSize_;    ///< 呈现纹理的物理像素尺寸（= 本项在屏幕上的大小 × 超采样倍数）
+    QSize renderSize_;    ///< 呈现纹理的物理像素尺寸（= 视频尺寸 × 超采样倍数）
     qreal renderScale_ = 1.0;
     bool hdr_ = false;
     bool hdrDirty_ = false;
     bool formatKnown_ = false;
     bool dirty_ = false;
     QObject* player_ = nullptr;
+    /// 非持有：QRhiTexture 的所有权在创建后即转给 sgTexture_（createTextureFromRhiTexture），
+    /// 这里只留指针用于 create()/nativeTexture()。**绝不能自己 delete 它**（会双重释放）。
     QRhiTexture* rhiTexture_ = nullptr;
     QSGTexture* sgTexture_ = nullptr;
-    QRhiTexture* retiredRhi_ = nullptr;
     QSGTexture* retiredSg_ = nullptr;
 };
 
 } // namespace cpap::backend
-
-
-

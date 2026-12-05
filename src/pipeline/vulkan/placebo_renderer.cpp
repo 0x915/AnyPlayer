@@ -499,7 +499,7 @@ pl_render_params PlaceboRenderer::buildParams() const
     }
 
     adjustParams_ = pl_color_adjustment_neutral;
-    // UI 语义与 mpv 一致：整形参数 0 为中性，libplacebo 以 1.0 为中性。
+    // UI 语义：整形参数 0 为中性，libplacebo 以 1.0 为中性。
     adjustParams_.gamma = 1.0f + float(settings_.adjust.gamma);
     adjustParams_.contrast = 1.0f + float(settings_.adjust.contrast);
     adjustParams_.brightness = float(settings_.adjust.brightness);

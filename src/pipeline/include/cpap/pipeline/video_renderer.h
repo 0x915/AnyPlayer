@@ -2,7 +2,7 @@
 //
 // 管线契约 · 视频渲染器（唯一实现：libplacebo on Vulkan）
 //
-// 设计要点（对齐 mpv 的 vo_gpu/gpu_next 分层，但只保留一个后端）：
+// 设计要点：
 //   · 算法：全部在 libplacebo（缩放/色度/去色带/抖动/色调映射/HDR 元数据）
 //   · 设备：Vulkan（与 Qt 共享同一个 VkDevice，见 video_sink.h）
 //   · 平台：不出现任何平台 API；硬件帧通过 IFrameBridge 变成纹理

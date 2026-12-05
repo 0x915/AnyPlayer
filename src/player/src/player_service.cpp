@@ -34,7 +34,6 @@ void PlayerService::setVideoCaps(const pipeline::VideoCaps& caps) {
                          || caps.decoder != videoCaps_.decoder
                          || caps.renderer != videoCaps_.renderer
                          || caps.sceneTexture != videoCaps_.sceneTexture
-                         || caps.nativeSurface != videoCaps_.nativeSurface
                          || caps.hdrPassthrough != videoCaps_.hdrPassthrough
                          || caps.detail != videoCaps_.detail;
     videoCaps_ = caps;

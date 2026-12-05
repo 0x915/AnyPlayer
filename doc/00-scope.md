@@ -3,7 +3,7 @@
 ## 1. 产品定义
 
 cpAnyPlayer 是一个本地/网络视频播放器，目标平台 **Windows、Android、Linux**。
-产品的核心价值不是解码能力（那由 libmpv 提供），而是：
+产品的核心价值不是解码能力（那由 FFmpeg 提供），而是：
 
 > **同一套交互逻辑，在三个平台上给用户同样的操作手感。**
 
@@ -14,7 +14,7 @@ cpAnyPlayer 是一个本地/网络视频播放器，目标平台 **Windows、And
 | 类别 | 判据 | 归属 | 是否要求跨平台一致 |
 |---|---|---|---|
 | **交互面** | 用户会做动作（点/滑/按键/长按），且 UI 上有可供性 | Qt 6 / QML | **必须一致** |
-| **效果面** | 用户只能“接受结果”，无法操作 | libmpv + 平台后端 | 允许完全分叉 |
+| **效果面** | 用户只能“接受结果”，无法操作 | NativePipeline（FFmpeg + libplacebo）+ 平台垫片 | 允许完全分叉 |
 
 判定示例：
 
@@ -39,10 +39,10 @@ cpAnyPlayer 是一个本地/网络视频播放器，目标平台 **Windows、And
 | G5 | 鼠标、触摸、手柄三类输入都能操作全部功能 | 手动：触摸屏笔记本 + Xbox 手柄（手柄需 `-DCPAP_WITH_SDL3=ON`） |
 | G6 | 文本输入使用框架控件，中文 IME 正常 | 手动：按 04 文档 12 条清单 |
 | G7 | 拖放文件到窗口即播放 | 手动 |
-| G8 | 视频渲染路径可替换（原生窗口 / FBO） | 代码评审 + 实测 `nativeVideo` |
+| G8 | 视频渲染路径可替换（场景纹理 / 回读兜底） | 代码评审 + 实测 `nativeVideo` |
 | G9 | 业务代码零平台判断 | CI 脚本 grep 检查 |
-| G10 | 无 libmpv 时可运行（`NullPlayer` 演示后端） | CI 构建 + 启动冒烟 |
-| G11 | **HDR10 直通**（Windows 原生窗口） | 实测 `video-out-params` = `pq|bt.2020` |
+| G10 | 无解码器时可运行（`NullPlayer` 演示后端） | CI 构建 + 启动冒烟 |
+| G11 | **HDR10 直通**（Qt scRGB 交换链 + libplacebo 输出） | 实测 `outputHdr` = `pq|bt.2020` |
 | G12 | 画面滤镜（缩放/锐化/去色带/色调映射等） | 设置页与右键菜单可调 |
 | G13 | 右侧可扩展面板 | 侧栏可开关，容器可放内容 |
 
@@ -66,10 +66,10 @@ cpAnyPlayer 是一个本地/网络视频播放器，目标平台 **Windows、And
 |---|---|
 | **C1 框架锁定** | GUI 只能是 Qt 6.8 LTS + QML。选型论证见 [ADR-001](12-adr.md) |
 | **C2 无平台分支** | `src/core`、`src/input`、`src/player`、`src/ui` 中禁止平台判断；平台差异只允许存在于 `src/backend/**`、`src/input/sdl3`、`src/input/android`、`src/platform/**` |
-| **C3 视频平面可替换** | 所有视频输出必须经过 `IVideoPresenter`，禁止在 UI 里直接持有 mpv 句柄 |
+| **C3 视频平面可替换** | 所有视频输出必须经过管线契约（`IVideoSink` / `IVideoRenderer`），禁止在 UI 里直接持有解码器或 GPU 句柄 |
 | **C4 单一状态源** | UI 只读 `PlayerStatus`，只写 `PlayerCommand`；禁止双向绑定到后端 |
-| **C5 依赖最小化** | 第三方库仅：Qt 6、libmpv、SDL3（仅手柄）。每增加一个必须走 ADR |
-| **C6 许可合规** | Qt: LGPLv3（动态链接）；libmpv: LGPL-2.1+（`-Dgpl=false` 构建）；SDL3: zlib |
+| **C5 依赖最小化** | 第三方库仅：Qt 6、FFmpeg、libplacebo、libass（含字体/整形栈）、SDL3（仅手柄）。每增加一个必须走 ADR |
+| **C6 许可合规** | Qt: LGPLv3；FFmpeg/libplacebo: LGPL-2.1+（禁 GPL 组件，动态链接）；libass: ISC；SDL3: zlib |
 
 ## 6. 验收门槛（Definition of Done）
 

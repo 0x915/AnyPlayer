@@ -15,7 +15,7 @@ ApplicationWindow {
     height: 720
     minimumWidth: (app.windowChromeAvailable && !app.embeddedUi) ? 640 : 0
     minimumHeight: (app.windowChromeAvailable && !app.embeddedUi) ? 400 : 0
-    color: app.nativeSurfaceMode ? "transparent" : Mpc.bg
+    color: Mpc.bg
     flags: app.windowChromeAvailable ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
     title: ((app.player.hasMedia && app.player.title.length > 0
              && window.settingBool("ui/titleBarFileName", true))
@@ -147,16 +147,6 @@ ApplicationWindow {
         // 不调用 requestActivate()：选项窗口不应抢走主窗口的焦点
     }
 
-    // 原生视频平面：把窗口的物理像素尺寸同步给 mpv
-    function syncNativeSurfaceSize() {
-        if (!app.nativeSurfaceMode) return
-        const dpr = window.screen ? window.screen.devicePixelRatio : 1
-        app.updateNativeSurfaceSize(Math.round(window.width * dpr),
-                                    Math.round(window.height * dpr))
-    }
-
-    onWidthChanged: syncNativeSurfaceSize()
-    onHeightChanged: syncNativeSurfaceSize()
 
     onClosing: saveWindowGeometry()
 
@@ -270,7 +260,7 @@ ApplicationWindow {
 
                 Rectangle {
                     anchors.fill: parent
-                    color: app.nativeSurfaceMode ? "transparent" : Mpc.videoBg
+                    color: Mpc.videoBg
                 }
 
                 VideoSurface {
@@ -916,14 +906,14 @@ ApplicationWindow {
             Text {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: qsTr("交互面：Qt 6 / QML。效果面：libmpv（gpu-next）。\n渲染后端：%1").arg(app.backendName)
+                text: qsTr("交互面：Qt 6 / QML。效果面：FFmpeg + libplacebo（Vulkan）。\n渲染后端：%1").arg(app.backendName)
                 color: Mpc.textDim
                 font.pixelSize: Mpc.fontPx
             }
             Text {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
-                text: qsTr("许可：LGPL-2.1-or-later。Qt 以 LGPLv3 动态链接，libmpv 以 LGPL-2.1+ 动态链接。")
+                text: qsTr("许可：LGPL-2.1-or-later。Qt 以 LGPLv3、FFmpeg/libplacebo/libass 以 LGPL 动态链接。")
                 color: Mpc.textDim
                 font.pixelSize: Mpc.fontSmallPx
             }
@@ -1071,9 +1061,10 @@ ApplicationWindow {
             window.restoreWindowGeometry()
         else
             app.sidePanelVisible = false   // 手机首屏优先显示画面
-        window.syncNativeSurfaceSize()
         if (app.fullscreen)
             hideTimer.restart()
     }
 }
+
+
 

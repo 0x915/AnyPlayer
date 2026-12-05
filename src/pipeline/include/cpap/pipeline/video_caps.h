@@ -13,28 +13,23 @@
 
 namespace cpap::pipeline {
 
-/// 解码来源。跨平台可用的只有 FFmpeg 的 hwaccel 抽象与软件解码；
-/// mpv 作为「引擎自解码」的兼容后端存在。
+/// 解码来源。跨平台可用的只有 FFmpeg 的 hwaccel 抽象与软件解码。
 enum class DecoderKind {
     None = 0,
     FFmpegSw,      ///< FFmpeg 软件解码（兜底）
-    FFmpegHw,      ///< FFmpeg + AVHWDeviceContext（d3d11va / mediacodec / vaapi / vulkan）
-    EngineInternal ///< 引擎自己解码（libmpv）
+    FFmpegHw       ///< FFmpeg + AVHWDeviceContext（d3d11va / mediacodec / vaapi / vulkan）
 };
 
 /// 画面算法实现。刻意只有一个值：所有平台共用 libplacebo on Vulkan。
-/// 保留枚举是为了将来能表达「引擎自绘」而不改 UI 契约。
 enum class RendererKind {
     None = 0,
-    VulkanPlacebo, ///< 自研管线：libplacebo on Vulkan（唯一算法实现）
-    EngineInternal ///< 引擎自绘（mpv vo=gpu-next + gpu-api=vulkan）
+    VulkanPlacebo  ///< 自研管线：libplacebo on Vulkan（唯一算法实现）
 };
 
 /// 呈现方式。
 enum class SinkKind {
     None = 0,
     SceneTexture,  ///< 渲染结果作为 QML 场景图纹理 → UI 可自由叠加
-    NativeSurface, ///< 引擎/管线自建原生表面（HWND / ANativeWindow / wl_surface）
     Software       ///< CPU 帧 → QSGTexture（测试、截图、兜底）
 };
 
@@ -55,7 +50,6 @@ struct VideoCaps {
     SinkKind sink = SinkKind::None;
 
     bool sceneTexture = false;   ///< 可被 QML 场景图采样 → 浮层可在场景内叠加
-    bool nativeSurface = false;  ///< 只能自绘到原生表面 → 浮层需穿透窗
     bool software = false;
 
     bool hdrPassthrough = false; ///< 源 HDR 元数据可原样送到显示

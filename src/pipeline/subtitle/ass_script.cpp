@@ -69,7 +69,7 @@ std::string buildAssHeader(const SubtitleStyle& style)
     s += "ScaledBorderAndShadow: yes\n";
     // 不写 YCbCr Matrix：libass 会按经典 VSFilter 的 BT.601 色彩反算，把纯色（如绿色）
     // 偏成别的色相。我们自己在 GPU 里做色彩管理，不需要这层兼容性抖动。
-    // 与 mpv 一致：明文样式以 384x288 为基准，字号 55 相当于常见的三行字幕高度。
+    // 明文样式以 384x288 为基准，字号 55 相当于常见的三行字幕高度。
     s += "PlayResX: 384\n";
     s += "PlayResY: 288\n";
     s += "\n[V4+ Styles]\n";

@@ -4,7 +4,8 @@
 核心命题：**交互面必须一致，效果面允许分叉。**
 
 - 交互面（输入、文本、焦点、反馈）由 **Qt 6 / QML** 统一；
-- 效果面（解码、渲染、音频输出）由 **libmpv** 按平台独立适配；
+- 效果面（解码、渲染、音频输出）由自研 **NativePipeline**（FFmpeg + libplacebo/Vulkan）统一，
+  三平台共用同一套算法，平台差异只留在几十行的导入垫片里；
 - 业务代码不出现任何平台判断。
 
 设计文档见 [`doc/`](doc/README.md)，其中
@@ -14,15 +15,17 @@
 
 | 能力 | 状态 |
 |---|---|
-| 本地文件播放（libmpv gpu-next） | ✅ |
-| 硬解（D3D11VA） | ✅ 自动 |
+| 本地文件播放（FFmpeg 解码 + libplacebo/Vulkan 渲染） | ✅ |
+| 硬解（D3D11VA / MediaCodec / VAAPI） | ✅ 自动，失败回落软解 |
+| GPU 零拷贝（Windows：Qt 场景纹理由 D3D11 共享纹理承载） | ✅ |
 | **现代 MPC-HC 深色界面**（无菜单栏/状态栏、图标工具栏） | ✅ |
 | 无系统窗口外壳（自绘标题栏、拖动/缩放/最大化） | ✅ |
 | 高分屏（PerMonitorV2、125%–200% 分数缩放） | ✅ |
 | 右侧可扩展面板（播放列表容器） | ✅ |
 | 画面滤镜（上/下采样、锐化、去色带、色调映射…） | ✅ |
-| **HDR10 直通**（Windows 原生 D3D11 窗口） | ✅ 实测 `pq\|bt.2020` |
-| **Vulkan 渲染后端**（Windows `winvk`） | ✅ HDR10 直通 + `nvdec` 已验证 |
+| **HDR10 直通**（`QSG_RHI_HDR=scrgb`，libplacebo 输出 PQ/BT.2020） | ✅ 实测 `pq\|bt.2020` |
+| **字幕**（libass：完整 ASS 样式/动画、内嵌字体、明文样式可调） | ✅ 独立叠加层，在 VK 滤镜之后合成 |
+| 字幕超采样（`subtitles/renderScale`，默认 2×） | ✅ |
 | 播放/暂停/进度/音量/静音/倍速 | ✅ |
 | 记忆每个文件的播放位置 | ✅ |
 | 键盘快捷键 + ActionMap + 上下文栈 | ✅ |
@@ -31,13 +34,13 @@
 | 手柄（SDL3） | ✅ 可选编译（`-WithSDL3 $true`，已验证） |
 | 文本输入（IME） | ✅ 使用 Qt 控件 |
 | 拖放文件播放 | ✅ |
-| 无 libmpv 时启动（Null 后端） | ✅ |
-| Android APK（libmpv + GLES 输出） | ✅ 已在 x86_64 虚拟机验证真实播放 |
+| 无可用解码器时启动（Null 后端） | ✅ |
+| Android APK（NativePipeline 代码路径已就绪） | ⏳ 待真机验证 |
 
 ## 快速开始
 
 ```powershell
-# 1. 安装依赖（Qt 6.8.3 + libmpv dev）
+# 1. 安装依赖（Qt 6.8.3 + FFmpeg/libplacebo + libass 全套）
 pwsh .\scripts\bootstrap.ps1
 
 # 需要手柄时（SDL3）
@@ -55,9 +58,6 @@ $env:PATH = "D:\Tools\Qt\6.8.3\msvc2022_64\bin;" + $env:PATH
 
 # 或直接打开一个文件（冒烟测试）
 .\build\cpap_app.exe .\samples\sample.mp4
-
-# Vulkan 后端（默认 D3D11；HDR10 直通同样可用）
-.\build\cpap_app.exe --vk .\samples\hdr10.mp4
 ```
 
 ### Android（无需 Android Studio）
@@ -74,8 +74,8 @@ adb connect <VM_IP>:<PORT>
 pwsh .\scripts\build-android.ps1 -Abi x86_64 -Install
 ```
 
-详见 [doc/16-android.md](doc/16-android.md)。Android 使用 libmpv + GLES FBO 输出真实画面；
-HDR 与零拷贝硬解仍待真机适配。
+详见 [doc/16-android.md](doc/16-android.md)。Android 走与 Windows 相同的 NativePipeline
+（FFmpeg 解码 + libplacebo/Vulkan 渲染，结果作为场景纹理交给 Qt）；真机适配与验证仍在进行。
 
 也可以手动：
 
@@ -163,8 +163,9 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:7099/v1/control/unlock `
 ```
 src/core      纯 C++ 契约（无 Qt）
 src/input     归一化输入、ActionMap、上下文栈、手势
-src/player    PlayerService（Qt 门面）、IVideoPresenter
-src/backend   null（演示）/ mpv（FBO 回退 + Windows 原生 HDR 窗口）
+src/player    PlayerService（Qt 门面）
+src/pipeline  管线契约 + FFmpeg 解码 + libplacebo/Vulkan 渲染 + libass 字幕 + 平台垫片
+src/backend   native（唯一后端）/ null（演示兜底）
 src/app       入口与 AppController
 src/ui/qml    QML 界面（唯一的 UI 层）
 doc/          设计文档
@@ -175,4 +176,5 @@ scripts/      依赖安装、构建、平台判断检查
 ## 许可
 
 LGPL-2.1-or-later。第三方组件：
-Qt 6（LGPLv3，动态链接）、libmpv（LGPL-2.1+，动态链接）、SDL3（zlib，可选）。
+Qt 6（LGPLv3，动态链接）、FFmpeg（LGPL-2.1+，动态链接）、libplacebo（LGPL-2.1+，动态链接）、
+libass（ISC）、FreeType（FTL）、HarfBuzz（MIT）、FriBidi（LGPL-2.1+）、SDL3（zlib，可选）。

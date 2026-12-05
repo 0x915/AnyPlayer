@@ -34,7 +34,7 @@ struct SubtitleStreamInfo {
 /// ASS/SSA 轨道完全按脚本自身样式渲染，这里的值只用于脚本没有的信息（缺字体时兜底）。
 struct SubtitleStyle {
     std::string fontFamily = "sans-serif";
-    int fontSize = 55;               ///< 以 384x288 的 PlayRes 为基准（与 mpv 的 sub-font-size 同量级）
+    int fontSize = 55;               ///< 以 384x288 的 PlayRes 为基准（与 MPC-HC 默认字号同量级）
     /// RGB（0xRRGGBB）
     int primaryColor = 0xFFFFFF;
     int outlineColor = 0x000000;

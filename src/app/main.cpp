@@ -3,7 +3,6 @@
 #include "platform_capabilities.h"
 
 #include "cpap/backend/null/null_player.h"
-#include "cpap/backend/null/null_video_presenter.h"
 #include "cpap/core/log.h"
 #include "cpap/input/input_router.h"
 #include "cpap/input/input_scope.h"
@@ -21,24 +20,12 @@
 #endif
 #endif
 
-#ifdef CPAP_WITH_MPV
-#include "cpap/backend/mpv/mpv_player.h"
-#include "cpap/backend/mpv/mpv_preview_thumbnailer.h"
-#include "cpap/backend/mpv/mpv_video_item.h"
-#include "cpap/backend/mpv/mpv_video_presenter.h"
-#ifdef Q_OS_WIN
-#include "cpap/backend/mpv/mpv_native_video_item.h"
-#include "cpap/backend/mpv/mpv_native_video_presenter.h"
-#endif
-#endif
-
 #ifdef CPAP_WITH_SDL3
 #include "cpap/input/sdl3/sdl3_gamepad_source.h"
 #endif
 
 #ifdef Q_OS_ANDROID
 #include "android_jni.h"
-#include "android_video_surface.h"
 #include "android_vulkan.h"
 #endif
 
@@ -138,29 +125,21 @@ int main(int argc, char** argv) {
     // FFmpeg（MediaCodec/audiotrack）需要 JavaVM
     cpap::registerAndroidJvm();
 #endif
-    // 后端选择必须在创建窗口之前确定：mpv 只支持 OpenGL，
-    // 而 NativePipeline 的 HDR 叠加需要 Qt 用 D3D11（Qt 6.8 的 HDR 交换链只在该后端实现）。
-    bool wantNativeBackend = false;
+    // 渲染后端固定为 NativePipeline：libplacebo 渲染视频，Qt 场景图负责合成 UI。
+    // HDR 交给 Qt 的 HDR 交换链（D3D11 后端，Qt 6.8 唯一支持的实现），
+    // 因此必须在任何窗口创建之前设置。
     {
         const QStringList earlyArgs = QCoreApplication::arguments();
         const int idx = earlyArgs.indexOf(QStringLiteral("--backend"));
-        wantNativeBackend =
-            earlyArgs.contains(QStringLiteral("--native"))
-            || (idx >= 0 && idx + 1 < earlyArgs.size()
-                && earlyArgs.at(idx + 1).compare(QStringLiteral("native"),
-                                                 Qt::CaseInsensitive) == 0);
+        if (idx >= 0 && idx + 1 < earlyArgs.size()
+            && earlyArgs.at(idx + 1).compare(QStringLiteral("native"), Qt::CaseInsensitive) != 0) {
+            qWarning() << "[cpap] 已移除 libmpv 后端，忽略 --backend"
+                       << earlyArgs.at(idx + 1);
+        }
     }
-
-    if (wantNativeBackend) {
-        // 视频由 libplacebo 渲染，Qt 场景图负责合成 UI；
-        // HDR 交给 Qt 的 HDR 交换链（D3D11 后端，Qt 6.8 唯一支持的实现）。
-        qputenv("QSG_RHI_BACKEND", "d3d11");
-        if (!qEnvironmentVariableIsSet("QSG_RHI_HDR") && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"))
-            qputenv("QSG_RHI_HDR", "scrgb");
-    } else {
-        // mpv render API 只支持 OpenGL：必须在任何窗口创建前设置。
-        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
-    }
+    qputenv("QSG_RHI_BACKEND", "d3d11");
+    if (!qEnvironmentVariableIsSet("QSG_RHI_HDR") && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"))
+        qputenv("QSG_RHI_HDR", "scrgb");
 #ifdef Q_OS_ANDROID
     // 原生视频平面：Qt 表面需要 alpha，才能让下方的视频透出来。
     QQuickWindow::setDefaultAlphaBuffer(true);
@@ -170,171 +149,59 @@ int main(int argc, char** argv) {
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     // 渲染 API 设置（重启生效）：auto / vulkan / d3d11。
-    // 必须在创建 mpv 后端之前写入环境变量；命令行 --vk/--gpu 可覆盖。
-    {
-        QSettings startupSettings;
-        const QString gpuApi = startupSettings.value(QStringLiteral("video/gpuApi"),
-                                                     QStringLiteral("auto")).toString().toLower();
-        if (gpuApi == QLatin1String("vulkan"))
-            qputenv("CPAP_MPV_GPU", "vulkan");
-        else if (gpuApi == QLatin1String("d3d11"))
-            qputenv("CPAP_MPV_GPU", "d3d11");
-    }
-
+    // 命令行 --vk / --gpu 可覆盖（仅影响需要选择物理设备的平台路径）。
     auto* playerService = new cpap::PlayerService(&app);
 
-    // 效果面后端选择：--vk / --gpu vulkan|d3d11（默认 D3D11）
-    {
-        const QStringList early = QCoreApplication::arguments();
-        if (early.contains(QStringLiteral("--vk")))
-            qputenv("CPAP_MPV_GPU", "vulkan");
-        const int gpuIndex = early.indexOf(QStringLiteral("--gpu"));
-        if (gpuIndex >= 0 && gpuIndex + 1 < early.size())
-            qputenv("CPAP_MPV_GPU", early.at(gpuIndex + 1).toUtf8());
-    }
-
-    std::unique_ptr<cpap::IVideoPresenter> presenter;
-    QObject* videoSource = nullptr;
-    bool androidNativeSurface = false;
     bool useNativePipeline = false;
 
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
-    // --backend native / --native：使用 FFmpeg + libplacebo 自研管线。
+    // NativePipeline（FFmpeg + libplacebo/Vulkan）是唯一后端。
     cpap::backend::NativePlayer* nativePlayer = nullptr;
     bool gpuZeroCopyWanted = false;
     {
-        if (wantNativeBackend) {
-            auto native = std::make_unique<cpap::backend::NativePlayer>();
-            nativePlayer = native.get();
+        auto native = std::make_unique<cpap::backend::NativePlayer>();
+        nativePlayer = native.get();
 #if defined(Q_OS_WIN)
-            // QML 里两种视频层都会引用该类型，因此始终注册（即使当前走回读路径）。
-            qmlRegisterType<cpap::backend::D3d11VideoItem>("Cpap", 1, 0, "D3d11VideoItem");
-            // 零拷贝：播放器在首个渲染拍里取 Qt 的 D3D11 设备建 GPU 上下文，
-            // 渲染结果直接作为纹理给场景图采样（需显式开启 CPAP_GPU_ZEROCOPY=1）。
-            // 默认走零拷贝（视频像素全程留在 GPU）；CPAP_FORCE_READBACK=1 强制回读路径。
-            if (!qEnvironmentVariableIsSet("CPAP_FORCE_READBACK")) {
-                nativePlayer->enableZeroCopy(true);
-                gpuZeroCopyWanted = true;
-            }
-#endif
-            // HDR 直通：显示器在 HDR 模式时，视频以 scRGB 线性 FP16 进入 Qt 的 HDR 交换链。
-            // CPAP_FORCE_SDR=1 可强制走 SDR 路径（排查/录制用）。
-            nativePlayer->setHdrOutput(cpap::displayHdrActive()
-                                       && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"));
-            videoSource = nativePlayer;
-            playerService->setBackend(std::move(native), QStringLiteral("native-pipeline"));
-            qmlRegisterType<cpap::backend::VideoTextureItem>("Cpap", 1, 0, "VideoTextureItem");
-            useNativePipeline = true;
-
-            // 能力声明：场景纹理 + Vulkan 算法面（UI 只读）。
-            cpap::pipeline::VideoCaps caps;
-            caps.decoder = cpap::pipeline::DecoderKind::FFmpegHw;
-            caps.renderer = cpap::pipeline::RendererKind::VulkanPlacebo;
-            caps.sink = cpap::pipeline::SinkKind::SceneTexture;
-            caps.sceneTexture = true;
-            caps.playableOverlay = true;
-            caps.hdrToSdrToneMap = true;
-            caps.hdrPassthrough = cpap::displayHdrActive();
-            caps.scrgb = cpap::displayHdrActive();
-            caps.hdr10 = false;
-            caps.maxBitDepth = caps.hdrPassthrough ? 16 : 8;
-            caps.detail = caps.hdrPassthrough
-                ? QStringLiteral("ffmpeg-hw / vulkan+libplacebo / scRGB-FP16")
-                : QStringLiteral("ffmpeg-hw / vulkan+libplacebo / SDR");
-            playerService->setVideoCaps(caps);
+        // QML 的视频层会引用该类型，因此始终注册（即使当前走回读路径）。
+        qmlRegisterType<cpap::backend::D3d11VideoItem>("Cpap", 1, 0, "D3d11VideoItem");
+        // 零拷贝：播放器在首个渲染拍里取 Qt 的 D3D11 设备建 GPU 上下文，
+        // 渲染结果直接作为纹理给场景图采样。CPAP_FORCE_READBACK=1 强制回读路径。
+        if (!qEnvironmentVariableIsSet("CPAP_FORCE_READBACK")) {
+            nativePlayer->enableZeroCopy(true);
+            gpuZeroCopyWanted = true;
         }
+#endif
+        // HDR 直通：显示器在 HDR 模式时，视频以 scRGB 线性 FP16 进入 Qt 的 HDR 交换链。
+        // CPAP_FORCE_SDR=1 可强制走 SDR 路径（排查/录制用）。
+        nativePlayer->setHdrOutput(cpap::displayHdrActive()
+                                   && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"));
+        playerService->setBackend(std::move(native), QStringLiteral("native-pipeline"));
+        qmlRegisterType<cpap::backend::VideoTextureItem>("Cpap", 1, 0, "VideoTextureItem");
+        useNativePipeline = true;
+
+        // 能力声明：场景纹理 + Vulkan 算法面（UI 只读）。
+        cpap::pipeline::VideoCaps caps;
+        caps.decoder = cpap::pipeline::DecoderKind::FFmpegHw;
+        caps.renderer = cpap::pipeline::RendererKind::VulkanPlacebo;
+        caps.sink = cpap::pipeline::SinkKind::SceneTexture;
+        caps.sceneTexture = true;
+        caps.playableOverlay = true;
+        caps.hdrToSdrToneMap = true;
+        caps.hdrPassthrough = cpap::displayHdrActive();
+        caps.scrgb = cpap::displayHdrActive();
+        caps.hdr10 = false;
+        caps.maxBitDepth = caps.hdrPassthrough ? 16 : 8;
+        caps.detail = caps.hdrPassthrough
+            ? QStringLiteral("ffmpeg-hw / vulkan+libplacebo / scRGB-FP16")
+            : QStringLiteral("ffmpeg-hw / vulkan+libplacebo / SDR");
+        playerService->setVideoCaps(caps);
     }
 #endif
 
-#ifdef CPAP_WITH_MPV
-#ifdef Q_OS_ANDROID
-    // 原生视频平面验证：SurfaceView + mpv --wid（GLES 或 Vulkan）
-    const QStringList androidArgs = QCoreApplication::arguments();
-    const auto hasFlag = [&androidArgs](const QString& flag) {
-        for (const QString& arg : androidArgs) {
-            if (arg == flag || arg.startsWith(flag + QLatin1Char(':')))
-                return true;
-        }
-        return false;
-    };
-    // Android 默认走原生视频平面（SurfaceView + 零拷贝）；--fbo 可回退到 FBO。
-    const bool wantAndroidSurface = !hasFlag(QStringLiteral("--fbo"));
-    bool wantAndroidVulkan = hasFlag(QStringLiteral("--android-vk"))
-        || qgetenv("CPAP_MPV_GPU").toLower() == "vulkan";
-    if (!wantAndroidVulkan && !hasFlag(QStringLiteral("--android-gles"))
-        && cpap::androidVulkanAvailable()) {
-        wantAndroidVulkan = true;
-    }
-    if (wantAndroidSurface) {
-        const auto surface = cpap::createAndroidVideoSurface();
-        if (surface.wid) {
-            auto surfaceMpv = std::make_unique<cpap::MpvPlayer>();
-            if (surfaceMpv->isReady()
-                && surfaceMpv->initializeAndroidSurface(surface.wid, surface.width,
-                                                        surface.height, wantAndroidVulkan)) {
-                videoSource = surfaceMpv.get();
-                presenter = std::make_unique<cpap::NullVideoPresenter>();
-                playerService->setBackend(std::move(surfaceMpv), QStringLiteral("libmpv"));
-                androidNativeSurface = true;
-            }
-        }
-    }
-#endif
-
-    if (!presenter && !useNativePipeline) {
-        auto mpv = std::make_unique<cpap::MpvPlayer>();
-        if (mpv->isReady()) {
-            videoSource = mpv.get();
-            // 两种呈现项都要注册：
-            //   · NativeVideoItem —— Windows 原生子窗口（mpv 自建交换链）
-            //   · VideoItem      —— Qt FBO 场景纹理（UI 浮层可压在画面上）
-            // 之前 Windows 只注册了前者，而 caps 声明的是场景纹理，QML 选到
-            // VideoSurfaceFbo 时直接报 "VideoItem is not a type"，视频层不创建，
-            // mpv 一直卡在"打开中"。
-            qmlRegisterType<cpap::MpvVideoItem>("Cpap", 1, 0, "VideoItem");
-#ifdef Q_OS_WIN
-            qmlRegisterType<cpap::MpvNativeVideoItem>("Cpap", 1, 0, "NativeVideoItem");
-            auto mpvPresenter = std::make_unique<cpap::MpvNativeVideoPresenter>();
-#else
-            auto mpvPresenter = std::make_unique<cpap::MpvVideoPresenter>();
-#endif
-            mpvPresenter->attach(mpv.get());
-            presenter = std::move(mpvPresenter);
-            playerService->setBackend(std::move(mpv), QStringLiteral("libmpv"));
-        }
-    }
-#endif
-
-    if (!presenter && !useNativePipeline) {
-        auto nullPresenter = std::make_unique<cpap::NullVideoPresenter>();
-        presenter = std::move(nullPresenter);
+    if (!useNativePipeline) {
+        // 依赖不完整（未构建 NativePipeline）时退化为空后端：界面照常可用，只是不出画面。
         playerService->setBackend(std::make_unique<cpap::NullPlayer>(), QStringLiteral("null"));
     }
-
-#ifdef CPAP_WITH_MPV
-    // 进度条缩略图：第二路解码（软件渲染），不影响正在播放的实例
-    {
-        auto* thumbnailer = new cpap::MpvPreviewThumbnailer(&app);
-        QObject::connect(thumbnailer, &cpap::MpvPreviewThumbnailer::frameReady,
-                         playerService,
-                         [playerService](const QImage& image, qint64 positionMs) {
-                             playerService->deliverPreviewFrame(image, positionMs);
-                         });
-        // 延迟初始化失败时关闭缩略图预览（回退到主实例截图）
-        QObject::connect(thumbnailer, &cpap::MpvPreviewThumbnailer::availabilityChanged,
-                         playerService,
-                         [playerService, thumbnailer](bool available) {
-                             if (!available) playerService->setPreviewBackend(false, {}, {});
-                         });
-        playerService->setPreviewBackend(
-            thumbnailer->available(),
-            [thumbnailer](const QString& path) { thumbnailer->openFile(path); },
-            [thumbnailer](qint64 positionMs, bool exact) {
-                thumbnailer->requestFrame(positionMs, exact);
-            });
-    }
-#endif
-
     cpap::InputRouter inputRouter;
     cpap::AppController controller(playerService, &inputRouter);
 
@@ -348,28 +215,6 @@ int main(int argc, char** argv) {
                      &controller, [&controller] {
         controller.showToast(QStringLiteral("已强制解除远程控制"));
     });
-
-    controller.setVideoPresenter(presenter.get());
-    controller.setVideoSource(videoSource);
-    controller.setNativeSurfaceMode(androidNativeSurface);
-
-    // 声明后端能力（契约见 doc/17-pipeline-architecture.md §5）：
-    // UI 只据此决定「浮层用什么载体」，不改变布局与交互。
-    if (!useNativePipeline) {
-        cpap::pipeline::VideoCaps caps;
-        caps.decoder = cpap::pipeline::DecoderKind::EngineInternal;
-        caps.renderer = cpap::pipeline::RendererKind::EngineInternal;
-        caps.nativeSurface = androidNativeSurface;
-        caps.sceneTexture = !androidNativeSurface;
-        caps.sink = caps.nativeSurface ? cpap::pipeline::SinkKind::NativeSurface
-                                       : cpap::pipeline::SinkKind::SceneTexture;
-        caps.hdrPassthrough = caps.nativeSurface;   // 原生平面由引擎自建 HDR 交换链
-        caps.playableOverlay = caps.sceneTexture;   // 只有场景纹理才能被 QML 覆盖
-        caps.detail = caps.nativeSurface
-            ? QStringLiteral("libmpv / gpu-next / native-surface")
-            : QStringLiteral("libmpv / libmpv-render / scene-texture");
-        playerService->setVideoCaps(caps);
-    }
 
     // 平台文件选择器（Android SAF）结果 → 播放
     cpap::setSystemFilePickedHandler([&controller](const QString& uri) {
@@ -564,6 +409,7 @@ int main(int argc, char** argv) {
 
     return app.exec();
 }
+
 
 
 

@@ -6,7 +6,7 @@
 
 | 分支 | 内容 |
 |---|---|
-| `agent` | libmpv 实现（`vo=gpu-next` 原生窗口 / FBO 回退），功能完整，作为参照与兼容后端 |
+| `agent` | 历史分支：libmpv 实现（`vo=gpu-next` 原生窗口 / FBO 回退），仅作参照 |
 | `agent-ffmpeg` | [17 · 管线架构](17-pipeline-architecture.md)：FFmpeg + libplacebo/Vulkan（`NativePipeline`），契约与平台垫片分阶段落地 |
 
 ## 1. 契约映射
@@ -25,34 +25,33 @@
 | [05](05-actions-and-bindings.md) §3 | 上下文栈 | `context_stack.cpp` | ✅ |
 | [05](05-actions-and-bindings.md) §5 | 默认绑定 | `default_bindings.cpp` | ✅ |
 | [05](05-actions-and-bindings.md) §5.2 | 左键 = 播放/暂停 | `Main.qml` 视频 `InputScope.bindings` | ✅ |
-| [06](06-video-effect.md) §2 | `IVideoPresenter` | `src/player/include/cpap/player/video_presenter.h` | ✅ |
-| [06](06-video-effect.md) §3 | **原生窗口 + HDR** | `mpv_native_video_item.cpp`、`mpv_native_video_presenter.cpp` | ✅ |
-| [06](06-video-effect.md) §4 | FBO 回退 | `mpv_video_item.cpp` | ✅ |
-| [06](06-video-effect.md) §4.1 | Vulkan 后端（`winvk`） | `mpv_player.cpp`（`CPAP_MPV_GPU`）、`--gpu` | ✅ Windows |
+| [06](06-video-effect.md) §2 | 视频输出（场景纹理 + GPU 零拷贝） | `backend/native/d3d11_video_item.cpp`、`video_texture_item.cpp` | ✅ |
+| [06](06-video-effect.md) §3 | **HDR 输出**（`QSG_RHI_HDR=scrgb` + libplacebo 线性 FP16） | `main.cpp`、`placebo_renderer.cpp` | ✅ 实测 `pq|bt.2020` |
+| [06](06-video-effect.md) §4 | 回读路径（非 D3D11 / 其他平台） | `video_texture_item.cpp`、`PlaceboRenderer::readbackFrame` | ✅ |
+| [06](06-video-effect.md) §4.1 | 渲染 API（锁定 Vulkan/D3D11 设备共享） | `src/pipeline/vulkan/`、`src/pipeline/d3d11_context.*` | ✅ |
 | [06](06-video-effect.md) §5 | 画面滤镜 | `AppController::applyVideoSettings` | ✅ |
-| [07](07-audio-effect.md) | 音频后端 | libmpv `ao` | ✅（库内） |
+| [07](07-audio-effect.md) | 音频后端 | `src/pipeline/platform/win32/wasapi_sink.cpp`（AAudio/PipeWire 分阶段） | ✅ Windows |
 | [08](08-state-contract.md) §2 | `PlayerStatus` | `player_status.h` | ✅ |
 | [08](08-state-contract.md) §3 | `IPlayerBackend` | `player_backend.h` | ✅ |
 | [08](08-state-contract.md) §4 | `PlayerService` | `player_service.cpp` | ✅ |
 | [09](09-ui-spec.md) §1 | 无菜单/状态栏布局 | `Main.qml` | ✅ |
 | [09](09-ui-spec.md) §1.1 | 无系统窗口外壳 | `Main.qml` + `WindowControl.qml` | ✅ |
-| [09](09-ui-spec.md) §1.2 | 高分屏 / 分数缩放 | `app.manifest`、`CMakeLists.txt`、`mpv_native_video_item.cpp` | ✅ |
+| [09](09-ui-spec.md) §1.2 | 高分屏 / 分数缩放 | `app.manifest`、`CMakeLists.txt`、`VideoSurfaceTexture.qml` | ✅ |
 | [09](09-ui-spec.md) §2 | 图标工具栏 | `MpcControlBar.qml` + `icons/*.svg` | ✅ |
 | [09](09-ui-spec.md) §3 | 右键菜单 | `MpcContextMenu.qml` | ✅ |
 | [09](09-ui-spec.md) §5 | 侧面板容器 | `SidePanel.qml`（播放列表 / 信息 / 字幕标签页） | ✅ |
 | [09](09-ui-spec.md) §6 | 选项窗口（MPC-HC 树形结构） | `OptionsPanel.qml`、`OptionsDialog.qml` | ✅（部分页面占位） |
 | [09](09-ui-spec.md) §1.3 | 内嵌 UI 模式（浮动面板 + 侧板栏） | `AppController::uiMode`、`FloatingPanel.qml`、`Main.qml` | ✅ |
 | [09](09-ui-spec.md) §2.2 | 可调工具栏布局 | `ToolbarCatalog.js`、`MpcControlBar.qml`、`OptionsPanel.qml` | ✅ |
-| [09](09-ui-spec.md) §2.3 | 章节刻度 / 拖动时间与章节预览 | `player_status.h`、`mpv_player.cpp`、`PlayerService::chapters`、`MpcSeekBar.qml` | ✅（位图缩略图未实现） |
-| [09](09-ui-spec.md) §6 | Vulkan / D3D11 渲染 API | `main.cpp`、`MpvPlayer`、`OptionsPanel` | ✅（重启生效） |
+| [09](09-ui-spec.md) §2.3 | 章节刻度 / 拖动时间与章节预览 | `player_status.h`、`PlayerService::chapters`、`MpcSeekBar.qml` | ✅（位图缩略图未实现） |
+| [09](09-ui-spec.md) §6 | 渲染 API / 硬件解码开关 | `main.cpp`、`NativePlayer`、`OptionsPanel` | ✅（重启生效） |
 | [09](09-ui-spec.md) §6 | 画面修复 / 伽马调整 | `AppController::applyVideoSettings`、`OptionsPanel` | ✅（libplacebo；RCA 无对应项） |
 | [09](09-ui-spec.md) §9 | 动作目录 | `AppController::actionCatalog()` | ✅ |
 | [10](10-build-release.md) | 构建 | `CMakeLists.txt`、`scripts/` | ✅ |
 | [16](16-android.md) §3 | 平台能力（窗口外壳/原生视频） | `src/platform/platform_capabilities.*`、`app.windowChromeAvailable` | ✅ |
 | [16](16-android.md) §2 | Android 命令行工具链 | `scripts/bootstrap-android.ps1`、`scripts/fetch-qt-android.ps1` | ✅ |
 | [16](16-android.md) §2 | Android APK 构建 | `scripts/build-android.ps1`、`android/AndroidManifest.xml` | ✅ |
-| [16](16-android.md) §3 | Android 视频输出（libmpv GLES FBO） | `mpv_video_item.cpp`、`mpv_player.cpp` | ✅ |
-| [16](16-android.md) §4 | 预编译 libmpv + libc++ 替换 | `scripts/fetch-mpv-android.ps1`、`build-android.ps1` | ✅ |
+| [16](16-android.md) §3 | Android 视频输出（与 Windows 同一套 NativePipeline） | `backend/native/`、`pipeline/platform/android/` | ⏳ 待真机验证 |
 | [16](16-android.md) §4 | 返回键 / 窄屏布局 | `Key::Back`、`MpcControlBar.compact`、`Main.qml` | ✅ |
 
 ## 2. 自动化检查
@@ -90,7 +89,7 @@
 | 选项页：格式关联 / 主题切换 | [09](09-ui-spec.md) §6 | 占位界面已保留下一步接入 |
 | 进度条位图缩略图 | [09](09-ui-spec.md) §2.3 | 时间/章节气泡已实现；位图需第二路解码 |
 | madVR 专有滤镜（RCA 等） | [09](09-ui-spec.md) §6 | libplacebo 无对应实现，以去色带/锐化/抗振铃替代 |
-| 选项页：外部滤镜 / Web 界面 / Logo | [09](09-ui-spec.md) §6 | 占位界面（不适用于 libmpv 或尚未实现） |
+| 选项页：外部滤镜 / Web 界面 / Logo | [09](09-ui-spec.md) §6 | 占位界面（尚未实现） |
 | 位图字幕（PGS / DVD） | [17](17-pipeline-architecture.md) §6.5 | 解码器已识别并跳过；需要位图叠加路径 |
 | 外部字幕文件（拖入 .srt/.ass） | [17](17-pipeline-architecture.md) §6.5 | `AssEngine::loadScript` 已就绪，缺 UI 入口 |
 | 选项页：字幕下载与样式细节 | [09](09-ui-spec.md) §6 | 占位界面 |

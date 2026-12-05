@@ -12,7 +12,6 @@ param(
     [string]$QtPath = "D:/Tools/Qt/6.8.3/msvc2022_64",
     [string]$BuildDir = "build",
     [bool]$WithTests = $true,
-    [bool]$WithMpv = $true,
     [bool]$WithSDL3 = $false
 )
 
@@ -26,11 +25,10 @@ try {
     if (-not (Test-Path $vcvars)) { throw "未找到 vcvars64.bat：$vcvars" }
 
     $tests = if ($WithTests) { "ON" } else { "OFF" }
-    $mpv   = if ($WithMpv)   { "ON" } else { "OFF" }
     $sdl   = if ($WithSDL3)  { "ON" } else { "OFF" }
 
     Write-Host "==> configure" -ForegroundColor Cyan
-    cmd /c "call `"$vcvars`" >nul 2>&1 && cmake -S . -B `"$BuildDir`" -G Ninja -DCMAKE_BUILD_TYPE=$Config -DCMAKE_PREFIX_PATH=`"$QtPath`" -DCPAP_BUILD_TESTS=$tests -DCPAP_WITH_MPV=$mpv -DCPAP_WITH_SDL3=$sdl"
+    cmd /c "call `"$vcvars`" >nul 2>&1 && cmake -S . -B `"$BuildDir`" -G Ninja -DCMAKE_BUILD_TYPE=$Config -DCMAKE_PREFIX_PATH=`"$QtPath`" -DCPAP_BUILD_TESTS=$tests -DCPAP_WITH_SDL3=$sdl"
     if ($LASTEXITCODE -ne 0) { throw "configure 失败" }
 
     Write-Host "==> build" -ForegroundColor Cyan

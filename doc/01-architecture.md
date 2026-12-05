@@ -14,16 +14,18 @@
 ├─────────────────────────────────────────────────────────────┤
 │ L2  效果契约（纯 C++，无 Qt 类型）                             │
 │     IPlayerBackend · IStatusSink · MediaInfo · PlayerStatus   │
-│     IVideoPresenter · IGamepadSource                          │
+│     （管线侧：IDecoder / IVideoRenderer / IVideoSink / IAudioSink）│
+│     IGamepadSource                                            │
 ├─────────────────────────────────────────────────────────────┤
 │ L1  后端适配（允许平台代码）                                   │
-│     backend/mpv/      libmpv 播放 + 渲染                      │
+│     backend/native/   FFmpeg 解码 + libplacebo/Vulkan 渲染     │
+│     pipeline/         管线契约与实现（含 libass 字幕与平台垫片）│
 │     backend/null/     无依赖的演示后端                         │
 │     input/sdl3/       手柄                                    │
 │     platform/win/     HWND、DPI、单实例（v0.2+）               │
 ├─────────────────────────────────────────────────────────────┤
 │ L0  第三方                                                    │
-│     Qt 6.8 · libmpv · SDL3                                    │
+│     Qt 6.8 · FFmpeg · libplacebo · libass · SDL3              │
 └─────────────────────────────────────────────────────────────┘
 ```
 
@@ -33,10 +35,11 @@
 
 | 模块 | 目录 | 语言 | 允许依赖 | 禁止 |
 |---|---|---|---|---|
-| `cpap_core` | `src/core` | C++20 | 标准库 | Qt、平台 API、mpv |
+| `cpap_core` | `src/core` | C++20 | 标准库 | Qt、平台 API、第三方库 |
 | `cpap_input` | `src/input` | C++20 + Qt | `cpap_core`、QtCore、QtGui | 平台 API |
 | `cpap_player` | `src/player` | C++20 + Qt | `cpap_core`、QtCore | UI、QML |
-| `cpap_backend_mpv` | `src/backend/mpv` | C++20 + Qt | `cpap_core`、libmpv、QtGui | UI |
+| `cpap_pipeline` | `src/pipeline` | C++20 + Qt Core + FFmpeg/libplacebo/libass | `cpap_core` | UI、QML |
+| `cpap_backend_native` | `src/backend/native` | C++20 + Qt | `cpap_core`、`cpap_pipeline`、QtGui/Quick | UI |
 | `cpap_backend_null` | `src/backend/null` | C++20 + Qt | `cpap_core`、QtCore | 平台 API |
 | `cpap_gamepad_sdl3` | `src/input/sdl3` | C++20 | `cpap_core`、SDL3 | Qt UI |
 | `cpap_app` | `src/app` + `src/ui` | C++20 + QML | 全部 | — |
@@ -47,16 +50,16 @@
 
 ```
 QML 按钮
-  → PlayerService::togglePause()            [L3]
-    → IPlayerBackend::setPaused(bool)       [L2]
-      → mpv_set_property("pause", ...)      [L1]
+  → PlayerService::requestTogglePause()      [L3]
+    → IPlayerBackend::setPaused(bool)        [L2]
+      → NativePlayer::setPaused(paused_)     [L1]
 ```
 
 ### 3.2 状态流（效果面 → UI）
 
 ```
-mpv 属性变化
-  → wakeup 回调（mpv 线程）                  [L1]
+解码/播放进度变化（工作线程）
+  → pushStatus(PlayerStatus)                 [L1]
     → 投递到 Qt 主线程（queued）
       → IStatusSink::onStatus(PlayerStatus)  [L2]
         → PlayerService 发信号                [L3]
@@ -88,9 +91,10 @@ cpAnyPlayer/
 │  ├─ Dependencies.cmake        第三方探测/FetchContent
 │  └─ CompilerWarnings.cmake
 ├─ scripts/
-│  ├─ bootstrap.ps1             安装/定位 Qt、下载 libmpv、SDL3
-│  ├─ build.ps1                 configure + build + test
-│  └─ check-no-platform.sh      CI：业务代码平台判断检查
+│  ├─ bootstrap.ps1             安装 Qt、FFmpeg/libplacebo、libass、SDL3
+│  ├─ fetch-native-deps.ps1     FFmpeg + libplacebo/Vulkan 运行库
+│  ├─ build-subtitle-deps.ps1   libass + freetype/harfbuzz/fribidi/libunibreak
+│  └─ check-no-platform.ps1     CI：业务代码平台判断检查
 ├─ src/
 │  ├─ main.cpp
 │  ├─ core/                     L2：无 Qt 的契约与纯逻辑
@@ -109,17 +113,22 @@ cpAnyPlayer/
 │  │  │  ├─ context_stack.h
 │  │  │  └─ input_router.h
 │  │  └─ src/
-│  ├─ player/                   L3：PlayerService + 视频呈现契约
+│  ├─ pipeline/                 L2 契约 + L1 实现（唯一算法面）
+│  │  ├─ include/cpap/pipeline/ 契约头（无平台/第三方头文件）
+│  │  ├─ ffmpeg/                解封装 / 解码 / 字幕解码
+│  │  ├─ vulkan/                libplacebo 渲染器、VkContext
+│  │  ├─ d3d11_context.*        Windows 零拷贝（共用 Qt 的 D3D11 设备）
+│  │  ├─ subtitle/              libass 封装与明文样式脚本
+│  │  └─ platform/{win32,android,linux}/   系统字体、硬解、音频输出、WSI
+│  ├─ player/                   L3：PlayerService
 │  │  ├─ include/cpap/player/
-│  │  │  ├─ player_service.h
-│  │  │  └─ video_presenter.h    （允许 Qt 类型：QQuickItem）
+│  │  │  └─ player_service.h
 │  │  └─ src/
 │  ├─ backend/
-│  │  ├─ mpv/                   L1
-│  │  └─ null/                  L1
+│  │  ├─ native/                L1：NativePlayer + 场景纹理项
+│  │  └─ null/                  L1：演示兜底
 │  ├─ input/sdl3/               L1（可选）
 │  ├─ app/                      L3/入口
-│  │  ├─ player_service.cpp/.h
 │  │  ├─ app_controller.h
 │  │  └─ main.cpp
 │  └─ ui/                       L4（QML，资源编译进可执行文件）
@@ -149,12 +158,12 @@ cpAnyPlayer/
 | 线程 | 归属 | 职责 | 约束 |
 |---|---|---|---|
 | **UI 线程** | Qt | QML、事件循环、InputRouter、PlayerService | 不做阻塞 IO |
-| **场景图渲染线程** | Qt | `QQuickFramebufferObject::Renderer::render()` | 只做 GPU 提交 |
-| **mpv 内部线程** | libmpv | 解复用、解码、音频输出 | 不直接碰 Qt 对象 |
-| **mpv wakeup 回调** | libmpv | 通知有事件 | **只允许 `QMetaObject::invokeMethod(..., QueuedConnection)`** |
+| **解码/音频工作线程** | `NativePlayer` | 解封装、解码、音频输出 | 不直接碰 Qt GUI 对象；状态经 queued 投递 |
+| **场景图渲染线程** | Qt | 零拷贝时在绘制内渲染一帧（与 Qt 的 D3D11 设备同线程） | 只经 `renderFrameNow()` 进入播放器 |
 | **SDL3 事件轮询** | 主线程（QTimer 8ms） | 手柄事件 | 只 `SDL_PollEvent`，不做 IO |
 
-**禁止：** 在 wakeup 回调里读 `mpv_get_property`（会死锁）。只在 UI 线程读。
+**禁止：** 在渲染线程创建 `QTimer`/QObject（QObject 有线程亲和性，之后被 GUI 线程销毁会直接崩）；
+渲染状态（`renderer_`/`d3d11Ctx_`/`presentTarget_`）一律经 `NativePlayer::renderMutex_` 串行。
 
 ## 7. 错误模型
 

@@ -3,6 +3,12 @@
 > 目标：**不安装 Android Studio**，用命令行工具链构建并验证“交互面”与“视频渲染管线”。
 > HDR / 硬解直通留到真机验证。
 
+> **状态更新（移除 libmpv 后）**：Android 与 Windows 现在共用同一套 `NativePipeline`
+> （FFmpeg 解码 + libplacebo/Vulkan 渲染，结果作为 QML 场景图纹理）。本文档中
+> `--wid` / GLES FBO / 预编译 libmpv 等章节保留为**历史记录**，代码与脚本已删除；
+> 新的 Android 渲染路径见 [17 · 管线架构](17-pipeline-architecture.md) §9（平台垫片）
+> 与 `src/pipeline/platform/android/`。
+
 ## 1. 当前状态
 
 | 能力 | 状态 | 说明 |
@@ -13,12 +19,10 @@
 | 内嵌面板模式 | ✅ | 手机竖屏：无侧板栏/浮动窗口，选项为全屏分类列表 + 单页 |
 | 平板布局 | ⚠️ | 右侧停靠设置面板 + 播放列表侧板栏（已用桌面 900×700 模拟验证） |
 | 文本输入 / IME | ✅ | 输入框、软键盘连接、回车提交 |
-| **libmpv 播放** | ✅ | `backend=libmpv`，真实解码 1280×720 |
-| **GLES 视频输出** | ✅ | `VO: [libmpv]` + `QQuickFramebufferObject`，画面铺满视频区 |
-| 音频输出 | ✅ | `AO: [aaudio]`（audiotrack 因无 JVM 注册失败后回退） |
-| 硬件解码 | ✅ | `--android-surface` 下为 `mediacodec`（零拷贝，直接写 Surface） |
-| HDR10 直通 | ⚠️ | `yuv420p10` + `outHdr hdr10` 已验证；显示器无 HDR 能力（预期发灰） |
-| Vulkan 输出 | ✅ | 自建 libmpv（v0.41.0 + androidvk）；SDR 已验证，HDR 待复测 |
+| 音频输出 | ⏳ | `pipeline/platform/android/`（AAudio）待真机验证 |
+| 硬件解码 | ⏳ | MediaCodec → `AHardwareBuffer` 垫片待真机验证 |
+| HDR10 直通 | ⏳ | 与 Windows 同一条色彩管线（scRGB/PQ），待真机复测 |
+| 渲染 API | ⏳ | 与 Windows 同一套 libplacebo/Vulkan 算法（不再有 GLES/`--wid` 分支） |
 
 ## 2. 工具链（全部 zip，无安装器）
 
@@ -30,7 +34,7 @@
 | Gradle | 8.9 + wrapper 8.10（腾讯镜像） | `D:\Tools\Android\gradle-8.9` |
 | Qt Android | 6.8.3 `android_x86_64` | `D:\Tools\Qt\6.8.3\android_x86_64` |
 | Qt Host | 6.8.3 `msvc2022_64` | `D:\Tools\Qt\6.8.3\msvc2022_64` |
-| libmpv | mpv-android `2026-09-17` 预编译 | `third_party/mpv/android` |
+| 依赖 | `third_party/deps`（FFmpeg / libplacebo / libass，Windows 侧构建产物） | 交叉编译流程待补 |
 
 ```powershell
 # 一次性安装（含 Qt kit 与 libmpv）
@@ -51,7 +55,7 @@ pwsh .\scripts\build-android.ps1 -Abi x86_64 -Install
 
 Android 有两条路径：
 
-### 3.1 回退：libmpv render API + GLES FBO（`--fbo`）
+### 3.1 回退：libmpv render API + GLES FBO（`--fbo`）〔历史，已删除〕
 
 ```
 libmpv（vo=libmpv, gpu-api=opengl）
@@ -63,7 +67,7 @@ libmpv（vo=libmpv, gpu-api=opengl）
 产物：`VO: [libmpv] 1280x720`，硬解 `mediacodec-copy`，UI 可叠加。
 只有在 Surface 创建失败或显式 `--fbo` 时使用。
 
-### 3.2 默认：SurfaceView + `--wid`（零拷贝 / HDR / Vulkan）
+### 3.2 默认：SurfaceView + `--wid`（零拷贝 / HDR / Vulkan）〔历史，已删除〕
 
 ```
 SurfaceView(Surface) → mpv --wid
@@ -148,7 +152,7 @@ Vulkan HDR 日志（Android 15）：
 - MediaStore URI（`content://media/...`）需要 `READ_MEDIA_VIDEO`（已声明）；
 - fd 方案避免把 GB 级视频复制到缓存目录。
 
-## 4. 预编译 libmpv 的注意点
+## 4. 预编译 libmpv 的注意点〔历史，已删除〕
 
 - mpv-android 的 `libmpv.so` 依赖更新的 `libc++_shared.so`
   （`__from_chars_floating_point` 在 NDK 26 的 libc++ 中不存在）；
@@ -185,7 +189,7 @@ Vulkan HDR 日志（Android 15）：
 3. 音频焦点与后台播放；
 4. Android 手柄（`InputDevice`）适配。
 
-### 7.1 Vulkan 路线
+### 7.1 Vulkan 路线〔历史：现已由 libplacebo/Vulkan 统一实现〕
 
 mpv 上游已提供 `gpu-context=androidvk`（`VK_KHR_android_surface`），官方
 mpv-android 预编译**没有**编译该后端，因此需要自建 libmpv。已验证的构建方式：

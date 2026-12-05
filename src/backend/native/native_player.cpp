@@ -97,6 +97,7 @@ NativePlayer::~NativePlayer()
 void NativePlayer::attachPresentTarget(quintptr d3d11Texture, int width, int height, bool hdr)
 {
 #if defined(Q_OS_WIN)
+    std::lock_guard<std::recursive_mutex> lock(renderMutex_);
     if (!d3d11Ctx_ || !d3d11Texture || width <= 0 || height <= 0)
         return;
     if (presentTexture_ == d3d11Texture && presentWidth_ == width && presentHeight_ == height
@@ -145,6 +146,7 @@ void NativePlayer::attachPresentTarget(quintptr d3d11Texture, int width, int hei
 void NativePlayer::detachPresentTarget()
 {
 #if defined(Q_OS_WIN)
+    std::lock_guard<std::recursive_mutex> lock(renderMutex_);
     if (!presentTarget_)
         return;
     // Qt 马上要删这张纹理：先让渲染器忘掉它，再销毁我们的包装。
@@ -163,15 +165,54 @@ void NativePlayer::detachPresentTarget()
 #endif
 }
 
+bool NativePlayer::presentTargetAttached() const
+{
+#if defined(Q_OS_WIN)
+    std::lock_guard<std::recursive_mutex> lock(renderMutex_);
+    return presentTarget_ != nullptr;
+#else
+    return false;
+#endif
+}
+
 void NativePlayer::renderFrameNow()
 {
     // 场景图在渲染线程里调用：与 Qt 的 RHI 同线程，D3D11 上下文串行使用。
-    if (renderOnPaint_)
-        renderPendingFrame();
+    if (!renderOnPaint_)
+        return;
+    std::lock_guard<std::recursive_mutex> lock(renderMutex_);
+    // 渲染器（以及它创建的 QTimer）只能由 GUI 线程创建：Qt 对象有线程亲和性，
+    // 在渲染线程建出来后再由 GUI 线程销毁会直接崩。这里没有渲染器就交给 GUI 线程。
+    if (!renderer_) {
+        if (!rendererRequested_.exchange(true))
+            QMetaObject::invokeMethod(this, [this]() { renderTick(); }, Qt::QueuedConnection);
+        return;
+    }
+    rendererRequested_ = false;
+    renderPendingFrame();
 }
 
 void NativePlayer::renderTick()
 {
+    // 打开/切换文件后 GPU 资源是空的：由 GUI 线程补建（不依赖场景图先来绘制）。
+    {
+        std::lock_guard<std::recursive_mutex> lock(renderMutex_);
+        if (running_.load() && !renderer_) {
+            std::string err;
+            if (!ensureRenderer(&err)) {
+                if (!err.empty()) {
+                    PlayerStatus st = status();
+                    st.state = PlaybackState::Error;
+                    st.error = ErrorCode::Internal;
+                    st.errorDetail = err;
+                    pushStatus(st);
+                    running_ = false;
+                }
+                return;   // 场景图尚未就绪，稍后重试
+            }
+        }
+    }
+
     // 零拷贝：渲染发生在场景图的绘制里，这里只按需请求重绘。
     if (renderOnPaint_) {
         bool hasFrame = false;
@@ -181,8 +222,11 @@ void NativePlayer::renderTick()
         }
         if (hasFrame)
             emit requestRepaint();
+        else
+            rendererRequested_ = false;
         return;
     }
+    std::lock_guard<std::recursive_mutex> lock(renderMutex_);
     renderPendingFrame();
 }
 
@@ -294,7 +338,7 @@ bool NativePlayer::open(std::string_view url, std::string* error)
     seekTargetMs_ = 0;
     stepRequest_ = 1;  // 先出首帧，暂停时也有画面
     stopRequested_ = false;
-    paused_ = false;   // 与 libmpv 一致：打开即播
+    paused_ = false;   // 打开即播
     eofReached_ = false;
 
     // GPU 设备与渲染器在第一个 renderTick 里惰性创建（那时 Qt 场景图已就绪）。
@@ -319,6 +363,7 @@ void NativePlayer::stopThread()
 
 void NativePlayer::stopRendering()
 {
+    std::lock_guard<std::recursive_mutex> lock(renderMutex_);
     if (renderTimer_) {
         renderTimer_->stop();
         renderTimer_->deleteLater();
@@ -329,6 +374,11 @@ void NativePlayer::stopRendering()
         hasPending_ = false;
         pendingFrame_ = pipeline::DecodedFrame{};
     }
+#if defined(Q_OS_WIN)
+    // GPU 上下文与呈现目标都属于「一次打开」的生命周期：先交还 Qt 的纹理包装，
+    // 否则下一会话会拿着上个 pl_gpu 已释放的 pl_tex 继续渲染（违反访问 → 崩溃）。
+    detachPresentTarget();
+#endif
     renderer_.reset();
     ass_.reset();
     subOverlayW_ = subOverlayH_ = 0;
@@ -1379,21 +1429,3 @@ void NativePlayer::renderPendingFrame()
 }
 
 } // namespace cpap::backend
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

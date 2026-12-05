@@ -174,7 +174,6 @@ Item {
         property string shaders: ""
         property int debandThreshold: 32
         property real debandGrain: 0
-        property string gpuApi: "auto"
         property string targetTrc: "auto"
         property real hue: 0
         // 硬件解码（CPU 占用的最大影响因素；auto-safe 在部分显卡/编码上会退回软解）
@@ -243,7 +242,6 @@ Item {
         draft.shaders = app.settings.get("video/glslShaders", "")
         draft.debandThreshold = app.settings.get("video/debandThreshold", 32)
         draft.debandGrain = app.settings.get("video/debandGrain", 0)
-        draft.gpuApi = app.settings.get("video/gpuApi", "auto")
         draft.hwdec = app.settings.get("video/hwdec", "auto-safe")
         draft.targetTrc = app.settings.get("video/targetTrc", "auto")
         draft.hue = app.settings.get("video/hue", 0)
@@ -271,9 +269,7 @@ Item {
     }
 
     function applyDraft() {
-        const previousGpuApi = app.settings.get("video/gpuApi", "auto")
         app.settings.set("playback/rememberPosition", draft.rememberPosition)
-        app.settings.set("ui/rememberWindowPos", draft.rememberWindowPos)
         app.settings.set("ui/rememberWindowSize", draft.rememberWindowSize)
         app.settings.set("ui/titleBarFileName", draft.titleBarFileName)
 
@@ -309,9 +305,7 @@ Item {
         app.settings.set("video/glslShaders", draft.shaders)
         app.settings.set("video/debandThreshold", draft.debandThreshold)
         app.settings.set("video/debandGrain", draft.debandGrain)
-        app.settings.set("video/gpuApi", draft.gpuApi)
         app.settings.set("video/hwdec", draft.hwdec)
-        app.settings.set("video/targetTrc", draft.targetTrc)
         app.settings.set("video/hue", draft.hue)
 
         app.settings.set("ui/autohideMs", draft.autohideMs)
@@ -347,9 +341,6 @@ Item {
         app.player.setMuted(draft.mutedOnStart)
         app.applyVideoSettings()
         app.setVideoOption("glsl-shaders", draft.shaders)
-
-        if (previousGpuApi !== draft.gpuApi)
-            app.showToast(qsTr("渲染 API 将在重启后生效"))
 
         if (app.uiMode !== draft.uiMode)
             app.uiMode = draft.uiMode
@@ -900,7 +891,7 @@ Item {
                                     }
 
                                     OptPlaceholder {
-                                        text: qsTr("文件类型关联（Windows 注册表）未实现；格式能否播放由 libmpv/FFmpeg 决定，此处为只读展示。")
+                                        text: qsTr("文件类型关联（Windows 注册表）未实现；格式能否播放由 FFmpeg 决定，此处为只读展示。")
                                     }
                                 }
                             }
@@ -1287,19 +1278,6 @@ Item {
                                         title: qsTr("渲染 / HDR")
 
                                         OptRow {
-                                            label: qsTr("渲染 API")
-                                            OptCombo {
-                                                Layout.fillWidth: true
-                                                draft: panel.draftRef
-                                                key: "gpuApi"
-                                                values: ["auto", "vulkan", "d3d11"]
-                                                labels: [qsTr("自动"),
-                                                         qsTr("Vulkan（重启生效）"),
-                                                         qsTr("D3D11（重启生效）")]
-                                            }
-                                        }
-
-                                        OptRow {
                                             label: qsTr("硬件解码")
                                             OptCombo {
                                                 Layout.fillWidth: true
@@ -1347,14 +1325,14 @@ Item {
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("HDR 直通由 mpv gpu-next 交换链完成；需要显示器开启 HDR。SDR 显示时自动 tone mapping。")
+                                            text: qsTr("HDR 直通走 Qt 的 HDR 交换链（D3D11 / scRGB 线性）；需要显示器开启 HDR。SDR 显示时由 libplacebo 自动 tone mapping。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("Vulkan 使用 gpu-next + winvk / androidvk；与 D3D11 共用同一套 libplacebo 滤镜。切换后需重启应用。")
+                                            text: qsTr("视频始终由 libplacebo（Vulkan）渲染，再交给 Qt 场景图合成 UI 浮层。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
@@ -1673,7 +1651,7 @@ Item {
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("填写 mpv 的 glsl-shaders 列表（多个路径用 ; 分隔）。留空表示不使用自定义着色器。")
+                                            text: qsTr("自定义着色器列表：当前渲染管线（libplacebo）尚未支持加载外部着色器，此项暂不生效。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
@@ -1699,7 +1677,7 @@ Item {
                                     }
 
                                     OptPlaceholder {
-                                        text: qsTr("MPC-HC 的着色器预设列表与调试着色器功能未实现；当前仅支持直接输入 mpv 着色器路径。")
+                                        text: qsTr("MPC-HC 的着色器预设列表与调试着色器功能未实现。")
                                     }
                                 }
                             }
@@ -2022,7 +2000,7 @@ Item {
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("音频输出由 libmpv 按平台选择：Windows 使用 WASAPI，Linux 使用 PipeWire，Android 使用 AAudio。")
+                                            text: qsTr("音频输出按平台实现：Windows 使用 WASAPI（float32、独占优先）。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
@@ -2056,7 +2034,7 @@ Item {
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("以下解码器由 libmpv / FFmpeg 内置提供，当前不可单独禁用：")
+                                            text: qsTr("以下解码器由 FFmpeg 内置提供，当前不可单独禁用：")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
@@ -2101,7 +2079,7 @@ Item {
                                     spacing: 14
 
                                     OptPlaceholder {
-                                        text: qsTr("MPC-HC 的 DirectShow 外部滤镜列表不适用于 libmpv 渲染管线，此页保留为占位界面。")
+                                        text: qsTr("MPC-HC 的 DirectShow 外部滤镜列表不适用于本渲染管线（libplacebo），此页保留为占位界面。")
                                     }
                                 }
                             }
@@ -2127,7 +2105,7 @@ Item {
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("本构建使用 mpv gpu-next 渲染，跳转步长、音量步进等常用微调已移到“播放”页。")
+                                            text: qsTr("本构建使用 libplacebo/Vulkan 渲染，跳转步长、音量步进等常用微调已移到“播放”页。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
@@ -2215,7 +2193,7 @@ Item {
 
                                     MpcGroupBox {
                                         width: parent.width
-                                        title: qsTr("当前生效的 mpv 选项")
+                                        title: qsTr("当前生效的渲染选项")
 
                                         Repeater {
                                             model: [

@@ -12,14 +12,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-option(CPAP_WITH_MPV          "Build the libmpv backend"          ON)
 option(CPAP_WITH_SDL3         "Build the SDL3 gamepad source"     OFF)
-option(CPAP_WITH_FFMPEG_PIPELINE "FFmpeg + libplacebo/Vulkan 原生管线" ON)
+option(CPAP_WITH_FFMPEG_PIPELINE "FFmpeg + libplacebo/Vulkan 原生管线（唯一后端）" ON)
 option(CPAP_BUILD_TESTS       "Build unit tests"                  ON)
 option(CPAP_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 if (ANDROID)
-    # Android 首版不编译 SDL3；libmpv 由 third_party/mpv/android 提供（可选）
+    # Android 首版不编译 SDL3。
     set(CPAP_WITH_SDL3 OFF CACHE BOOL "" FORCE)
 endif()
 
@@ -46,5 +45,5 @@ endif()
 
 message(STATUS "cpAnyPlayer ${PROJECT_VERSION}")
 message(STATUS "  Qt:            ${Qt6_VERSION}")
-message(STATUS "  libmpv:        ${CPAP_WITH_MPV}")
+message(STATUS "  SDL3:          ${CPAP_WITH_SDL3}")
 message(STATUS "  SDL3 gamepad:  ${CPAP_WITH_SDL3}")

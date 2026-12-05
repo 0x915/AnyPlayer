@@ -3,7 +3,6 @@
 
 #include "cpap/input/input_router.h"
 #include "cpap/player/player_service.h"
-#include "cpap/player/video_presenter.h"
 
 #include "platform_capabilities.h"
 #include "remote/remote_cursor.h"
@@ -81,7 +80,7 @@ AppController::AppController(PlayerService* player, InputRouter* router, QObject
     QObject::connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
                      this, [this] {
         saveResumePosition();
-        // 先让 mpv 释放 vo，避免 GL 上下文销毁时与渲染上下文互相等待
+        // 先停后端，让渲染线程退出后再拆 Qt 的 RHI 上下文
         if (player_) player_->stop();
     });
 
@@ -94,24 +93,11 @@ AppController::AppController(PlayerService* player, InputRouter* router, QObject
     refreshProfile();
 }
 
-void AppController::setVideoPresenter(IVideoPresenter* presenter) {
-    presenter_ = presenter;
-    // 原生管线没有 presenter，但视频层由场景纹理承载，仍然可用。
-    videoAvailable_ = nativePipeline_ || (presenter_ && presenter_->available());
-}
-
 void AppController::setNativePipeline(bool enabled) {
     nativePipeline_ = enabled;
-    // 不能直接写 videoAvailable_ = enabled：mpv 后端的 presenter 是可用的话，
-    // 这里一旦置 false，VideoSurface 就不会创建视频层（打开文件卡在"打开中"）。
-    videoAvailable_ = enabled || (presenter_ && presenter_->available());
+    // NativePipeline 是唯一后端：视频层由场景纹理承载，可用性跟它一致。
+    videoAvailable_ = enabled;
 }
-void AppController::setVideoSource(QObject* source) {
-    if (videoSource_ == source) return;
-    videoSource_ = source;
-    emit videoSourceChanged();
-}
-
 void AppController::refreshProfile() {
     emit deviceProfileChanged();
 }
@@ -157,7 +143,8 @@ void AppController::setSidePanelVisible(bool visible) {
 }
 
 bool AppController::nativeVideo() const {
-    return presenter_ && presenter_->nativeWindow();
+    // 原生管线把画面渲染进 Qt 场景纹理，没有平台原生视频窗口。
+    return false;
 }
 
 bool AppController::windowChromeAvailable() const {
@@ -550,12 +537,6 @@ void AppController::setTextInputActive(bool active) {
     }
 }
 
-void AppController::setNativeSurfaceMode(bool enabled) {
-    if (nativeSurfaceMode_ == enabled) return;
-    nativeSurfaceMode_ = enabled;
-    emit nativeSurfaceModeChanged();
-}
-
 void AppController::setDialogOpen(bool open) {
     if (dialogOpen_ != open) {
         dialogOpen_ = open;
@@ -595,7 +576,7 @@ void AppController::requestOptionsAt(int page) {
     emit optionsRequested(page);
 }
 
-void AppController::updateNativeSurfaceSize(int width, int height) {
+void AppController::updateVideoSurfaceSize(int width, int height) {
     if (player_) player_->setSurfaceSize(width, height);
 }
 
@@ -772,4 +753,3 @@ void AppController::handleAction(ActionId action) {
 }
 
 } // namespace cpap
-

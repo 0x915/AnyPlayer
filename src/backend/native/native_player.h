@@ -108,6 +108,9 @@ public slots:
     void attachPresentTarget(quintptr d3d11Texture, int width, int height, bool hdr);
     /// 场景图即将销毁/替换那张纹理：先丢掉我们的 pl_tex 包装，避免悬空引用。
     void detachPresentTarget();
+    /// 当前是否还握着（会话内的）呈现目标：重新打开文件会整体重建 GPU 上下文，
+    /// 场景图据此判断需不需要重新 attach。
+    Q_INVOKABLE bool presentTargetAttached() const;
     /// 由场景图在渲染线程内调用：把当前该显示的一帧渲染进呈现目标。
     void renderFrameNow();
 signals:
@@ -254,6 +257,10 @@ private:
     bool renderFailLogged_ = false;
     bool zeroCopyDisabledLogged_ = false;
     bool renderOnPaint_ = false;   ///< 零拷贝：渲染由场景图渲染线程驱动
+    std::atomic<bool> rendererRequested_{false};  ///< 已向 GUI 线程申请重建渲染器
+    /// 渲染状态（renderer_/d3d11Ctx_/presentTarget_）会被 GUI 线程与场景图渲染线程
+    /// 交替访问：所有渲染与拆装都在它下面串行，避免打开新文件时拆掉正在使用的 GPU 资源。
+    mutable std::recursive_mutex renderMutex_;   ///< const 查询也要能上锁
 
     QImage lastFrame_;
     std::mutex frameMutex_;
@@ -263,24 +270,3 @@ private:
 } // namespace cpap::backend
 
 Q_DECLARE_METATYPE(QImage)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

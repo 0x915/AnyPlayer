@@ -124,11 +124,6 @@ if (Test-Path $wrapper) {
     $text = $text.Replace('networkTimeout=10000', 'networkTimeout=60000')
     [IO.File]::WriteAllText($wrapper, $text)
 }
-
-# ---------- libmpv（预编译，含 libc++_shared） ----------
-Write-Step "获取 Android libmpv"
-& (Join-Path $PSScriptRoot "fetch-mpv-android.ps1") -Abi $Abi -RepoRoot $repo
-
 # ---------- 结果 ----------
 $ndkRoot = Join-Path $sdk "ndk\$NdkVersion"
 Write-Step "完成"
@@ -149,7 +144,7 @@ Write-Host @"
       -DQT_HOST_PATH="$qtHost" ``
       -DANDROID_SDK_ROOT="$sdk" ``
       -DANDROID_NDK_ROOT="$ndkRoot" ``
-      -DCPAP_WITH_MPV=OFF -DCPAP_BUILD_TESTS=OFF
+      -DCPAP_BUILD_TESTS=OFF
   cmake --build build-android --target apk
 "@
 Write-Host ""

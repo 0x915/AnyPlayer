@@ -76,7 +76,6 @@ $androidAbi = if ($Abi -eq "arm64_v8a") { "arm64-v8a" } else { $Abi }
     "-DANDROID_NDK_ROOT=$ndkRoot" `
     "-DANDROID_ABI=$androidAbi" `
     "-DANDROID_PLATFORM=android-26" `
-    "-DCPAP_WITH_MPV=ON" `
     "-DCPAP_BUILD_TESTS=OFF" `
     "-DCMAKE_BUILD_TYPE=$buildType"
 if ($LASTEXITCODE -ne 0) { throw "配置失败" }
@@ -84,22 +83,6 @@ if ($LASTEXITCODE -ne 0) { throw "配置失败" }
 Write-Host "==> 构建 APK" -ForegroundColor Cyan
 & cmake --build $buildPath --target apk
 if ($LASTEXITCODE -ne 0) { throw "构建失败" }
-
-# androiddeployqt 会用 NDK 自带的 libc++_shared.so 覆盖部署目录；
-# 预编译 libmpv 由更新的 NDK 构建，依赖其中新增的符号，必须替换后再打包。
-$mpvCxx = Join-Path $repo "third_party/mpv/android/$Abi/lib/libc++_shared.so"
-$deployLibs = Join-Path $buildPath "src/android-build/libs/$Abi"
-if ((Test-Path $mpvCxx) -and (Test-Path $deployLibs)) {
-    Write-Host "==> 替换 libc++_shared.so（匹配 libmpv）" -ForegroundColor Cyan
-    Copy-Item $mpvCxx (Join-Path $deployLibs "libc++_shared.so") -Force
-    Push-Location (Join-Path $buildPath "src/android-build")
-    try {
-        & .\gradlew.bat assembleDebug
-        if ($LASTEXITCODE -ne 0) { throw "Gradle 重新打包失败" }
-    } finally {
-        Pop-Location
-    }
-}
 
 $apk = Get-ChildItem $buildPath -Recurse -Filter "*.apk" -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime -Descending |

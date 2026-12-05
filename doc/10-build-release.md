@@ -9,7 +9,9 @@
 | 生成器 | Ninja | 快速增量 |
 | C++ 标准 | C++20 | |
 | Qt | **6.8.3 LTS**，`msvc2022_64` | LGPLv3，动态链接 |
-| libmpv | ≥ 0.38（`mpv-dev-x86_64-*.7z`） | LGPL-2.1+，动态链接 |
+| FFmpeg | 8.x（`--disable-gpl`） | LGPL-2.1+，动态链接 |
+| libplacebo | 7.x（clang-cl 构建，内部静态链 glslang） | LGPL-2.1+，动态链接 |
+| libass + 字体栈 | libass 0.17 / freetype / harfbuzz / fribidi / libunibreak | ISC / FTL / MIT / LGPL-2.1+ |
 | SDL3 | ≥ 3.2 | zlib，仅手柄（可选） |
 
 ## 2. 依赖获取策略
@@ -17,7 +19,8 @@
 | 依赖 | 方式 | 位置 |
 |---|---|---|
 | Qt | `scripts/bootstrap.ps1` → `aqtinstall` | `D:\Tools\Qt\6.8.3\msvc2022_64` |
-| libmpv | 手动/脚本下载 `mpv-dev`，解压到 `third_party/mpv` | `third_party/mpv/include`、`lib`、`bin` |
+| FFmpeg + libplacebo | `scripts/fetch-native-deps.ps1`（自动下载/构建） | `third_party/deps/ffmpeg`、`third_party/deps/libplacebo` |
+| 字幕栈 | `scripts/build-subtitle-deps.ps1`（meson 构建 DLL） | `third_party/deps/subtitle/{include,lib,bin}` |
 | SDL3 | 官方 prebuilt `SDL3-devel-3.2.10-VC.zip`（`scripts/bootstrap.ps1 -WithSDL3`） | `third_party/sdl3` |
 
 **原则：** 依赖不提交到仓库；`third_party/` 在 `.gitignore` 中，只保留 `README.md`。
@@ -27,7 +30,7 @@
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
-| `CPAP_WITH_MPV` | `ON`（若找到 libmpv） | 关闭则只有 `NullPlayer` |
+| `CPAP_WITH_FFMPEG_PIPELINE` | `ON` | 关闭则只有 `NullPlayer`（演示兜底） |
 | `CPAP_WITH_SDL3` | `ON`（若网络可用） | 关闭则无手柄 |
 | `CPAP_BUILD_TESTS` | `ON` | 单元测试 |
 | `CPAP_WARNINGS_AS_ERRORS` | `OFF`（CI 中 `ON`） | |
@@ -59,14 +62,15 @@ build/            （Debug）
 build-release/    （Release）
 ├─ cpap_app.exe
 ├─ Qt6*.dll / platforms/ / qml/ ...
-├─ mpv-2.dll / libmpv-2.dll      （若启用）
+├─ avcodec-62.dll / avformat-62.dll / ... （FFmpeg）
+├─ libplacebo-387.dll / ass-9.dll / freetype.dll / harfbuzz.dll / fribidi-0.dll
 └─ SDL3.dll                      （若启用）
 
 bin/              ← 发行版镜像（与发布包结构完全一致）
 ├─ cpap_app.exe
 ├─ Qt6*.dll、d3dcompiler_47.dll、dxcompiler.dll ...
 ├─ platforms/ qml/ imageformats/ iconengines/ tls/ ...
-└─ libmpv-2.dll                  （若启用）
+└─ FFmpeg / libplacebo / libass 等运行库（见上）
 ```
 
 > Windows 构建在链接后会自动执行 `windeployqt`，把 Qt DLL、插件和 QML 模块
@@ -83,7 +87,7 @@ bin/              ← 发行版镜像（与发布包结构完全一致）
 - `windeployqt --qmldir src/ui/qml <exe>` 部署 Qt 运行库与 QML 模块；
 - `main.cpp` 启动时 `engine.addImportPath(applicationDirPath() + "/qml")`；
 - **不生成 `qt.conf`**（保留 Qt 默认插件搜索路径，测试的 offscreen 插件才能加载）；
-- 已有的 mpv / SDL3 DLL 拷贝步骤保持不变。
+- 管线运行库（FFmpeg / libplacebo / libass 及其依赖）由 CPAP_PIPELINE_RUNTIME_DLLS 列表一并拷贝；SDL3 可选。
 
 ### 6.1 发行版镜像目录 `bin/`
 
@@ -92,7 +96,7 @@ bin/              ← 发行版镜像（与发布包结构完全一致）
 | 位置 | `${CMAKE_SOURCE_DIR}/bin`，由缓存变量 `CPAP_DIST_DIR` 覆盖 |
 | 开关 | `-DCPAP_SYNC_DIST=OFF` 可关闭 |
 | 同步时机 | **每次** `cmake --build`（ALL 目标 `cpap_dist`，每次构建都会执行） |
-| 同步内容 | 最新 `cpap_app.exe`、`windeployqt` 完整输出（Qt DLL/插件/QML）、mpv/SDL3 DLL |
+| 同步内容 | 最新 `cpap_app.exe`、`windeployqt` 完整输出（Qt DLL/插件/QML）、管线运行库、SDL3 DLL |
 | 缺文件自愈 | 只删掉 `bin/` 里的某个 DLL 后重新构建即可补齐 |
 | Debug 构建 | 默认**不**同步，避免调试版 exe / `*d.dll` 混进发行镜像（`-DCPAP_SYNC_DIST_DEBUG=ON` 可强制） |
 | 版本控制 | 已在 `.gitignore` 忽略 |
@@ -104,7 +108,7 @@ bin/              ← 发行版镜像（与发布包结构完全一致）
 
 ```powershell
 windeployqt --qmldir src/ui/qml bin/cpap_app.exe
-Copy-Item third_party/mpv/mpv-2.dll bin/
+# 管线运行库由 Release 构建自动同步（cpap_dist 目标）；SDL3 手动拷：
 Copy-Item third_party/sdl3/bin/SDL3.dll bin/
 ```
 
@@ -114,30 +118,32 @@ Copy-Item third_party/sdl3/bin/SDL3.dll bin/
 cpAnyPlayer-0.1.0-win64/
 ├─ cpAnyPlayer.exe
 ├─ Qt6*.dll
-├─ mpv-2.dll
+├─ FFmpeg / libplacebo / libass 运行库
 ├─ SDL3.dll
 ├─ platforms/qwindows.dll
 ├─ qml/
 ├─ licenses/
 │  ├─ Qt-LGPL-3.0.txt
-│  ├─ mpv-LGPL-2.1.txt
+│  ├─ FFmpeg-LGPL-2.1.txt
+│  ├─ libplacebo-LGPL-2.1.txt
+│  ├─ libass-ISC.txt
 │  └─ SDL3-zlib.txt
 └─ README.txt
 ```
 
 ### 6.2 运行期诊断开关
 
-排查「CPU 占用高 / 画面异常 / 渲染后端差异」时，可用环境变量覆盖 mpv 选项（仅在 `mpv_initialize` 之前生效）：
+排查「CPU 占用高 / 画面异常 / 渲染路径差异」时，可用环境变量切换 NativePipeline 的行为：
 
 ```powershell
-# 关闭硬件解码（对比软解/硬解的 CPU 差异）
-$env:CPAP_MPV_OPT = "hwdec=no"
-# 强制指定硬解，避免 auto-safe 在部分显卡上退回软解
-$env:CPAP_MPV_OPT = "hwdec=d3d11va"
-# 排查抖动/掉帧时常用的组合
-$env:CPAP_MPV_OPT = "hwdec=d3d11va;d3d11-flip=yes;video-sync=display-resample"
-# 切换 GPU 后端（等价于 设置 → 渲染 API，但可绕过已保存设置）
-$env:CPAP_MPV_GPU = "vulkan"    # 或留空使用 D3D11
+# 强制走 CPU 回读路径（排查零拷贝/D3D11 问题）
+$env:CPAP_FORCE_READBACK = "1"
+# 强制 SDR（关闭 HDR 交换链，排查色调映射与显示器能力协商）
+$env:CPAP_FORCE_SDR = "1"
+# 视频渲染超采样倍数：纹理按 N 倍分辨率渲染
+$env:CPAP_RENDER_SCALE = "1.5"
+# 字幕单独超采样（默认 2.0）
+$env:CPAP_SUBTITLE_SCALE = "2"
 
 bin\cpap_app.exe "影片.mkv"
 ```
@@ -159,7 +165,7 @@ bin\cpap_app.exe "影片.mkv"
    若是 `(none)` / `no`，说明退回了软解，用上面的 `hwdec=d3d11va` 试。
 2. **看是否在解码之外**：暂停后 CPU 应回落到接近 0；不回落则用任务管理器的
    「详细信息 → 分析等待链」或 Process Explorer 看具体线程。
-3. **看渲染后端**：同一文件对比 `CPAP_MPV_GPU=vulkan` 与默认 D3D11 的占用。
+3. **看渲染路径**：对比 `CPAP_FORCE_READBACK=1`（CPU 回读）与默认零拷贝的占用差异。
 4. 进度条缩略图使用第二路解码器，**只在首次悬停时才启动**；如果从未用过预览，
    它不会占用任何解码资源。
 
@@ -220,7 +226,7 @@ if ($bad) { $bad; exit 1 }
 
 | 平台 | 工具链 | 关键点 |
 |---|---|---|
-| Android | NDK r27 + Qt for Android | `SurfaceView` JNI；mpv 需 NDK 构建 |
+| Android | NDK r27 + Qt for Android | 与 Windows 同一套 NativePipeline（`AHardwareBuffer` 垫片待真机验证） |
 | Linux | GCC 13 / Clang 18 + CMake | PipeWire、VA-API 开发包 |
 
 **要求：** CMake 中平台相关代码只允许出现在 `src/platform/<os>/CMakeLists.txt`，由顶层 `if()` 引入。业务目标不加平台分支。

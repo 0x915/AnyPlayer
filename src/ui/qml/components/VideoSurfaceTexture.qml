@@ -32,7 +32,7 @@ Item {
         if (layerWidth < 1 || layerHeight < 1)
             return
         const dpr = window.screen ? window.screen.devicePixelRatio : 1
-        app.updateNativeSurfaceSize(Math.round(layerWidth * dpr), Math.round(layerHeight * dpr))
+        app.updateVideoSurfaceSize(Math.round(layerWidth * dpr), Math.round(layerHeight * dpr))
     }
 
     onLayerWidthChanged: reportSurfaceSize()

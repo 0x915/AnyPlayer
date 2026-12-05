@@ -42,7 +42,6 @@ class PlayerService : public QObject, public IStatusSink {
     Q_PROPERTY(qint64 previewFrameMs READ previewFrameMs NOTIFY previewFrameChanged)
     // 管线能力（doc/17 §5）：UI 只读，用来选择浮层载体 / 展示信息，不分叉布局
     Q_PROPERTY(bool videoSceneTexture READ videoSceneTexture NOTIFY videoCapsChanged)
-    Q_PROPERTY(bool videoNativeSurface READ videoNativeSurface NOTIFY videoCapsChanged)
     Q_PROPERTY(bool videoHdrPassthrough READ videoHdrPassthrough NOTIFY videoCapsChanged)
     Q_PROPERTY(QString videoPipelineDetail READ videoPipelineDetail NOTIFY videoCapsChanged)
     Q_PROPERTY(QString errorText READ errorText NOTIFY statusChanged)
@@ -123,7 +122,6 @@ public slots:
     void setVideoCaps(const pipeline::VideoCaps& caps);
     const pipeline::VideoCaps& videoCaps() const { return videoCaps_; }
     bool videoSceneTexture() const { return videoCaps_.sceneTexture; }
-    bool videoNativeSurface() const { return videoCaps_.nativeSurface; }
     bool videoHdrPassthrough() const { return videoCaps_.hdrPassthrough; }
     QString videoPipelineDetail() const { return videoCaps_.detail; }
 

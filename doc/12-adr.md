@@ -524,3 +524,39 @@ Vulkan 是 libplacebo 的一等后端，可以统一三平台的着色器与后�
 | 自研 Vulkan 渲染器 | 解码、色彩管理、HDR 元数据全部要自己做 |
 | 只依赖 GLES | 无法满足“跨平台一致”和 HDR 输出目标 |
 
+
+## ADR-022 · 移除 libmpv 后端，NativePipeline 成为唯一后端
+
+> 日期：2026-12-06　｜　状态：已实施　｜　取代 ADR-006 / ADR-007 / ADR-020 / ADR-021 的后端结论
+
+**背景**
+S1–S3 完成后，FFmpeg + libplacebo/Vulkan 已经在 Windows 上跑通软/硬解、HDR 直通、
+libass 字幕叠加与 GPU 零拷贝。libmpv 后端只剩两个作用：历史参照、以及"效果面对照"。
+它同时带来三项持续成本：
+1. 双后端让所有 UI 改动都要验证两遍（预览缩略图、渲染 API 选项、caps 分叉）；
+2. 维护 `MpvPlayer` / `MpvVideoItem` / `MpvNativeVideoItem` / `MpvPreviewThumbnailer`
+   四套与 NativePipeline 语义重复的实现；
+3. 依赖面多一个 430MB 的 `third_party/mpv`，以及 Android 侧需要替换 `libc++_shared.so`
+   的打包特例。
+
+**决策**
+- 删除 `src/backend/mpv/**`、`IVideoPresenter` / `NullVideoPresenter`、
+  `platform/android_video_surface.*`、`scripts/fetch-mpv-android.ps1` 与 `third_party/mpv`；
+- 删除 `CPAP_WITH_MPV` 构建选项；`NativePipeline` 是唯一后端；
+- 视频输出统一为"场景纹理"（`SinkKind::SceneTexture`）：渲染结果交给 Qt 场景图，
+  浮层天然叠在画面之上，HDR 由 `QSG_RHI_HDR` 交换链负责；
+- 管线契约里删掉 `EngineInternal` / `NativeSurface` 等只为引擎后端存在的枚举值；
+- `--backend` 参数保留但只接受 native（其余值打警告并回落）。
+
+**后果**
+- 依赖清单变为：Qt 6 + FFmpeg + libplacebo + libass（freetype/harfbuzz/fribidi/libunibreak）+ 可选 SDL3；
+- 进度条缩略图暂时失去实现（原由 `MpvPreviewThumbnailer` 提供第二路解码），
+  后续用 FFmpeg 单独解码一路做原生 thumbnailer；
+- 位图字幕（PGS/DVD）仍未支持，与本次移除无关；
+- 效果面只剩一套算法，符合 C2「无平台分支」与"一份算法跨三平台"的原始目标。
+
+**放弃的替代方案**
+| 方案 | 原因 |
+|---|---|
+| 保留 libmpv 作为可选后端 | 需要长期双份验证与两套 caps 测试矩阵，收益（对照）可由基线截图替代 |
+| 保留 mpv 仅作 Android 输出 | 违反"三平台同一套算法"，且 Android 侧打包特例会一直存在 |

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-// 演示后端：无 libmpv 时也能启动、跑通交互与状态契约。
+// 演示后端：没有可用解码器时也能启动、跑通交互与状态契约。
 #pragma once
 
 #include "cpap/core/player_backend.h"

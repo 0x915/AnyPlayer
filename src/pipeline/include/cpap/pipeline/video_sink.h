@@ -2,12 +2,10 @@
 //
 // 管线契约 · 视频呈现
 //
-// 两条路线，同一个接口；UI 只看 VideoCaps::sink：
-//   A. SceneTexture  —— 渲染结果作为 QML 场景图纹理：浮层直接叠在视频上，
-//                      单一交换链，HDR 由 Qt（QSG_RHI_HDR=scrgb|hdr10）负责。
-//   B. NativeSurface —— 自建 VkSwapchain（或用引擎自绘）：HDR 由我们自己
-//                      设置 colorspace/元数据；浮层改用「穿透置顶窗」。
-// 二者对用户呈现的视觉结果必须一致（布局、尺寸、交互完全相同）。
+// 单一路线：SceneTexture —— 渲染结果作为 QML 场景图纹理：浮层直接叠在视频上，
+// 单一交换链，HDR 由 Qt（QSG_RHI_HDR=scrgb|hdr10）负责。
+// 将来若需要自建 VkSwapchain（HDR 元数据自己管、浮层改用穿透置顶窗），
+// 仍由同一个 IVideoSink 接口承载，UI 只看 VideoCaps::sink 而不分叉布局。
 #pragma once
 
 #include <functional>

@@ -2,7 +2,7 @@
 //
 // 管线契约 · 音频输出
 //
-// 目标（对齐 mpv 的 ao 层）：
+// 目标：
 //   · 高规格：float32、多声道、192kHz、独占模式
 //   · 直通：AC3 / E-AC3 / TrueHD / DTS / DTS-HD（按设备能力协商）
 //   · 平台实现隔离在 src/pipeline/platform/<platform>/：
