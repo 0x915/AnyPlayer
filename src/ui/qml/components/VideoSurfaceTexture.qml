@@ -6,15 +6,35 @@ import Cpap 1.0
 Item {
     id: root
 
-    VideoTextureItem {
-        objectName: "nativeVideoOutput"
+    // GPU 零拷贝（Windows/D3D11）：直接采样 libplacebo 渲染好的显存纹理。
+    Loader {
         anchors.fill: parent
-        visible: app.player.hasMedia && !app.dialogOpen
+        active: app.gpuZeroCopy
+        sourceComponent: Component {
+            D3d11VideoItem {
+                objectName: "nativeVideoOutput"
+                visible: app.player.hasMedia && !app.dialogOpen
+                Component.onCompleted: {
+                    if (typeof nativeVideo !== "undefined")
+                        nativeVideo.frameTextureReady.connect(setVideoTexture)
+                }
+            }
+        }
+    }
 
-        // 帧信号来自工作线程，Qt 会自动排队到 GUI 线程。
-        Component.onCompleted: {
-            if (app.nativePipeline && typeof nativeVideo !== "undefined")
-                nativeVideo.frameReady.connect(setFrame)
+    // 回读路径（其他平台 / 无 D3D11 共享时）。
+    Loader {
+        anchors.fill: parent
+        active: !app.gpuZeroCopy
+        sourceComponent: Component {
+            VideoTextureItem {
+                objectName: "nativeVideoOutput"
+                visible: app.player.hasMedia && !app.dialogOpen
+                Component.onCompleted: {
+                    if (app.nativePipeline && typeof nativeVideo !== "undefined")
+                        nativeVideo.frameReady.connect(setFrame)
+                }
+            }
         }
     }
 }

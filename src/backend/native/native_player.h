@@ -21,6 +21,7 @@
 
 #include "cpap/core/player_backend.h"
 #include "cpap/pipeline/audio_sink.h"
+#include "cpap/pipeline/gpu_context.h"
 #include "cpap/pipeline/render_settings.h"
 #include "cpap/pipeline/video_caps.h"
 
@@ -29,7 +30,8 @@ class FfmpegDemuxer;
 class FfmpegDecoder;
 class FfmpegAudioDecoder;
 class VkContext;
-class PlaceboVkRenderer;
+class GpuVideoTexture;
+class PlaceboRenderer;
 } // namespace cpap::pipeline
 
 namespace cpap::backend {
@@ -67,12 +69,18 @@ public:
 
     pipeline::VideoCaps videoCaps() const { return caps_; }
 
+    /// 零拷贝模式：由外部提供 GPU 上下文与 D3D11 设备（与 Qt 场景图同一个），
+    /// 渲染结果直接作为纹理交给 Qt，不做任何 CPU 回读。须在 open 前设置。
+    void setGpuContext(pipeline::GpuContext* ctx, void* d3d11Device);
+
     /// 输出到 HDR 交换链（scRGB 线性 FP16）：由 main 依据显示器状态决定，须在 open 前设置。
     void setHdrOutput(bool enabled) { hdrOutput_ = enabled; }
 
 signals:
     /// 工作线程 → UI 线程（自动 queued）。
     void frameReady(const QImage& frame);
+    /// 零拷贝：直接给 Qt 一个 D3D11 纹理（quintptr 承载 ID3D11Texture2D*）。
+    void frameTextureReady(quintptr texture, int width, int height, bool hdr);
     void statusChanged();
 
 private:
@@ -95,7 +103,13 @@ private:
 
     // 工作线程独占
     std::unique_ptr<pipeline::VkContext> vk_;
-    std::unique_ptr<pipeline::PlaceboVkRenderer> renderer_;
+    pipeline::GpuContext* gpuContext_ = nullptr;  ///< 非空则走零拷贝（由 main 提供并持有）
+    void* d3d11Device_ = nullptr;
+    std::unique_ptr<pipeline::PlaceboRenderer> renderer_;
+#if defined(Q_OS_WIN)
+    std::unique_ptr<pipeline::GpuVideoTexture> gpuTexture_;
+    pl_tex zeroCopyTarget_ = nullptr;
+#endif
     std::unique_ptr<pipeline::FfmpegDemuxer> demuxer_;
     std::unique_ptr<pipeline::FfmpegDecoder> decoder_;
     std::unique_ptr<pipeline::FfmpegAudioDecoder> audioDecoder_;
@@ -118,5 +132,10 @@ private:
 } // namespace cpap::backend
 
 Q_DECLARE_METATYPE(QImage)
+
+
+
+
+
 
 

@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#endif
 #include "backend/native/native_player.h"
 
 #include <QDebug>
@@ -14,6 +19,7 @@
 #include "pipeline/ffmpeg/ffmpeg_decoder.h"
 #include "pipeline/ffmpeg/ffmpeg_demuxer.h"
 #if defined(Q_OS_WIN)
+#include "pipeline/platform/win32/gpu_video_texture.h"
 #include "pipeline/platform/win32/wasapi_sink.h"
 #endif
 #include "pipeline/vulkan/placebo_renderer.h"
@@ -70,6 +76,12 @@ NativePlayer::~NativePlayer()
 void NativePlayer::setStatusSink(IStatusSink* sink)
 {
     sink_ = sink;
+}
+
+void NativePlayer::setGpuContext(pipeline::GpuContext* ctx, void* d3d11Device)
+{
+    gpuContext_ = ctx;
+    d3d11Device_ = d3d11Device;
 }
 
 void NativePlayer::pushStatus(const PlayerStatus& st)
@@ -320,17 +332,19 @@ void NativePlayer::runLoop()
     std::string err;
 
     // ---- Vulkan 设备 + 渲染器 ----
-    vk_ = std::make_unique<pipeline::VkContext>();
-    pipeline::VkContextOptions vkOpts;
-    vkOpts.shareWithQt = false;  // 离屏渲染，呈现走回读
-    if (!vk_->create(vkOpts, &err)) {
-        PlayerStatus st = status();
-        st.state = PlaybackState::Error;
-        st.error = ErrorCode::Internal;
-        st.errorDetail = "Vulkan: " + err;
-        pushStatus(st);
-        running_ = false;
-        return;
+    if (!gpuContext_) {
+        vk_ = std::make_unique<pipeline::VkContext>();
+        pipeline::VkContextOptions vkOpts;
+        vkOpts.swapchainColorspace = true;
+        if (!vk_->create(vkOpts, &err)) {
+            PlayerStatus st = status();
+            st.state = PlaybackState::Error;
+            st.error = ErrorCode::Internal;
+            st.errorDetail = "Vulkan: " + err;
+            pushStatus(st);
+            running_ = false;
+            return;
+        }
     }
 
     // ---- 解封装 + 解码 ----
@@ -375,8 +389,9 @@ void NativePlayer::runLoop()
     out.hdrSupported = hdrOutput_;
     out.sdrWhiteNits = 203.0;
 
-    renderer_ = std::make_unique<pipeline::PlaceboVkRenderer>();
-    if (!renderer_->init(settings_, out, vk_.get(), &err)) {
+    renderer_ = std::make_unique<pipeline::PlaceboRenderer>();
+    pipeline::GpuContext* gpuCtx = gpuContext_ ? gpuContext_ : vk_.get();
+    if (!renderer_->init(settings_, out, gpuCtx, &err)) {
         PlayerStatus st = status();
         st.state = PlaybackState::Error;
         st.error = ErrorCode::Internal;
@@ -453,6 +468,27 @@ void NativePlayer::runLoop()
     target.height = out.height;
     target.bitDepth = out.bitDepth;
     target.colorSpace = out.colorSpace;
+
+#if defined(Q_OS_WIN)
+    // 零拷贝：渲染进与 Qt 共享的 D3D11 纹理，渲染完直接把纹理交给场景图。
+    if (gpuContext_ && d3d11Device_) {
+        gpuTexture_ = std::make_unique<pipeline::GpuVideoTexture>();
+        if (!gpuTexture_->create(*gpuContext_, d3d11Device_, out.width, out.height, hdrOutput_,
+                                 &err)) {
+            PlayerStatus st = status();
+            st.state = PlaybackState::Error;
+            st.error = ErrorCode::Internal;
+            st.errorDetail = "零拷贝纹理: " + err;
+            pushStatus(st);
+            running_ = false;
+            return;
+        }
+        zeroCopyTarget_ = gpuTexture_->placeboTexture();
+        target.native = &zeroCopyTarget_;
+        qInfo("[cpap] 零拷贝呈现：D3D11 %dx%d %s", out.width, out.height,
+              hdrOutput_ ? "RGBA16F(scRGB)" : "RGBA8");
+    }
+#endif
 
     // ---- 播放循环 ----
     int64_t clockBase = 0;
@@ -570,15 +606,32 @@ void NativePlayer::runLoop()
         if (!renderer_->render(frame, nullptr, {}, target, &err))
             continue;
 
+#if defined(Q_OS_WIN)
+        // 零拷贝路径：GPU 内的纹理直接交给 Qt，不做任何回读。
+        if (gpuTexture_ && gpuTexture_->valid()) {
+            gpuTexture_->finishWrites();
+            emit frameTextureReady(quintptr(gpuTexture_->d3d11Texture()), out.width, out.height,
+                                   hdrOutput_);
+            const int64_t nowMs = steadyMs();
+            if (nowMs - lastStatusPush > 200) {
+                lastStatusPush = nowMs;
+                PlayerStatus s = status();
+                s.positionMs = frame.ptsMs;
+                pushStatus(s);
+            }
+            continue;
+        }
+#endif
+
         std::vector<uint8_t> pixels;
         int w = 0;
         int h = 0;
-        pipeline::PlaceboVkRenderer::PixelFormat pixelFormat;
+        pipeline::PlaceboRenderer::PixelFormat pixelFormat;
         if (!renderer_->readbackFrame(&pixels, &w, &h, &pixelFormat, &err))
             continue;
 
         // HDR 输出是 scRGB 线性 FP16，SDR 是 RGBA8；两者都能被 Qt 场景图采样。
-        const bool fp16 = pixelFormat == pipeline::PlaceboVkRenderer::PixelFormat::Rgba16F;
+        const bool fp16 = pixelFormat == pipeline::PlaceboRenderer::PixelFormat::Rgba16F;
         QImage image(w, h, fp16 ? QImage::Format_RGBA16FPx4 : QImage::Format_RGBA8888);
         if (image.isNull())
             continue;
@@ -629,6 +682,10 @@ void NativePlayer::runLoop()
 }
 
 } // namespace cpap::backend
+
+
+
+
 
 
 

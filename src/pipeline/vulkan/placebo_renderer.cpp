@@ -16,7 +16,7 @@
 #include <libplacebo/tone_mapping.h>
 #include <libplacebo/utils/upload.h>
 #include <libplacebo/vulkan.h>
-#include "pipeline/vulkan/vk_context.h"
+#include "cpap/pipeline/gpu_context.h"
 
 namespace cpap::pipeline {
 
@@ -182,9 +182,9 @@ void fillTargetFrame(pl_frame* dst, pl_tex tex, OutputColorSpace space)
 
 } // namespace
 
-PlaceboVkRenderer::PlaceboVkRenderer() = default;
+PlaceboRenderer::PlaceboRenderer() = default;
 
-PlaceboVkRenderer::~PlaceboVkRenderer()
+PlaceboRenderer::~PlaceboRenderer()
 {
     releasePlanes();
     if (target_) {
@@ -197,13 +197,13 @@ PlaceboVkRenderer::~PlaceboVkRenderer()
     }
 }
 
-bool PlaceboVkRenderer::init(const RenderSettings& settings, const OutputSpec& out,
+bool PlaceboRenderer::init(const RenderSettings& settings, const OutputSpec& out,
                              void* vkContext, std::string* err)
 {
     err_.clear();
-    vk_ = static_cast<VkContext*>(vkContext);
+    vk_ = static_cast<GpuContext*>(vkContext);
     if (!vk_ || !vk_->valid()) {
-        err_ = "VkContext 无效";
+        err_ = "GPU 上下文无效";
         if (err)
             *err = err_;
         return false;
@@ -223,19 +223,19 @@ bool PlaceboVkRenderer::init(const RenderSettings& settings, const OutputSpec& o
     return true;
 }
 
-void PlaceboVkRenderer::updateSettings(const RenderSettings& settings)
+void PlaceboRenderer::updateSettings(const RenderSettings& settings)
 {
     settings_ = settings;
 }
 
-void PlaceboVkRenderer::updateOutput(const OutputSpec& out)
+void PlaceboRenderer::updateOutput(const OutputSpec& out)
 {
     output_ = out;
     if (out.colorSpace != OutputColorSpace::Unknown)
         actualSpace_ = out.colorSpace;
 }
 
-bool PlaceboVkRenderer::ensureTarget(int width, int height, OutputColorSpace space,
+bool PlaceboRenderer::ensureTarget(int width, int height, OutputColorSpace space,
                                      std::string* err)
 {
     if (!vk_)
@@ -291,7 +291,7 @@ bool PlaceboVkRenderer::ensureTarget(int width, int height, OutputColorSpace spa
     return true;
 }
 
-bool PlaceboVkRenderer::uploadSource(const DecodedFrame& frame, pl_frame* src, std::string* err)
+bool PlaceboRenderer::uploadSource(const DecodedFrame& frame, pl_frame* src, std::string* err)
 {
     pl_gpu gpu = vk_->gpu();
     *src = pl_frame{};
@@ -370,7 +370,7 @@ bool PlaceboVkRenderer::uploadSource(const DecodedFrame& frame, pl_frame* src, s
     return true;
 }
 
-bool PlaceboVkRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays,
+bool PlaceboRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays,
                                        std::string* err)
 {
     pl_gpu gpu = vk_->gpu();
@@ -444,7 +444,7 @@ bool PlaceboVkRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays
     return true;
 }
 
-pl_render_params PlaceboVkRenderer::buildParams() const
+pl_render_params PlaceboRenderer::buildParams() const
 {
     pl_render_params params = pl_render_default_params;
 
@@ -509,7 +509,7 @@ pl_render_params PlaceboVkRenderer::buildParams() const
     return params;
 }
 
-bool PlaceboVkRenderer::render(const DecodedFrame& frame, void* imported,
+bool PlaceboRenderer::render(const DecodedFrame& frame, void* imported,
                                const std::vector<OverlayLayer>& overlays,
                                const RenderTarget& target, std::string* err)
 {
@@ -579,7 +579,7 @@ bool PlaceboVkRenderer::render(const DecodedFrame& frame, void* imported,
     return true;
 }
 
-void PlaceboVkRenderer::clear(const RenderTarget& target)
+void PlaceboRenderer::clear(const RenderTarget& target)
 {
     if (!vk_ || !renderer_)
         return;
@@ -596,7 +596,7 @@ void PlaceboVkRenderer::clear(const RenderTarget& target)
     pl_frame_clear(vk_->gpu(), &dst, black);
 }
 
-bool PlaceboVkRenderer::readbackRgba8(std::vector<uint8_t>* rgba, int* width, int* height,
+bool PlaceboRenderer::readbackRgba8(std::vector<uint8_t>* rgba, int* width, int* height,
                                       std::string* err)
 {
     if (!target_ || !vk_) {
@@ -649,7 +649,7 @@ bool PlaceboVkRenderer::readbackRgba8(std::vector<uint8_t>* rgba, int* width, in
     return true;
 }
 
-bool PlaceboVkRenderer::readbackFrame(std::vector<uint8_t>* data, int* width, int* height,
+bool PlaceboRenderer::readbackFrame(std::vector<uint8_t>* data, int* width, int* height,
                                       PixelFormat* format, std::string* err)
 {
     if (!target_ || !vk_) {
@@ -684,7 +684,7 @@ bool PlaceboVkRenderer::readbackFrame(std::vector<uint8_t>* data, int* width, in
     return true;
 }
 
-void PlaceboVkRenderer::releasePlanes()
+void PlaceboRenderer::releasePlanes()
 {
     if (!vk_)
         return;
@@ -700,6 +700,8 @@ void PlaceboVkRenderer::releasePlanes()
 }
 
 } // namespace cpap::pipeline
+
+
 
 
 

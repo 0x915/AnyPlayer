@@ -12,19 +12,19 @@
 #include <libplacebo/gpu.h>
 #include <libplacebo/renderer.h>
 
+#include "cpap/pipeline/gpu_context.h"
 #include "cpap/pipeline/video_renderer.h"
 
 namespace cpap::pipeline {
 
-class VkContext;
 
-class PlaceboVkRenderer final : public IVideoRenderer {
+class PlaceboRenderer final : public IVideoRenderer {
 public:
-    PlaceboVkRenderer();
-    ~PlaceboVkRenderer() override;
+    PlaceboRenderer();
+    ~PlaceboRenderer() override;
 
-    PlaceboVkRenderer(const PlaceboVkRenderer&) = delete;
-    PlaceboVkRenderer& operator=(const PlaceboVkRenderer&) = delete;
+    PlaceboRenderer(const PlaceboRenderer&) = delete;
+    PlaceboRenderer& operator=(const PlaceboRenderer&) = delete;
 
     bool init(const RenderSettings& settings, const OutputSpec& out,
               void* vkContext, std::string* err) override;
@@ -59,7 +59,7 @@ private:
     pl_render_params buildParams() const;
     void releasePlanes();
 
-    VkContext* vk_ = nullptr;
+    GpuContext* vk_ = nullptr;
     pl_renderer renderer_ = nullptr;
     RenderSettings settings_;
     OutputSpec output_;
@@ -87,3 +87,5 @@ private:
 };
 
 } // namespace cpap::pipeline
+
+

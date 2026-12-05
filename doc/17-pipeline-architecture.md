@@ -257,6 +257,19 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 
 打包只带运行库（`bin/` 现有 `cpap_dist` 机制扩展），不提供依赖源码。
 
+### 6.4 GPU 内直通（零拷贝）的实测结论
+
+目标：视频像素全程留在显存，不做 GPU→CPU→GPU。
+
+| 方案 | 实测结果 |
+|---|---|
+| Vulkan 建图 → 导 NT 句柄 → D3D11 `OpenSharedResource1` | ❌ 核显(Intel UHD)与独显(RTX 3070)均返回 `E_INVALIDARG` |
+| D3D11 建共享纹理 → 导入 Vulkan | ⚠️ 仅 `SHARED_NTHANDLE \| SHARED_KEYEDMUTEX` 能创建；keyed mutex 要求每次访问 `Acquire`，Qt 的 RHI 不会做 |
+| **libplacebo 的 D3D11 后端 + 与 Qt 共用同一 D3D11 设备** | ✅ 已实现（`src/pipeline/platform/win32/d3d11_context.cpp`、`gpu_video_texture.cpp`、`backend/native/d3d11_video_item.cpp`），libplacebo 已按 `-Dd3d11=enabled` 构建 |
+
+当前状态：默认仍走「渲染 → 回读 → QSGTexture」（实测 1-2ms/帧，颜色/HDR 均正确）；
+零拷贝路径已完整实现但需 `CPAP_GPU_ZEROCOPY=1` 显式开启——工作线程渲染与 GUI 线程渲染
+共用同一 D3D11 设备时会出现卡死，需要在 GUI 线程渲染（`QTimer` 节拍）或改用 deferred context 才能默认启用。
 ## 11. 阶段计划与验收
 
 | 阶段 | 内容 | 验收（必须同时满足 C1/C3） |
@@ -293,6 +306,7 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 - **ADR-013**：解码统一走 FFmpeg hwaccel 抽象，**只使用平台 hwaccel**（Windows d3d11va / Android mediacodec / Linux vaapi），Vulkan 不参与解码、只做画面算法；退路是软件解码。（否决理由记录：FFmpeg 的 Vulkan 解码实测崩溃；DirectShow/LAV 属平台专有且破坏 C2/C4。）
 - **ADR-014**：引入闭源引擎（如 MDK）仅作为可选后端，不进默认构建（理由：自有代码开源、不盈利、只带运行库；但避免被单一供应商绑定）。**已实测（见 [18 · MDK 后端](18-mdk-backend.md)）**：MDK 的 Vulkan 渲染路径当前不可用，只能走 D3D11 foreign context，因此它无法替代本项目的 Vulkan 算法面，仅保留为 Windows 侧 HDR 增强的可选项。
 - **ADR-015**：UI 一致性用"能力只影响浮层载体"规则 + offscreen 像素基线强制（理由：C3）。
+
 
 
 

@@ -227,7 +227,7 @@ int main(int argc, char** argv)
     output.bitDepth = 8;
     output.sdrWhiteNits = 203.0;
 
-    cpap::pipeline::PlaceboVkRenderer renderer;
+    cpap::pipeline::PlaceboRenderer renderer;
     if (!renderer.init(settings, output, &vk, &err)) {
         std::fprintf(stderr, "初始化渲染器失败: %s\n", err.c_str());
         return 1;
@@ -268,3 +268,4 @@ int main(int argc, char** argv)
                 static_cast<long long>(elapsed));
     return 0;
 }
+

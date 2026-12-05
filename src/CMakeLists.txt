@@ -19,6 +19,10 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
         set(_cpap_platform_src
             pipeline/platform/win32/hw_preference_win32.cpp
             pipeline/platform/win32/vk_surface_ext_win32.cpp
+            pipeline/platform/win32/gpu_video_texture.cpp
+            pipeline/platform/win32/gpu_video_texture.h
+            pipeline/platform/win32/d3d11_context.cpp
+            pipeline/platform/win32/d3d11_context.h
             pipeline/platform/win32/wasapi_sink.cpp
             pipeline/platform/win32/wasapi_sink.h)
     elseif (ANDROID)
@@ -33,8 +37,14 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
 
     # 平台常量实现放独立目标，解码与渲染两侧共用（内部无平台宏、无 FFmpeg 头）。
     add_library(cpap_pipeline_platform STATIC ${_cpap_platform_src})
-    target_include_directories(cpap_pipeline_platform PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+    target_include_directories(cpap_pipeline_platform
+        PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+        PRIVATE ${CPAP_VULKAN_INCLUDE_DIR} ${CPAP_LIBPLACEBO_INCLUDE_DIR})
     target_link_libraries(cpap_pipeline_platform PUBLIC cpap_pipeline_contract)
+    if (WIN32)
+        # 平台相关的 Vulkan 类型（共享句柄）需要该宏在 vulkan.h 之前生效。
+        target_compile_definitions(cpap_pipeline_platform PRIVATE VK_USE_PLATFORM_WIN32_KHR)
+    endif()
     cpap_set_warnings(cpap_pipeline_platform)
 
     add_library(cpap_pipeline_ffmpeg STATIC
@@ -129,6 +139,15 @@ if (CPAP_PIPELINE_ENABLED)
     target_link_libraries(cpap_backend_native PUBLIC
         cpap_core cpap_player cpap_pipeline_vulkan cpap_pipeline_ffmpeg
         Qt6::Core Qt6::Gui Qt6::Quick)
+    if (WIN32)
+        # 零拷贝路径：直接采样 D3D11 纹理（需要 QRhi 的私有头）。
+        target_sources(cpap_backend_native PRIVATE
+            backend/native/d3d11_video_item.cpp
+            backend/native/d3d11_video_item.h
+        )
+        target_include_directories(cpap_backend_native PRIVATE ${Qt6Gui_PRIVATE_INCLUDE_DIRS})
+        target_link_libraries(cpap_backend_native PUBLIC cpap_pipeline_platform d3d11 dxgi)
+    endif()
     cpap_set_warnings(cpap_backend_native)
 endif()
 
@@ -507,6 +526,7 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
         )
     endif()
 endif()
+
 
 
 

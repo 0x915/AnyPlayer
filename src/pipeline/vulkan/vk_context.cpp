@@ -2,6 +2,8 @@
 #include "pipeline/vulkan/vk_context.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
 
 #include <vulkan/vulkan.h>
@@ -19,6 +21,64 @@ void VkContext::logTrampoline(void* priv, pl_log_level level, const char* msg)
     auto* self = static_cast<VkContext*>(priv);
     if (self && self->logCallback_)
         self->logCallback_(self->logPriv_, int(level), msg);
+}
+
+VkPhysicalDevice VkContext::pickPhysicalDevice(VkInstance instance,
+                                               const VkContextOptions& opts,
+                                               std::string* err)
+{
+    uint32_t count = 0;
+    if (vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS || count == 0) {
+        if (err)
+            *err = "没有可用的 Vulkan 物理设备";
+        return VK_NULL_HANDLE;
+    }
+
+    std::vector<VkPhysicalDevice> devices(count);
+    vkEnumeratePhysicalDevices(instance, &count, devices.data());
+
+    // 选择策略：CPAP_GPU=integrated|discrete|<名称片段>；默认 auto。
+    const char* env = std::getenv("CPAP_GPU");
+    const std::string prefer = env ? env : "auto";
+
+    auto typeRank = [&opts](VkPhysicalDeviceType type) {
+        // 默认 auto：优先核显（显示输出通常在核显上，便于与 Qt 的 D3D11 零拷贝）。
+        if (type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+            return 0;
+        if (type == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+            return 1;
+        if (type == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU)
+            return 2;
+        if (opts.allowSoftware)
+            return 3;  // CPU / other
+        return 99;     // 软实现：不允许则排在最后
+    };
+
+    VkPhysicalDevice best = VK_NULL_HANDLE;
+    int bestRank = 999;
+    for (VkPhysicalDevice dev : devices) {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(dev, &props);
+
+        int rank = 0;
+        if (prefer == "integrated")
+            rank = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 0 : 50;
+        else if (prefer == "discrete")
+            rank = props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 0 : 50;
+        else if (prefer != "auto")
+            rank = std::string(props.deviceName).find(prefer) != std::string::npos ? 0 : 50;
+        else
+            rank = typeRank(props.deviceType);
+
+        if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && !opts.allowSoftware)
+            rank = 999;
+
+        if (rank < bestRank) {
+            bestRank = rank;
+            best = dev;
+        }
+    }
+    return best;
 }
 
 VkContext::~VkContext()
@@ -86,8 +146,29 @@ bool VkContext::create(const VkContextOptions& opts, std::string* err)
         params.num_extensions = 1;
         params.features = &features;
     }
-    if (!opts.deviceName.empty())
+
+    // ---- 我们自己建实例，以便按类型挑选 GPU（默认优先核显：显示输出多挂在核显上，
+    //      同一块 GPU 才能与 Qt 的 D3D11 设备零拷贝共享）----
+    vkInst_ = pl_vk_inst_create(log_, &instParams);
+    if (!vkInst_) {
+        if (err)
+            *err = "无法创建 Vulkan 实例";
+        pl_log_destroy(&log_);
+        return false;
+    }
+    params.instance = vkInst_->instance;
+    params.instance_params = nullptr;
+
+    VkPhysicalDevice chosen = VK_NULL_HANDLE;
+    if (!opts.deviceName.empty()) {
         params.device_name = opts.deviceName.c_str();
+    } else if ((chosen = pickPhysicalDevice(params.instance, opts, err)) != VK_NULL_HANDLE) {
+        params.device = chosen;
+    } else if (err && !err->empty()) {
+        pl_vk_inst_destroy(&vkInst_);
+        pl_log_destroy(&log_);
+        return false;
+    }
 
     vulkan_ = pl_vulkan_create(log_, &params);
     if (!vulkan_) {
@@ -121,6 +202,15 @@ bool VkContext::create(const VkContextOptions& opts, std::string* err)
 
     graphicsQueueFamily_ = vulkan_->queue_graphics.index;
 
+    // 记录 LUID：同一块 GPU 才能共享 D3D11 纹理。
+    VkPhysicalDeviceIDProperties idProps{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    VkPhysicalDeviceProperties2 props2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    props2.pNext = &idProps;
+    vkGetPhysicalDeviceProperties2(vulkan_->phys_device, &props2);
+    deviceLuid_ = 0;
+    static_assert(VK_LUID_SIZE == 8, "LUID 长度");
+    std::memcpy(&deviceLuid_, idProps.deviceLUID, sizeof(deviceLuid_));
+
     return true;
 }
 
@@ -144,6 +234,12 @@ uint32_t VkContext::graphicsQueueFamily() const
     return graphicsQueueFamily_;
 }
 
+void VkContext::finish()
+{
+    if (gpu_)
+        pl_gpu_finish(gpu_);
+}
+
 void VkContext::destroy()
 {
     // pl_gpu 由 pl_vulkan 拥有，销毁 pl_vulkan 即可。
@@ -151,6 +247,10 @@ void VkContext::destroy()
         pl_vulkan_destroy(&vulkan_);
         vulkan_ = nullptr;
         gpu_ = nullptr;
+    }
+    if (vkInst_) {
+        pl_vk_inst_destroy(&vkInst_);
+        vkInst_ = nullptr;
     }
     if (log_) {
         pl_log_destroy(&log_);
@@ -172,3 +272,5 @@ std::string VkContext::detail() const
 }
 
 } // namespace cpap::pipeline
+
+

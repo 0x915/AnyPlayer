@@ -42,6 +42,8 @@ class AppController : public QObject {
     Q_PROPERTY(bool nativeVideo READ nativeVideo CONSTANT)
     /// 使用 NativePipeline（FFmpeg + libplacebo）：视频层由场景纹理承载。
     Q_PROPERTY(bool nativePipeline READ nativePipeline CONSTANT)
+    /// 视频纹理零拷贝（D3D11 直通场景图，不经过 CPU）。
+    Q_PROPERTY(bool gpuZeroCopy READ gpuZeroCopy CONSTANT)
     Q_PROPERTY(bool windowChromeAvailable READ windowChromeAvailable CONSTANT)
     // 界面模式："window" = 传统多窗口；"embedded" = 子窗口全部嵌入主窗口
     // （浮动面板 + 侧板栏），适配 Android 无窗口环境。
@@ -77,6 +79,8 @@ public:
     QPointF pointerPos() const { return pointerPos_; }
     bool nativeVideo() const;
     bool nativePipeline() const { return nativePipeline_; }
+    bool gpuZeroCopy() const { return gpuZeroCopy_; }
+    void setGpuZeroCopy(bool enabled) { gpuZeroCopy_ = enabled; }
     bool windowChromeAvailable() const;
     QString uiMode() const;
     void setUiMode(const QString& mode);
@@ -182,6 +186,7 @@ private:
     QString toast_;
     bool videoAvailable_ = false;
     bool nativePipeline_ = false;
+    bool gpuZeroCopy_ = false;
     QObject* videoSource_ = nullptr;
 };
 

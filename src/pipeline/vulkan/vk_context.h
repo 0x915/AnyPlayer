@@ -10,6 +10,8 @@
 #include <string>
 
 #include <libplacebo/log.h>
+
+#include "cpap/pipeline/gpu_context.h"
 #include <libplacebo/vulkan.h>
 
 namespace cpap::pipeline {
@@ -28,7 +30,7 @@ struct VkContextOptions {
     void* logPriv = nullptr;
 };
 
-class VkContext {
+class VkContext final : public GpuContext {
 public:
     VkContext() = default;
     ~VkContext();
@@ -39,10 +41,16 @@ public:
     bool create(const VkContextOptions& opts, std::string* err);
     void destroy();
 
-    bool valid() const { return gpu_ != nullptr; }
-    pl_log log() const { return log_; }
-    pl_gpu gpu() const { return gpu_; }
+    bool valid() const override { return gpu_ != nullptr; }
+    pl_log log() const override { return log_; }
+    pl_gpu gpu() const override { return gpu_; }
     pl_vulkan vulkan() const { return vulkan_; }
+
+    /// 该 Vulkan 设备的 LUID（用于在同一块 GPU 上创建 D3D11 设备）。
+    unsigned long long deviceLuid() const { return deviceLuid_; }
+
+    /// 等待 GPU 完成所有工作（跨 API 交接前的同步点；不做 CPU 拷贝）。
+    void finish() override;
 
     /// 交给 Qt 共享用的原生句柄（QQuickGraphicsDevice::fromDeviceObjects）。
     VkInstance instance() const;
@@ -60,15 +68,21 @@ public:
 
 private:
     static void logTrampoline(void* priv, pl_log_level level, const char* msg);
+    static VkPhysicalDevice pickPhysicalDevice(VkInstance instance,
+                                               const VkContextOptions& opts, std::string* err);
+
     pl_log log_ = nullptr;
+    pl_vk_inst vkInst_ = nullptr;
     pl_vulkan vulkan_ = nullptr;
     pl_gpu gpu_ = nullptr;
     std::string deviceName_;
     std::string apiVersion_;
     bool swapchainColorspace_ = false;
     uint32_t graphicsQueueFamily_ = 0;
+    unsigned long long deviceLuid_ = 0;
     void (*logCallback_)(void* priv, int level, const char* msg) = nullptr;
     void* logPriv_ = nullptr;
 };
 
 } // namespace cpap::pipeline
+

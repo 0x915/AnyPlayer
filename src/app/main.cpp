@@ -12,6 +12,10 @@
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
 #include "backend/native/native_player.h"
 #include "backend/native/video_texture_item.h"
+#if defined(Q_OS_WIN)
+#include "backend/native/d3d11_video_item.h"
+#include "pipeline/platform/win32/d3d11_context.h"
+#endif
 #endif
 
 #ifdef CPAP_WITH_MPV
@@ -43,6 +47,8 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickImageProvider>
+#include <QQuickGraphicsDevice>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSettings>
@@ -114,10 +120,10 @@ int main(int argc, char** argv) {
     }
 
     if (wantNativeBackend) {
-        // 视频由 libplacebo/Vulkan 渲染，Qt 场景图负责合成 UI；
+        // 视频由 libplacebo 渲染，Qt 场景图负责合成 UI；
         // HDR 交给 Qt 的 HDR 交换链（D3D11 后端，Qt 6.8 唯一支持的实现）。
         qputenv("QSG_RHI_BACKEND", "d3d11");
-        if (!qEnvironmentVariableIsSet("QSG_RHI_HDR"))
+        if (!qEnvironmentVariableIsSet("QSG_RHI_HDR") && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"))
             qputenv("QSG_RHI_HDR", "scrgb");
     } else {
         // mpv render API 只支持 OpenGL：必须在任何窗口创建前设置。
@@ -163,10 +169,37 @@ int main(int argc, char** argv) {
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
     // --backend native / --native：使用 FFmpeg + libplacebo 自研管线。
     cpap::backend::NativePlayer* nativePlayer = nullptr;
+    bool gpuZeroCopyWanted = false;
+#if defined(Q_OS_WIN)
+    std::unique_ptr<cpap::pipeline::D3D11Context> d3d11Ctx;
+#endif
     {
         if (wantNativeBackend) {
             auto native = std::make_unique<cpap::backend::NativePlayer>();
             nativePlayer = native.get();
+#if defined(Q_OS_WIN)
+            // QML 里两种视频层都会引用该类型，因此始终注册（即使当前走回读路径）。
+            qmlRegisterType<cpap::backend::D3d11VideoItem>("Cpap", 1, 0, "D3d11VideoItem");
+            // 零拷贝：我们自己创建 D3D11 设备，同一设备既给 libplacebo 渲染，
+            // 也给 Qt 场景图采样（HDR 交换链也在这个后端上）。
+            // 现状：需要显式开启（CPAP_GPU_ZEROCOPY=1）——工作线程与 GUI 线程共用
+            // 同一 D3D11 设备时仍有卡死，见 doc/17 §6.3 的待办。
+            if (qEnvironmentVariableIsSet("CPAP_GPU_ZEROCOPY")
+                && !qEnvironmentVariableIsSet("CPAP_FORCE_READBACK")) {
+                d3d11Ctx = std::make_unique<cpap::pipeline::D3D11Context>();
+                std::string gpuErr;
+                if (d3d11Ctx->create(true, &gpuErr)) {
+                    nativePlayer->setGpuContext(d3d11Ctx.get(), d3d11Ctx->device());
+                    qmlRegisterType<cpap::backend::D3d11VideoItem>("Cpap", 1, 0,
+                                                                  "D3d11VideoItem");
+                    gpuZeroCopyWanted = true;
+                    qInfo("[cpap] GPU 零拷贝启用（%s）", d3d11Ctx->adapterName().c_str());
+                } else {
+                    qWarning("[cpap] 零拷贝不可用，回落回读路径: %s", gpuErr.c_str());
+                    d3d11Ctx.reset();
+                }
+            }
+#endif
             // HDR 直通：显示器在 HDR 模式时，视频以 scRGB 线性 FP16 进入 Qt 的 HDR 交换链。
             // CPAP_FORCE_SDR=1 可强制走 SDR 路径（排查/录制用）。
             nativePlayer->setHdrOutput(cpap::displayHdrActive()
@@ -309,6 +342,7 @@ int main(int argc, char** argv) {
     });
 
     controller.setNativePipeline(useNativePipeline);
+    controller.setGpuZeroCopy(gpuZeroCopyWanted);
 
 #ifdef CPAP_WITH_SDL3
     auto* gamepad = new cpap::Sdl3GamepadSource(&app);
@@ -327,6 +361,22 @@ int main(int argc, char** argv) {
     qmlRegisterType<cpap::InputScope>("Cpap", 1, 0, "InputScope");
 
     QQmlApplicationEngine engine;
+#if defined(CPAP_WITH_NATIVE_PIPELINE)
+    // 零拷贝：把我们的 D3D11 设备交给 Qt 场景图（必须与视频纹理同一设备）。
+    if (nativePlayer && d3d11Ctx) {
+        QObject::connect(
+            &engine, &QQmlApplicationEngine::objectCreated, &app,
+            [&d3d11Ctx](QObject* obj, const QUrl&) {
+                auto* window = qobject_cast<QQuickWindow*>(obj);
+                if (!window || !d3d11Ctx)
+                    return;
+                window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(
+                    d3d11Ctx->device(), d3d11Ctx->deviceContext()));
+                qInfo("[cpap] Qt 场景图使用我们的 D3D11 设备（零拷贝）");
+            },
+            Qt::DirectConnection);
+    }
+#endif
     // 进度条缩略图：image://preview/thumb?<revision>
     struct PreviewImageProvider : QQuickImageProvider {
         explicit PreviewImageProvider(cpap::PlayerService* service)
@@ -450,6 +500,8 @@ int main(int argc, char** argv) {
 
     return app.exec();
 }
+
+
 
 
 
