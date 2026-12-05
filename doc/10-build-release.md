@@ -144,6 +144,8 @@ $env:CPAP_FORCE_SDR = "1"
 $env:CPAP_RENDER_SCALE = "1.5"
 # 字幕单独超采样（默认 2.0）
 $env:CPAP_SUBTITLE_SCALE = "2"
+# 每帧打印丢帧 + 渲染耗时分解（字幕/渲染/完成），排查卡顿掉帧
+$env:CPAP_RENDER_DEBUG = "1"
 
 bin\cpap_app.exe "影片.mkv"
 ```

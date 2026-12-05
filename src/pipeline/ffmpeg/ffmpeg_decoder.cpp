@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "pipeline/ffmpeg/ffmpeg_decoder.h"
 
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 #include "pipeline/ffmpeg/ffmpeg_common.h"
 #include "pipeline/ffmpeg/hw_device_factory.h"
@@ -291,7 +293,9 @@ bool FfmpegDecoder::sendPacket(const void* packet)
     }
 
     // 输入队列可能已满（AVERROR(EAGAIN)）：先把已解码的帧取出暂存，
-    // 再重试送包。丢包会导致后续帧缺失参考帧（4K HEVC 上表现为解码报错并卡死）。
+    // 再重试送包。**绝不能丢包**：丢一个包就会让后续帧缺参考帧
+    // （HEVC 上表现为 "Could not find ref with POC …" 并卡住好几秒）。
+    int spin = 0;
     for (;;) {
         const int rc = avcodec_send_packet(ctx_, pkt);
         if (rc == 0)
@@ -309,12 +313,20 @@ bool FfmpegDecoder::sendPacket(const void* packet)
         const int rr = avcodec_receive_frame(ctx_, spare);
         if (rr == 0) {
             pending_.push_back(spare);
+            spin = 0;
             continue;  // 腾出位置后重试送包
         }
         av_frame_free(&spare);
-        // 取不出帧又送不进去：只能放弃这一包（并记录，避免静默）。
-        err_ = "解码器输入/输出同时阻塞";
-        return false;
+        if (rr != AVERROR(EAGAIN) && rr != AVERROR_EOF) {
+            err_ = "取帧失败：" + ffmpeg::avErrorString(rr);
+            return false;
+        }
+        // 暂时既送不进也取不出（帧线程还在解码中）：等一小会儿重试。
+        if (++spin > 5000) {
+            err_ = "解码器长时间无响应";
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     return true;
 }

@@ -166,6 +166,14 @@ private:
     void pushStatus(const PlayerStatus& st);
     void stopThread();
 
+    // ---- 音频喂送：解码线程只入队，独立线程阻塞写入 sink ----
+    // sink 的 write() 在环形缓冲满时会阻塞（约一个缓冲周期 ≈80ms）。
+    // 如果在解码线程里直接写，视频解码会被音频喂送拖住 —— 表现为画面周期性卡住/掉帧。
+    void startAudioFeeder();
+    void stopAudioFeeder();
+    void pushAudio(const float* data, int samples);
+    void clearAudioQueue();
+
     IStatusSink* sink_ = nullptr;
 
     mutable std::mutex statusMutex_;
@@ -179,6 +187,9 @@ private:
     std::atomic<int> stepRequest_{0};
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> eofReached_{false};
+    /// 跳转/打开后：下一帧要用它自己的 PTS 重新建立音画时钟基准
+    /// （否则会拿旧基准去比较新位置的帧，画面会一直「还没到时间」而冻住）。
+    std::atomic<bool> clockRebase_{true};
 
     // 单帧交接：解码线程投递，GUI 线程消费（避免两个线程同时用 GPU 设备）
     std::mutex frameMutexQueue_;
@@ -202,6 +213,15 @@ private:
     std::vector<float> audioScratch_;
     int audioOutChannels_ = 0;
     int audioOutRate_ = 48000;
+
+    // 音频喂送队列（解码线程 → 音频线程）
+    std::thread audioFeeder_;
+    std::mutex audioMutex_;
+    std::condition_variable audioCv_;
+    std::deque<std::vector<float>> audioQueue_;
+    size_t audioQueuedBytes_ = 0;
+    size_t audioQueueMaxBytes_ = 0;   ///< 上限 ≈2 秒，超出丢最旧（防止落后累积）
+    std::atomic<bool> audioFeederRunning_{false};
 
     // 字幕：解码线程独占解码器，渲染线程独占 libass
     std::unique_ptr<pipeline::FfmpegSubtitleDecoder> subDecoder_;
@@ -257,6 +277,8 @@ private:
     bool renderFailLogged_ = false;
     bool zeroCopyDisabledLogged_ = false;
     bool renderOnPaint_ = false;   ///< 零拷贝：渲染由场景图渲染线程驱动
+    bool renderDebug_ = qEnvironmentVariableIsSet("CPAP_RENDER_DEBUG");
+    std::atomic<bool> hwdecDisabled_{false};  ///< 设置里的“硬件解码 = 关闭”
     std::atomic<bool> rendererRequested_{false};  ///< 已向 GUI 线程申请重建渲染器
     /// 渲染状态（renderer_/d3d11Ctx_/presentTarget_）会被 GUI 线程与场景图渲染线程
     /// 交替访问：所有渲染与拆装都在它下面串行，避免打开新文件时拆掉正在使用的 GPU 资源。

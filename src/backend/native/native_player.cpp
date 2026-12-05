@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <vector>
 
 #include "pipeline/ffmpeg/ffmpeg_audio_decoder.h"
@@ -234,6 +235,65 @@ void NativePlayer::setStatusSink(IStatusSink* sink){
     sink_ = sink;
 }
 
+void NativePlayer::startAudioFeeder()
+{
+    if (!audioSink_ || audioFeederRunning_.load())
+        return;
+    // 队列上限 ≈2 秒：解码线程永远不被 sink 的阻塞写拖住，最坏情况丢最旧的音频块。
+    const size_t bytesPerSecond = size_t(std::max(1, audioOutChannels_))
+                                  * size_t(std::max(1, audioOutRate_)) * sizeof(float);
+    audioQueueMaxBytes_ = bytesPerSecond * 2;
+    audioFeederRunning_ = true;
+    audioFeeder_ = std::thread([this] {
+        for (;;) {
+            std::vector<float> chunk;
+            {
+                std::unique_lock<std::mutex> lock(audioMutex_);
+                audioCv_.wait(lock, [this] { return !audioQueue_.empty() || !audioFeederRunning_; });
+                if (!audioFeederRunning_ && audioQueue_.empty())
+                    return;
+                chunk = std::move(audioQueue_.front());
+                audioQueue_.pop_front();
+                audioQueuedBytes_ -= chunk.size() * sizeof(float);
+            }
+            if (audioSink_ && !chunk.empty())
+                audioSink_->write(chunk.data(), (long long)(chunk.size() * sizeof(float)));
+        }
+    });
+}
+
+void NativePlayer::stopAudioFeeder()
+{
+    if (!audioFeederRunning_.exchange(false))
+        return;
+    audioCv_.notify_all();
+    if (audioFeeder_.joinable())
+        audioFeeder_.join();
+    clearAudioQueue();
+}
+
+void NativePlayer::pushAudio(const float* data, int samples)
+{
+    if (!data || samples <= 0 || !audioFeederRunning_.load())
+        return;
+    std::lock_guard<std::mutex> lock(audioMutex_);
+    audioQueue_.emplace_back(data, data + samples);
+    audioQueuedBytes_ += size_t(samples) * sizeof(float);
+    // 落后太多就丢最旧的：音频是主时钟，宁可丢一小段也不能让视频等音频。
+    while (audioQueuedBytes_ > audioQueueMaxBytes_ && audioQueue_.size() > 1) {
+        audioQueuedBytes_ -= audioQueue_.front().size() * sizeof(float);
+        audioQueue_.pop_front();
+    }
+    audioCv_.notify_one();
+}
+
+void NativePlayer::clearAudioQueue()
+{
+    std::lock_guard<std::mutex> lock(audioMutex_);
+    audioQueue_.clear();
+    audioQueuedBytes_ = 0;
+}
+
 void NativePlayer::setSurfaceSize(int width, int height)
 {
     if (width <= 0 || height <= 0)
@@ -370,7 +430,7 @@ void NativePlayer::stopRendering()
         renderTimer_ = nullptr;
     }
     {
-        std::lock_guard<std::mutex> lock(frameMutexQueue_);
+        std::lock_guard<std::mutex> queueLock(frameMutexQueue_);
         hasPending_ = false;
         pendingFrame_ = pipeline::DecodedFrame{};
     }
@@ -393,6 +453,7 @@ void NativePlayer::stopRendering()
 void NativePlayer::close()
 {
     stopThread();
+    stopAudioFeeder();
     if (audioSink_)
         audioSink_->close();
     audioDecoder_.reset();
@@ -790,6 +851,17 @@ void NativePlayer::setVideoOption(std::string_view name, std::string_view value)
     const std::string text(value);
     const double num = std::atof(text.c_str());
 
+    if (key == "hwdec") {
+        // 界面里的“硬件解码”选项：no / none / 0 → 纯软件解码（其余一律自动）。
+        const bool disable = text == "no" || text == "none" || text == "0"
+                             || text == "false" || text == "off";
+        if (disable == hwdecDisabled_.load())
+            return;
+        hwdecDisabled_ = disable;
+        qInfo("[cpap] 硬件解码设置 = %s（下一次打开文件生效）", disable ? "关闭" : "自动");
+        return;
+    }
+
     if (key == "render-scale") {
         // 超采样倍数只影响渲染目标尺寸（视频缩放 + 字幕都在这个分辨率上完成）。
         const double scale = std::clamp(num > 0.0 ? num : 1.0, 1.0, 3.0);
@@ -988,7 +1060,9 @@ void NativePlayer::decodeLoop()
     }
 
     pipeline::DecoderConfig cfg;
-    cfg.preferHardware = true;
+    cfg.preferHardware = !hwdecDisabled_.load();
+    if (hwdecDisabled_.load())
+        qInfo("[cpap] 硬件解码已关闭（设置 video/hwdec=no），使用软件解码");
     // 零拷贝：等渲染器就绪后取同一个 D3D11 设备，解码帧不再拷回 CPU。
     // 现状：硬件帧直通（D3D11 视频视图包裹）在该驱动上 pl_render_image 失败，
     // 因此默认关闭，用 CPAP_HW_FRAME_PASSTHROUGH=1 可开启试验。
@@ -1041,6 +1115,7 @@ void NativePlayer::decodeLoop()
             audioScratch_.resize(size_t(actual.channels) * 8192);
             audioOutChannels_ = actual.channels;
             audioOutRate_ = actual.sampleRate;
+            startAudioFeeder();
             qInfo("[cpap] 音频输出: %s %dHz %dch %s", sink->platformTag(), actual.sampleRate,
                   actual.channels, sink->exclusiveMode() ? "(独占)" : "(共享)");
         } else {
@@ -1137,10 +1212,19 @@ void NativePlayer::decodeLoop()
                 }
                 if (audioSink_) {
                     audioSink_->flush();
+                    clearAudioQueue();
                     audioClockBaseSamples_ = audioSink_->playedSamples();
                     audioClockBaseMs_ = targetMs;
                 }
                 eofReached_ = false;
+                clockRebase_ = true;   // 下一帧按它自己的 PTS 重建时钟基准
+                // 跳转前残留的那一帧已经不该显示了：直接丢掉，避免拿旧 pts 去比较。
+                {
+                    std::lock_guard<std::mutex> queueLock(frameMutexQueue_);
+                    hasPending_ = false;
+                    pendingFrame_ = pipeline::DecodedFrame{};
+                }
+                frameCv_.notify_all();
                 // 暂停时也要出这一帧：让渲染节拍放行一次。
                 stepRequest_ = 1;
                 PlayerStatus s = status();
@@ -1189,9 +1273,8 @@ void NativePlayer::decodeLoop()
             if (audioSink_ && audioDecoder_) {
                 int got = 0;
                 while (audioDecoder_->receive(audioScratch_.data(), 8192, &got) && got > 0) {
-                    const long long bytes =
-                        static_cast<long long>(got) * audioOutChannels_ * sizeof(float);
-                    audioSink_->write(audioScratch_.data(), bytes);
+                    // 只入队：sink 的阻塞写交给音频线程，解码线程不能被它拖住。
+                    pushAudio(audioScratch_.data(), got * std::max(1, audioOutChannels_));
                 }
             }
             continue;
@@ -1283,7 +1366,7 @@ void NativePlayer::renderPendingFrame()
         }
 
         const int64_t pts = pendingFrame_.ptsMs;
-        if (!clockStarted_ || stepping) {
+        if (!clockStarted_ || stepping || clockRebase_.exchange(false)) {
             clockStarted_ = true;
             clockBase_ = steadyMs();
             ptsBase_ = pts;
@@ -1304,6 +1387,8 @@ void NativePlayer::renderPendingFrame()
             }
             if (pts < audioMs - 80) {
                 // 太晚了：丢弃，追赶音频。
+                if (renderDebug_)
+                    qInfo("[cpap] 丢帧 pts=%lld 音频=%lld", (long long)pts, (long long)audioMs);
                 hasPending_ = false;
                 pendingFrame_ = pipeline::DecodedFrame{};
                 frameCv_.notify_all();
@@ -1325,10 +1410,12 @@ void NativePlayer::renderPendingFrame()
         stepRequest_ = 0;
 
     std::string err;
+    [[maybe_unused]] const int64_t renderStartMs = steadyMs();
     // 字幕叠加层与视频同一次渲染：HDR/色调映射/缩放对两者一致，且位于 QML 浮层之下。
     drainSubtitleQueue();
     std::vector<pipeline::OverlayLayer> overlays;
     appendSubtitleOverlay(frame.ptsMs, &overlays);
+    [[maybe_unused]] const int64_t afterSubMs = steadyMs();
 
 #if defined(Q_OS_WIN)
     // 硬件解码帧：直接包成 pl_tex 渲染，不做 CPU 下载（4K 时省下每帧 12MB 的拷贝）。
@@ -1363,7 +1450,12 @@ void NativePlayer::renderPendingFrame()
 
 #if defined(Q_OS_WIN)
     if (zeroCopy_ && presentTarget_) {
+        const int64_t finStart = steadyMs();
         d3d11Ctx_->finish();
+        if (renderDebug_)
+            qInfo("[cpap] 呈现 pts=%lld 字幕=%lldms 渲染=%lldms 完成=%lldms",
+                  (long long)frame.ptsMs, (long long)(afterSubMs - renderStartMs),
+                  (long long)(finStart - afterSubMs), (long long)(steadyMs() - finStart));
         emit framePresented();
         const int64_t nowMs = steadyMs();
         if (nowMs - lastStatusPush_ > 200) {
