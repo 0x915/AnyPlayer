@@ -21,6 +21,12 @@ void applyNativeWindowFrame(QWindow* window);
 /// 是否支持原生 HDR 视频窗口（Windows D3D11 + --wid）。
 bool supportsNativeHdrWindow();
 
+/// 显示器当前是否处于 HDR 模式（Windows: DXGI 查询；其他平台暂为 false）。
+bool displayHdrActive();
+
+/// 显示器 HDR 的 SDR 白点（nits），用于 HDR 合成时的参考亮度。
+double displaySdrWhiteNits();
+
 /// 把框架专有 URL（Android content://）解析为后端可读的路径。
 /// 返回空表示无法访问；handle 非负时必须保持打开，播放结束/切换时调用
 /// closePlayableHandle 释放。

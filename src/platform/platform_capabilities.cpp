@@ -19,10 +19,12 @@
 #endif
 #include <windows.h>
 #include <dwmapi.h>
+#include <dxgi1_6.h>
 #endif
 
 #if defined(Q_OS_WIN)
 #pragma comment(lib, "dwmapi.lib")
+#pragma comment(lib, "dxgi.lib")
 #endif
 
 #include <QWindow>
@@ -64,6 +66,80 @@ bool supportsNativeHdrWindow() {
 #else
     return false;
 #endif
+}
+
+namespace {
+
+#if defined(Q_OS_WIN)
+/// 枚举主显示器，读 DXGI_OUTPUT_DESC1 的 HDR 状态与亮度。
+struct HdrDesc {
+    bool hdr = false;
+    double maxLum = 0.0;
+    double minLum = 0.0;
+    UINT bits = 8;
+};
+
+bool queryHdrDesc(HdrDesc* out)
+{
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory))))
+        return false;
+
+    bool found = false;
+    for (UINT a = 0; !found; ++a) {
+        IDXGIAdapter1* adapter = nullptr;
+        if (factory->EnumAdapters1(a, &adapter) == DXGI_ERROR_NOT_FOUND)
+            break;
+        for (UINT o = 0; !found; ++o) {
+            IDXGIOutput* output = nullptr;
+            if (adapter->EnumOutputs(o, &output) == DXGI_ERROR_NOT_FOUND)
+                break;
+            IDXGIOutput6* output6 = nullptr;
+            if (SUCCEEDED(output->QueryInterface(__uuidof(IDXGIOutput6),
+                                                 reinterpret_cast<void**>(&output6)))) {
+                DXGI_OUTPUT_DESC1 desc{};
+                if (SUCCEEDED(output6->GetDesc1(&desc))
+                    && desc.AttachedToDesktop
+                    && (desc.DesktopCoordinates.left <= 0 && desc.DesktopCoordinates.top <= 0)) {
+                    out->hdr = desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+                    out->maxLum = desc.MaxLuminance;
+                    out->minLum = desc.MinLuminance;
+                    out->bits = desc.BitsPerColor;
+                    found = true;
+                }
+                output6->Release();
+            }
+            output->Release();
+        }
+        adapter->Release();
+    }
+    factory->Release();
+    return found;
+}
+#endif
+
+} // namespace
+
+bool displayHdrActive()
+{
+#if defined(Q_OS_WIN)
+    HdrDesc desc;
+    return queryHdrDesc(&desc) && desc.hdr;
+#else
+    return false;
+#endif
+}
+
+double displaySdrWhiteNits()
+{
+#if defined(Q_OS_WIN)
+    // Windows 默认 SDR 白点为 80 nits 的映射；桌面滑块通常落在 180~240。
+    // 这里给出 Qt scRGB 合成常用的默认值，后续可按 DXGI 元数据细化。
+    HdrDesc desc;
+    if (queryHdrDesc(&desc) && desc.hdr)
+        return 203.0;
+#endif
+    return 203.0;
 }
 
 QString resolvePlayableUrl(const QUrl& url, int* handle) {

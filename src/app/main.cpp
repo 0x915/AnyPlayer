@@ -100,8 +100,29 @@ int main(int argc, char** argv) {
     // FFmpeg（MediaCodec/audiotrack）需要 JavaVM
     cpap::registerAndroidJvm();
 #endif
-    // mpv render API 只支持 OpenGL：必须在任何窗口创建前设置。
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    // 后端选择必须在创建窗口之前确定：mpv 只支持 OpenGL，
+    // 而 NativePipeline 的 HDR 叠加需要 Qt 用 D3D11（Qt 6.8 的 HDR 交换链只在该后端实现）。
+    bool wantNativeBackend = false;
+    {
+        const QStringList earlyArgs = QCoreApplication::arguments();
+        const int idx = earlyArgs.indexOf(QStringLiteral("--backend"));
+        wantNativeBackend =
+            earlyArgs.contains(QStringLiteral("--native"))
+            || (idx >= 0 && idx + 1 < earlyArgs.size()
+                && earlyArgs.at(idx + 1).compare(QStringLiteral("native"),
+                                                 Qt::CaseInsensitive) == 0);
+    }
+
+    if (wantNativeBackend) {
+        // 视频由 libplacebo/Vulkan 渲染，Qt 场景图负责合成 UI；
+        // HDR 交给 Qt 的 HDR 交换链（D3D11 后端，Qt 6.8 唯一支持的实现）。
+        qputenv("QSG_RHI_BACKEND", "d3d11");
+        if (!qEnvironmentVariableIsSet("QSG_RHI_HDR"))
+            qputenv("QSG_RHI_HDR", "scrgb");
+    } else {
+        // mpv render API 只支持 OpenGL：必须在任何窗口创建前设置。
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    }
 #ifdef Q_OS_ANDROID
     // 原生视频平面：Qt 表面需要 alpha，才能让下方的视频透出来。
     QQuickWindow::setDefaultAlphaBuffer(true);
@@ -143,16 +164,13 @@ int main(int argc, char** argv) {
     // --backend native / --native：使用 FFmpeg + libplacebo 自研管线。
     cpap::backend::NativePlayer* nativePlayer = nullptr;
     {
-        const QStringList nativeArgs = QCoreApplication::arguments();
-        const int idx = nativeArgs.indexOf(QStringLiteral("--backend"));
-        const bool wantNative =
-            nativeArgs.contains(QStringLiteral("--native"))
-            || (idx >= 0 && idx + 1 < nativeArgs.size()
-                && nativeArgs.at(idx + 1).compare(QStringLiteral("native"),
-                                                  Qt::CaseInsensitive) == 0);
-        if (wantNative) {
+        if (wantNativeBackend) {
             auto native = std::make_unique<cpap::backend::NativePlayer>();
             nativePlayer = native.get();
+            // HDR 直通：显示器在 HDR 模式时，视频以 scRGB 线性 FP16 进入 Qt 的 HDR 交换链。
+            // CPAP_FORCE_SDR=1 可强制走 SDR 路径（排查/录制用）。
+            nativePlayer->setHdrOutput(cpap::displayHdrActive()
+                                       && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"));
             videoSource = nativePlayer;
             playerService->setBackend(std::move(native), QStringLiteral("native-pipeline"));
             qmlRegisterType<cpap::backend::VideoTextureItem>("Cpap", 1, 0, "VideoTextureItem");
@@ -166,8 +184,13 @@ int main(int argc, char** argv) {
             caps.sceneTexture = true;
             caps.playableOverlay = true;
             caps.hdrToSdrToneMap = true;
-            caps.maxBitDepth = 16;
-            caps.detail = QStringLiteral("ffmpeg-hw / vulkan+libplacebo / scene-texture");
+            caps.hdrPassthrough = cpap::displayHdrActive();
+            caps.scrgb = cpap::displayHdrActive();
+            caps.hdr10 = false;
+            caps.maxBitDepth = caps.hdrPassthrough ? 16 : 8;
+            caps.detail = caps.hdrPassthrough
+                ? QStringLiteral("ffmpeg-hw / vulkan+libplacebo / scRGB-FP16")
+                : QStringLiteral("ffmpeg-hw / vulkan+libplacebo / SDR");
             playerService->setVideoCaps(caps);
         }
     }
@@ -427,6 +450,8 @@ int main(int argc, char** argv) {
 
     return app.exec();
 }
+
+
 
 
 

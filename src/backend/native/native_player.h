@@ -64,6 +64,9 @@ public:
 
     pipeline::VideoCaps videoCaps() const { return caps_; }
 
+    /// 输出到 HDR 交换链（scRGB 线性 FP16）：由 main 依据显示器状态决定，须在 open 前设置。
+    void setHdrOutput(bool enabled) { hdrOutput_ = enabled; }
+
 signals:
     /// 工作线程 → UI 线程（自动 queued）。
     void frameReady(const QImage& frame);
@@ -94,6 +97,8 @@ private:
     std::unique_ptr<pipeline::FfmpegDecoder> decoder_;
     pipeline::RenderSettings settings_;
     pipeline::VideoCaps caps_;
+    bool hdrOutput_ = false;
+    bool hdrPeakLogged_ = false;
 
     QImage lastFrame_;
     std::mutex frameMutex_;
@@ -103,3 +108,4 @@ private:
 } // namespace cpap::backend
 
 Q_DECLARE_METATYPE(QImage)
+

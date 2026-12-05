@@ -614,7 +614,8 @@ bool PlaceboVkRenderer::readbackRgba8(std::vector<uint8_t>* rgba, int* width, in
     pl_tex_transfer_params xfer = {};
     xfer.tex = target_;
     xfer.row_pitch = size_t(w) * bytesPerPixel;
-    xfer.ptr = raw.data();    if (!pl_tex_download(gpu, &xfer)) {
+    xfer.ptr = raw.data();
+    if (!pl_tex_download(gpu, &xfer)) {
         if (err)
             *err = "回读渲染目标失败";
         return false;
@@ -645,6 +646,41 @@ bool PlaceboVkRenderer::readbackRgba8(std::vector<uint8_t>* rgba, int* width, in
         *width = w;
     if (height)
         *height = h;
+    return true;
+}
+
+bool PlaceboVkRenderer::readbackFrame(std::vector<uint8_t>* data, int* width, int* height,
+                                      PixelFormat* format, std::string* err)
+{
+    if (!target_ || !vk_) {
+        if (err)
+            *err = "没有可回读的渲染目标";
+        return false;
+    }
+
+    pl_gpu gpu = vk_->gpu();
+    const int w = target_->params.w;
+    const int h = target_->params.h;
+    const bool isFloat = target_->params.format->type == PL_FMT_FLOAT;
+    const size_t bytesPerPixel = isFloat ? 8 : 4;
+
+    data->resize(size_t(w) * size_t(h) * bytesPerPixel);
+    pl_tex_transfer_params xfer = {};
+    xfer.tex = target_;
+    xfer.row_pitch = size_t(w) * bytesPerPixel;
+    xfer.ptr = data->data();
+    if (!pl_tex_download(gpu, &xfer)) {
+        if (err)
+            *err = "回读渲染目标失败";
+        return false;
+    }
+
+    if (width)
+        *width = w;
+    if (height)
+        *height = h;
+    if (format)
+        *format = isFloat ? PixelFormat::Rgba16F : PixelFormat::Rgba8;
     return true;
 }
 

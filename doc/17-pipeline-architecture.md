@@ -264,7 +264,7 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 | **S0** | 契约落地（已完成：`src/pipeline/include/**`）、`VideoSurface` 按 caps 选择、预览浮层改穿透窗 | 现有 mpv 后端功能零回归；Windows + Android 都能跑 |
 | **S1** | `FFmpegDecoder` + `PlaceboVkRenderer`，Windows 静态帧（✅ 已完成） | 单帧截图与 mpv 输出目视一致；软解/硬解都能出图 |
 | **S2** | `FFmpegDecoder`+`PlaceboVkRenderer` 已接入现有 UI（`--backend native`，Windows SDR/HDR 可播）；`SceneTexture` 走「渲染→回读→QSGTexture」（1-2ms/帧），`VkImage`→`QRhiTexture` 零拷贝已验证可行待切换 | 浮层可叠在画面上 ✅；1080p60 待测 |
-| **S3** | HDR：`QSG_RHI_HDR` 优先，失败走自建交换链 | HDR10 源直通；SDR 源不被错误 tone map |
+| **S3** | ✅ 已完成（Windows）：Qt 用 D3D11 后端 + `QSG_RHI_HDR=scrgb` 建出 scRGB 交换链；libplacebo 输出 scRGB 线性 FP16（`PL_COLOR_TRC_SCRGB`），Qt 负责 UI 的 HDR 合成 | 实测峰值 4.898（≈1000nits / 203nits 白点）证明高光未被压到 SDR；显示器 HDR 关闭时自动回落 SDR tone map |
 | **S4** | Android：`AHardwareBuffer` 垫片 + AAudio | 手机/平板播放、触摸交互、旋转一致 |
 | **S5** | Linux：dmabuf 垫片 + PipeWire（SDR） | Wayland/X11 播放 |
 | **S6** | 多引擎切换（`CPAP_BACKEND_MPV`）与能力矩阵测试 | 两后端 UI 逐像素一致（offscreen 基线） |
@@ -293,6 +293,7 @@ option(CPAP_RENDERER_VULKAN "唯一渲染后端（锁定）"        ON)
 - **ADR-013**：解码统一走 FFmpeg hwaccel 抽象，**只使用平台 hwaccel**（Windows d3d11va / Android mediacodec / Linux vaapi），Vulkan 不参与解码、只做画面算法；退路是软件解码。（否决理由记录：FFmpeg 的 Vulkan 解码实测崩溃；DirectShow/LAV 属平台专有且破坏 C2/C4。）
 - **ADR-014**：引入闭源引擎（如 MDK）仅作为可选后端，不进默认构建（理由：自有代码开源、不盈利、只带运行库；但避免被单一供应商绑定）。**已实测（见 [18 · MDK 后端](18-mdk-backend.md)）**：MDK 的 Vulkan 渲染路径当前不可用，只能走 D3D11 foreign context，因此它无法替代本项目的 Vulkan 算法面，仅保留为 Windows 侧 HDR 增强的可选项。
 - **ADR-015**：UI 一致性用"能力只影响浮层载体"规则 + offscreen 像素基线强制（理由：C3）。
+
 
 
 

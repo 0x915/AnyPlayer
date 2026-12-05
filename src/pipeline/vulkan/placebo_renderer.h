@@ -40,6 +40,14 @@ public:
     /// 离屏回读（S1 的静态帧截图 / 像素基线）。RGBA8，首行在上。
     bool readbackRgba8(std::vector<uint8_t>* rgba, int* width, int* height, std::string* err);
 
+    /// 回读像素格式（决定上层如何构造图像）。
+    enum class PixelFormat { Rgba8, Rgba16F };
+
+    /// 回读一帧原始像素：SDR 输出 → Rgba8，HDR(scRGB) 输出 → Rgba16F（线性）。
+    /// 管线层不依赖 Qt Gui，因此这里只给字节与格式。
+    bool readbackFrame(std::vector<uint8_t>* data, int* width, int* height,
+                       PixelFormat* format, std::string* err);
+
     const std::string& lastError() const { return err_; }
     int targetWidth() const { return targetW_; }
     int targetHeight() const { return targetH_; }

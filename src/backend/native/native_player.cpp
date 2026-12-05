@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -29,6 +30,24 @@ void sleepMs(int64_t ms)
     if (ms <= 0)
         return;
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+}
+
+/// IEEE 754 binary16 → float（只用于统计 HDR 峰值，避免依赖 Qt 的半精度 API）。
+float halfToFloat(quint16 h)
+{
+    const int sign = (h >> 15) & 0x1;
+    const int exponent = (h >> 10) & 0x1f;
+    const int mantissa = h & 0x3ff;
+
+    float value = 0.0f;
+    if (exponent == 0) {
+        value = mantissa == 0 ? 0.0f : std::ldexp(float(mantissa), -24);
+    } else if (exponent == 0x1f) {
+        value = mantissa == 0 ? INFINITY : NAN;
+    } else {
+        value = std::ldexp(float(1024 + mantissa), exponent - 25);
+    }
+    return sign ? -value : value;
 }
 
 } // namespace
@@ -334,8 +353,12 @@ void NativePlayer::runLoop()
     pipeline::OutputSpec out;
     out.width = video->width;
     out.height = video->height;
-    out.colorSpace = pipeline::OutputColorSpace::SdrRec709;
-    out.bitDepth = 8;
+    // HDR 显示：源按 scRGB 线性输出（Qt 的 scRGB 交换链接受线性光）；
+    // SDR 显示：libplacebo 做 HDR→SDR tone map。
+    out.colorSpace = hdrOutput_ ? pipeline::OutputColorSpace::ScRgbLinear
+                                : pipeline::OutputColorSpace::SdrRec709;
+    out.bitDepth = hdrOutput_ ? 16 : 8;
+    out.hdrSupported = hdrOutput_;
     out.sdrWhiteNits = 203.0;
 
     renderer_ = std::make_unique<pipeline::PlaceboVkRenderer>();
@@ -357,25 +380,29 @@ void NativePlayer::runLoop()
     caps_.sink = pipeline::SinkKind::SceneTexture;
     caps_.sceneTexture = true;
     caps_.playableOverlay = true;
-    caps_.hdrPassthrough = false;
+    caps_.hdrPassthrough = hdrOutput_;
     caps_.hdrToSdrToneMap = true;
-    caps_.maxBitDepth = 16;
-    caps_.detail = QStringLiteral("ffmpeg-%1 / vulkan+libplacebo / scene-texture / %2")
+    caps_.scrgb = hdrOutput_;
+    caps_.maxBitDepth = hdrOutput_ ? 16 : 8;
+    caps_.detail = QStringLiteral("ffmpeg-%1 / vulkan+libplacebo / %2 / %3")
                        .arg(QString::fromStdString(decoder_->hwTag()),
-                            video->color.transfer == 16 ? QStringLiteral("HDR→SDR")
-                                                        : QStringLiteral("SDR"));
+                            hdrOutput_ ? QStringLiteral("scRGB-FP16")
+                                       : QStringLiteral("SDR"),
+                            video->color.transfer == 16 ? QStringLiteral("HDR源")
+                                                        : QStringLiteral("SDR源"));
 
     PlayerStatus st = status();
     st.state = paused_.load() ? PlaybackState::Paused : PlaybackState::Playing;
     st.hwdecActive = decoder_->kind() == pipeline::DecoderKind::FFmpegHw;
-    st.outputHdr = HdrKind::Sdr;
+    // scRGB 线性输出到 HDR 交换链时，如实报告为 HDR 输出。
+    st.outputHdr = hdrOutput_ ? HdrKind::Hdr10 : HdrKind::Sdr;
     pushStatus(st);
 
     pipeline::RenderTarget target;
     target.width = out.width;
     target.height = out.height;
-    target.bitDepth = 8;
-    target.colorSpace = pipeline::OutputColorSpace::SdrRec709;
+    target.bitDepth = out.bitDepth;
+    target.colorSpace = out.colorSpace;
 
     // ---- 播放循环 ----
     int64_t clockBase = 0;
@@ -445,25 +472,45 @@ void NativePlayer::runLoop()
                 sleepMs(std::min<int64_t>(wait, 200));
         }
 
-        const int64_t t0 = steadyMs();
-        (void)t0;
         if (!renderer_->render(frame, nullptr, {}, target, &err))
             continue;
-        const int64_t t1 = steadyMs();
 
-        std::vector<uint8_t> rgba;
+        std::vector<uint8_t> pixels;
         int w = 0;
         int h = 0;
-        if (!renderer_->readbackRgba8(&rgba, &w, &h, &err))
+        pipeline::PlaceboVkRenderer::PixelFormat pixelFormat;
+        if (!renderer_->readbackFrame(&pixels, &w, &h, &pixelFormat, &err))
             continue;
-        const int64_t t2 = steadyMs();
 
-        QImage image(rgba.data(), w, h, w * 4, QImage::Format_RGBA8888);
-        const QImage copy = image.copy();
+        // HDR 输出是 scRGB 线性 FP16，SDR 是 RGBA8；两者都能被 Qt 场景图采样。
+        const bool fp16 = pixelFormat == pipeline::PlaceboVkRenderer::PixelFormat::Rgba16F;
+        QImage image(w, h, fp16 ? QImage::Format_RGBA16FPx4 : QImage::Format_RGBA8888);
+        if (image.isNull())
+            continue;
+        const int bytesPerPixel = fp16 ? 8 : 4;
+        for (int y = 0; y < h; y++) {
+            std::memcpy(image.scanLine(y),
+                        pixels.data() + size_t(y) * size_t(w) * size_t(bytesPerPixel),
+                        size_t(w) * size_t(bytesPerPixel));
+        }
+        const QImage copy = image;
         {
             std::lock_guard<std::mutex> lock(frameMutex_);
             lastFrame_ = copy;
         }
+
+        // HDR 直通的客观证据：scRGB 线性 FP16 中应出现 >1.0 的分量
+        //（1.0 ≈ SDR 白点，>1.0 即高光余量）。只在首帧打印一次。
+        if (hdrOutput_ && !hdrPeakLogged_) {
+            hdrPeakLogged_ = true;
+            const auto* half = reinterpret_cast<const quint16*>(pixels.data());
+            float peak = 0.0f;
+            const size_t count = size_t(w) * size_t(h) * 4;
+            for (size_t i = 0; i < count; i++)
+                peak = std::max(peak, halfToFloat(half[i]));
+            qInfo("[cpap] HDR 输出峰值 = %.3f（>1.0 表示存在高于 SDR 白点的高光）", peak);
+        }
+
         emit frameReady(copy);  // 跨线程：自动 queued
 
         const int64_t now = steadyMs();
@@ -477,5 +524,9 @@ void NativePlayer::runLoop()
 }
 
 } // namespace cpap::backend
+
+
+
+
 
 

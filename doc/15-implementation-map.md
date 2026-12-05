@@ -110,5 +110,6 @@
 | [17](17-pipeline-architecture.md) §11 S0 | `VideoSurface.qml` 按 caps 选择 + 预览浮层穿透窗 | ✅ |
 | [17](17-pipeline-architecture.md) §6.3 单设备共享 | `tests/qt_vk_share_test.cpp` | ✅ Qt 场景图跑在我们的 VkDevice 上（像素断言通过） |
 | [17](17-pipeline-architecture.md) §11 S2 | `src/backend/native/native_player.cpp`、`video_texture_item.cpp`、`VideoSurfaceTexture.qml` | ✅ `--backend native` 可在既有界面播放（回读呈现，零拷贝待接入） |
+| [17](17-pipeline-architecture.md) §11 S3 HDR 直通 | `PlaceboVkRenderer::readbackFrame`（FP16）、`NativePlayer::setHdrOutput`、`displayHdrActive()`（DXGI） | ✅ Windows：scRGB 线性 FP16 → Qt HDR 交换链，实测峰值 4.898 |
 | [18](18-mdk-backend.md) MDK 可选后端 | `tests/mdk_probe.cpp`（`cpap_mdk_probe`，仅 SDK 存在时编译） | ⚠️ 编译/链接/初始化通过；Vulkan 渲染路径实测崩溃（上游 WIP） |
 
