@@ -432,6 +432,9 @@ bool PlaceboRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays,
         ov.coords = PL_OVERLAY_COORDS_DST_CROP;
         ov.repr = pl_color_repr_rgb;
         ov.repr.alpha = PL_ALPHA_INDEPENDENT;
+        // 位深必须显式给出：libass 的位图是 8 位 UNORM，缺省 0 会让
+        // libplacebo 用 (1<<depth)-1 归一化时除零，颜色会算成垃圾（实测绿色变蓝色）。
+        ov.repr.bits = pl_bit_encoding{8, 8, 0};
         ov.color = pl_color_space_srgb;
         ov.num_parts = 1;
         overlays_.push_back(ov);
@@ -447,6 +450,7 @@ bool PlaceboRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays,
 pl_render_params PlaceboRenderer::buildParams() const
 {
     pl_render_params params = pl_render_default_params;
+
 
     params.upscaler = pickFilter(settings_.scale.upscaler, PL_FILTER_UPSCALING,
                                  &pl_filter_ewa_lanczossharp);
@@ -576,13 +580,14 @@ bool PlaceboRenderer::render(const DecodedFrame& frame, void* imported,
     if (!ensureTarget(width, height, space, err))
         return false;
 
-    pl_tex dstTex = target_ ? target_ : nullptr;
+    pl_tex ownTex = target_;
+    pl_tex nativeTex = nullptr;
     if (target.native) {
         auto* native = static_cast<pl_tex*>(target.native);
         if (native && *native)
-            dstTex = *native;
+            nativeTex = *native;
     }
-    if (!dstTex) {
+    if (!ownTex) {
         err_ = "没有可用的渲染目标纹理";
         if (err)
             *err = err_;
@@ -592,8 +597,10 @@ bool PlaceboRenderer::render(const DecodedFrame& frame, void* imported,
     if (!uploadOverlays(overlays, err))
         return false;
 
+    // 渲染目标就是 Qt 那张纹理（尺寸 = 显示区域 × 超采样倍数）：
+    // 视频缩放与字幕合成都在这一趟里完成，Qt 只做 1:1 贴图。
     pl_frame dst = {};
-    fillTargetFrame(&dst, dstTex, space);
+    fillTargetFrame(&dst, nativeTex ? nativeTex : ownTex, space);
 
     pl_render_params params = buildParams();
     // 叠加层挂在「源帧」上：libplacebo 会把它们合成到中间帧/缓存帧。
@@ -606,7 +613,6 @@ bool PlaceboRenderer::render(const DecodedFrame& frame, void* imported,
             *err = err_;
         return false;
     }
-
     return true;
 }
 
@@ -625,6 +631,12 @@ void PlaceboRenderer::clear(const RenderTarget& target)
     fillTargetFrame(&dst, target_, actualSpace_);
     const float black[3] = {0.0f, 0.0f, 0.0f};
     pl_frame_clear(vk_->gpu(), &dst, black);
+}
+
+void PlaceboRenderer::flushCache()
+{
+    if (renderer_)
+        pl_renderer_flush_cache(renderer_);
 }
 
 bool PlaceboRenderer::readbackRgba8(std::vector<uint8_t>* rgba, int* width, int* height,
@@ -731,6 +743,9 @@ void PlaceboRenderer::releasePlanes()
 }
 
 } // namespace cpap::pipeline
+
+
+
 
 
 

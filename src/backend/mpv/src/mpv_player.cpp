@@ -244,6 +244,12 @@ bool MpvPlayer::finishInit(bool flushPending) {
     setMuted(pendingMuted_);
     setSpeed(pendingSpeed_);
     setSubtitleFontSize(pendingSubFontSize_);
+    for (const auto& [prop, val] : pendingSubOptions_) {
+        if (mpv_set_property_string(mpv_, prop.c_str(), val.c_str()) < 0) {
+            const char* cmd[] = {"set", prop.c_str(), val.c_str(), nullptr};
+            mpv_command(mpv_, cmd);
+        }
+    }
     setSubtitleVisible(pendingSubVisible_);
     if (pendingAudioTrack_ != -1000) selectAudioTrack(pendingAudioTrack_);
     if (pendingSubTrack_ != -1000) selectSubtitleTrack(pendingSubTrack_);
@@ -561,6 +567,58 @@ void MpvPlayer::setSubtitleFontSize(int points) {
     if (!initialized_) return;
     int64_t size = pendingSubFontSize_;
     mpv_set_property(mpv_, "sub-font-size", MPV_FORMAT_INT64, &size);
+}
+
+void MpvPlayer::setSubtitleOption(std::string_view name, std::string_view value) {
+    if (name.empty()) return;
+
+    // 语义名 → mpv 属性名（见 player_backend.h 的约定）。
+    const std::string key(name);
+    std::string prop;
+    std::string val(value);
+    if (key == "font-family") {
+        prop = "sub-font";
+    } else if (key == "font-size") {
+        prop = "sub-font-size";
+    } else if (key == "primary-color") {
+        prop = "sub-color";
+    } else if (key == "outline-color") {
+        prop = "sub-border-color";
+    } else if (key == "outline-width") {
+        prop = "sub-border-size";
+    } else if (key == "shadow") {
+        prop = "sub-shadow-offset";
+    } else if (key == "bold") {
+        prop = "sub-bold";
+        val = (val == "1" || val == "true") ? "yes" : "no";
+    } else if (key == "italic") {
+        prop = "sub-italic";
+        val = (val == "1" || val == "true") ? "yes" : "no";
+    } else if (key == "margin-v") {
+        prop = "sub-margin-y";
+    } else if (key == "alignment") {
+        // 小键盘对齐 → mpv 的 sub-align-x + sub-pos
+        const int align = std::atoi(val.c_str());
+        const char* x = (align == 1 || align == 4 || align == 7) ? "left"
+                        : (align == 3 || align == 6 || align == 9) ? "right"
+                                                                   : "center";
+        const char* pos = (align <= 3) ? "95" : (align >= 7) ? "5" : "50";
+        pendingSubOptions_["sub-align-x"] = x;
+        pendingSubOptions_["sub-pos"] = pos;
+        if (!initialized_) return;
+        mpv_set_property_string(mpv_, "sub-align-x", x);
+        mpv_set_property_string(mpv_, "sub-pos", pos);
+        return;
+    } else {
+        return;
+    }
+
+    pendingSubOptions_[prop] = val;
+    if (!initialized_) return;
+    if (mpv_set_property_string(mpv_, prop.c_str(), val.c_str()) < 0) {
+        const char* cmd[] = {"set", prop.c_str(), val.c_str(), nullptr};
+        mpv_command(mpv_, cmd);
+    }
 }
 
 void MpvPlayer::setVideoOption(std::string_view name, std::string_view value) {

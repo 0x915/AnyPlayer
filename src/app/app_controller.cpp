@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDebug>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QStyleHints>
@@ -73,8 +74,7 @@ AppController::AppController(PlayerService* player, InputRouter* router, QObject
         lastMuted_ = settings_->get(QStringLiteral("audio/muted"), false).toBool();
         player_->setVolume(lastVolume_);
         player_->setMuted(lastMuted_);
-        player_->setSubtitleFontSize(settings_->get(QStringLiteral("subtitles/fontSize"), 55).toInt());
-        player_->setSubtitleVisible(settings_->get(QStringLiteral("subtitles/visible"), true).toBool());
+        pushSubtitleOptions();
         applyVideoSettings();
     }
 
@@ -210,8 +210,7 @@ void AppController::openUrl(const QUrl& url) {
 
     player_->setVolume(settings_->get(QStringLiteral("audio/volume"), 100.0).toDouble());
     player_->setMuted(settings_->get(QStringLiteral("audio/muted"), false).toBool());
-    player_->setSubtitleFontSize(settings_->get(QStringLiteral("subtitles/fontSize"), 55).toInt());
-    player_->setSubtitleVisible(settings_->get(QStringLiteral("subtitles/visible"), true).toBool());
+    pushSubtitleOptions();
 
     qInfo() << "[cpap] open" << url.toString() << "->" << target
             << "backend=" << player_->backendName()
@@ -242,14 +241,76 @@ void AppController::saveResumePosition() {
                    QVariant::fromValue<qlonglong>(static_cast<qlonglong>(position)));
 }
 
-void AppController::applySubtitleStyle(int fontSize, bool visible) {
-    if (player_) {
-        player_->setSubtitleFontSize(fontSize);
-        player_->setSubtitleVisible(visible);
+void AppController::pushSubtitleOptions() {
+    if (!player_) return;
+    auto opt = [this](const char* name, const QString& value) {
+        player_->setSubtitleOption(QString::fromLatin1(name), value);
+    };
+    auto str = [this](const char* key, const char* fallback) {
+        return settings_->get(QString::fromLatin1(key), QString::fromLatin1(fallback)).toString();
+    };
+    auto num = [this](const char* key, int fallback) {
+        return settings_->get(QString::fromLatin1(key), fallback).toInt();
+    };
+    auto boolean = [this](const char* key, bool fallback) {
+        return settings_->get(QString::fromLatin1(key), fallback).toBool();
+    };
+
+    player_->setSubtitleFontSize(num("subtitles/fontSize", 55));
+    player_->setSubtitleVisible(boolean("subtitles/visible", true));
+    opt("font-family", str("subtitles/fontFamily", "sans-serif"));
+    opt("primary-color", str("subtitles/primaryColor", "#FFFFFF"));
+    opt("outline-color", str("subtitles/outlineColor", "#000000"));
+    opt("outline-width", QString::number(num("subtitles/outlineWidth", 2)));
+    opt("shadow", QString::number(num("subtitles/shadow", 0)));
+    opt("bold", boolean("subtitles/bold", false) ? QStringLiteral("1") : QStringLiteral("0"));
+    opt("italic", boolean("subtitles/italic", false) ? QStringLiteral("1") : QStringLiteral("0"));
+    opt("alignment", QString::number(num("subtitles/alignment", 2)));
+}
+
+QStringList AppController::subtitleFontFamilies() const
+{
+    // 明文字幕的字体候选：系统已安装字体（Windows 上 libass 走 DirectWrite，能直接用）。
+    QStringList families = QFontDatabase::families();
+    families.sort(Qt::CaseInsensitive);
+    return families;
+}
+
+double AppController::renderScale() const
+{
+    // 超采样倍数：1x = 显示尺寸；2x = 视频缩放与字幕都在双倍分辨率上渲染再缩小。
+    // CPAP_RENDER_SCALE 供排查/录制临时覆盖。
+    if (qEnvironmentVariableIsSet("CPAP_RENDER_SCALE")) {
+        const double env = qEnvironmentVariable("CPAP_RENDER_SCALE").toDouble();
+        if (env >= 1.0 && env <= 3.0)
+            return env;
     }
-    settings_->set(QStringLiteral("subtitles/fontSize"), fontSize);
+    const double scale = settings_->get(QStringLiteral("video/renderScale"), 1.0).toDouble();
+    return scale >= 1.0 && scale <= 3.0 ? scale : 1.0;
+}
+
+void AppController::applySubtitleStyle(const QVariantMap& style, bool visible) {
+    if (style.contains(QStringLiteral("fontFamily")))
+        settings_->set(QStringLiteral("subtitles/fontFamily"), style.value(QStringLiteral("fontFamily")));
+    if (style.contains(QStringLiteral("fontSize")))
+        settings_->set(QStringLiteral("subtitles/fontSize"), style.value(QStringLiteral("fontSize")));
+    if (style.contains(QStringLiteral("primaryColor")))
+        settings_->set(QStringLiteral("subtitles/primaryColor"), style.value(QStringLiteral("primaryColor")));
+    if (style.contains(QStringLiteral("outlineColor")))
+        settings_->set(QStringLiteral("subtitles/outlineColor"), style.value(QStringLiteral("outlineColor")));
+    if (style.contains(QStringLiteral("outlineWidth")))
+        settings_->set(QStringLiteral("subtitles/outlineWidth"), style.value(QStringLiteral("outlineWidth")));
+    if (style.contains(QStringLiteral("shadow")))
+        settings_->set(QStringLiteral("subtitles/shadow"), style.value(QStringLiteral("shadow")));
+    if (style.contains(QStringLiteral("bold")))
+        settings_->set(QStringLiteral("subtitles/bold"), style.value(QStringLiteral("bold")));
+    if (style.contains(QStringLiteral("italic")))
+        settings_->set(QStringLiteral("subtitles/italic"), style.value(QStringLiteral("italic")));
+    if (style.contains(QStringLiteral("alignment")))
+        settings_->set(QStringLiteral("subtitles/alignment"), style.value(QStringLiteral("alignment")));
     settings_->set(QStringLiteral("subtitles/visible"), visible);
     settings_->sync();
+    pushSubtitleOptions();
 }
 
 void AppController::setVideoOption(const QString& name, const QString& value) {
@@ -338,6 +399,9 @@ void AppController::applyVideoSettings() {
     };
 
     player_->setVideoOption(QStringLiteral("scale"), str("video/scale", "ewa_lanczossharp"));
+    // 渲染分辨率倍数：1 = 显示尺寸，2 = 2x 超采样（视频缩放与字幕都更锐利，代价是 GPU 填充率）。
+    player_->setVideoOption(QStringLiteral("render-scale"),
+                            QString::number(num("video/renderScale", 1.0), 'f', 2));
     // 硬件解码：默认 auto-safe。部分显卡/编码（如 AV1、部分 HEVC Profile）会退回软解，
     // 此时 CPU 占用会明显升高，可在选项 → 输出 → 硬件解码 里手动指定或关闭。
     player_->setVideoOption(QStringLiteral("hwdec"), str("video/hwdec", "auto-safe"));
@@ -699,3 +763,4 @@ void AppController::handleAction(ActionId action) {
 }
 
 } // namespace cpap
+

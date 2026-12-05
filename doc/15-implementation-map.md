@@ -91,6 +91,8 @@
 | 进度条位图缩略图 | [09](09-ui-spec.md) §2.3 | 时间/章节气泡已实现；位图需第二路解码 |
 | madVR 专有滤镜（RCA 等） | [09](09-ui-spec.md) §6 | libplacebo 无对应实现，以去色带/锐化/抗振铃替代 |
 | 选项页：外部滤镜 / Web 界面 / Logo | [09](09-ui-spec.md) §6 | 占位界面（不适用于 libmpv 或尚未实现） |
+| 位图字幕（PGS / DVD） | [17](17-pipeline-architecture.md) §6.5 | 解码器已识别并跳过；需要位图叠加路径 |
+| 外部字幕文件（拖入 .srt/.ass） | [17](17-pipeline-architecture.md) §6.5 | `AssEngine::loadScript` 已就绪，缺 UI 入口 |
 | 选项页：字幕下载与样式细节 | [09](09-ui-spec.md) §6 | 占位界面 |
 | 单实例 | [00](00-scope.md) §4 | v0.2 |
 
@@ -113,6 +115,8 @@
 | [17](17-pipeline-architecture.md) §6.4 GPU 零拷贝 | `d3d11_context.cpp`、`gpu_video_texture.*`、`d3d11_video_item.*`、`NativePlayer::renderFrameNow` | ✅ Windows 默认：libplacebo 直接渲染进 Qt 的 D3D11 纹理，视频像素不进 CPU（`CPAP_FORCE_READBACK=1` 可回退） |
 | [17](17-pipeline-architecture.md) §11 S3 HDR 直通 | `PlaceboVkRenderer::readbackFrame`（FP16）、`NativePlayer::setHdrOutput`、`displayHdrActive()`（DXGI） | ✅ Windows：scRGB 线性 FP16 → Qt HDR 交换链，实测峰值 4.898 |
 | [17](17-pipeline-architecture.md) §7 IAudioSink（Windows） | `src/pipeline/platform/win32/wasapi_sink.cpp`、`src/pipeline/ffmpeg/ffmpeg_audio_decoder.cpp` | ✅ float32/多声道/独占优先；音频时钟驱动视频（差 ≤3ms） |
+| [17](17-pipeline-architecture.md) §6.5 字幕（libass 独立叠加层） | `src/pipeline/subtitle/ass_engine.*`、`ass_script.*`、`src/pipeline/ffmpeg/ffmpeg_subtitle_decoder.*`、`src/pipeline/platform/*/system_fonts.cpp` | ✅ 完整 ASS（样式/动画/特效/定位）+ 内嵌字体；明文轨道走同一渲染路径，字体/颜色/描边/位置可调 |
+| [17](17-pipeline-architecture.md) §6.6 渲染分辨率与超采样 | `D3d11VideoItem::renderScale`、`NativePlayer::setSurfaceSize`、`video/renderScale` | ✅ 1x/1.5x/2x/3x（`CPAP_RENDER_SCALE` 可覆盖） |
 | [18](18-mdk-backend.md) MDK 可选后端 | `tests/mdk_probe.cpp`（`cpap_mdk_probe`，仅 SDK 存在时编译） | ⚠️ 编译/链接/初始化通过；Vulkan 渲染路径实测崩溃（上游 WIP） |
 
 

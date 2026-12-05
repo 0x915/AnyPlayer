@@ -201,6 +201,48 @@ Qt 用 `QQuickRenderControl` 把 UI 渲染到一张 `VkImage`，我们的合成 
 
 字幕/OSD 统一走 `OverlayLayer`（RGBA8 bitmap）交给算法面，不在平台上各画一套。
 
+### 6.5 字幕：三层结构里的独立一层（libass）
+
+画面栈固定为三层，字幕是中间那一层，**不与 Qt 共享图层**：
+
+| 层 | 由谁画 | 落点 |
+|---|---|---|
+| ① 视频 | libplacebo（缩放/色度/去色带/抖动/色调映射） | 渲染目标纹理 |
+| ② 字幕 | libass → RGBA8 位图 → `pl_overlay`（同一趟 `pl_render_image`） | 同上，`PL_OVERLAY_COORDS_DST_CROP` |
+| ③ UI | Qt 场景图（进度条/控制栏/面板/预览） | 纹理之上 |
+
+为什么字幕必须独立成层、且交给 libplacebo 合成：
+
+- **HDR 正确**：`pl_overlay.color = sRGB` + `pl_color_space` 映射，SDR 字幕在同一趟色彩管线里映射到 scRGB/PQ 目标，
+  不会像"Qt 层叠加"那样需要额外的 SDR→HDR 分支；
+- **对齐免费**：叠加层坐标与视频输出矩形同源，任何宽高比下都不用在 UI 里复刻 letterbox 几何；
+- **跨平台零分叉**：Android/Linux 走同一份代码，不需要各平台各写一套字幕合成；
+- **可省重传**：只合成字幕实际占据的包围盒，`ass_render_frame` 的 `detect_change` 为 0 时直接复用。
+
+实现要点（踩过的坑）：
+
+- `ASS_Image.color` 是 **0xRRGGBBAA**（低字节是不透明度的反值）。按"低字节=R"解会把白色文字解成透明青色。
+- 叠加层 `pl_overlay.repr.bits` 必须显式给 `{8,8,0}`，否则 libplacebo 归一化时按 0 位深除法，颜色会算成垃圾。
+- 事件由解码线程投递、libass 只在渲染线程使用，中间用一个命令队列（字体/轨道/事件/flush）串起来。
+- 内嵌字体来自容器：FFmpeg 把 mkv 的字体附件放在 `AVCodecParameter.extradata`（不作为数据包出现），
+  取出后 `ass_add_font` 注册；Windows 的系统字体由 libass 的 DirectWrite 提供者枚举，
+  Android/Linux 由 `src/pipeline/platform/*/system_fonts.cpp` 列出字体文件再注册。
+- 明文轨道（SRT/纯文本）由 `ass_script.cpp` 生成一份带用户样式的 V4+ 头部，再走同一条 ASS 渲染路径，
+  所以"调字体/颜色/描边/位置"不会引入第二套渲染代码；ASS/SSA 轨道保持脚本自身样式（与 VSFilter 一致）。
+
+### 6.6 渲染分辨率与超采样
+
+渲染目标 = **视频分辨率 × 倍数**（`video/renderScale`，1.0~3.0，`CPAP_RENDER_SCALE` 可临时覆盖）。
+1.0 时是原分辨率，Qt 只做贴图；2.0 时视频缩放与字幕都在双倍分辨率上完成，再由 Qt 缩小，
+字幕边缘和缩放痕迹都更干净（代价是 GPU 填充率）。
+
+这条路径有一个硬约束（实测）：**渲染目标的尺寸不能跟着窗口大小变**。
+窗口缩放时重建 Qt 的 `QRhiTexture`（连同 `pl_d3d11_wrap` 与渲染器缓存）在 D3D11 上会导致
+访问违例——即使先 `pl_gpu_finish()` + `pl_renderer_flush_cache()` + 延迟一帧释放也一样。
+因此渲染目标的尺寸只由"视频分辨率 × 倍数"决定，与窗口无关；窗口缩放交给 Qt 的贴图变换。
+（要做到窗口缩放后仍按显示分辨率渲染，需要改用"自建交换链 + QQuickRenderControl"路线，见 §6.3 路线 B。）
+
+
 ## 7. 音频管线（C7）
 
 ```

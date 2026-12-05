@@ -134,7 +134,11 @@ public slots:
     Q_INVOKABLE void updateNativeSurfaceSize(int width, int height);
 
     /// 应用字幕字号/可见性（设置对话框调用）
-    Q_INVOKABLE void applySubtitleStyle(int fontSize, bool visible);
+    Q_INVOKABLE void applySubtitleStyle(const QVariantMap& style, bool visible);
+    /// 明文字幕可选的字体族（系统已安装字体）。
+    Q_INVOKABLE QStringList subtitleFontFamilies() const;
+    /// 渲染分辨率倍数（视频/字幕的超采样倍数；来自设置 video/renderScale）。
+    Q_INVOKABLE double renderScale() const;
 
     /// 应用画面滤镜设置（设置对话框调用）
     Q_INVOKABLE void applyVideoSettings();
@@ -180,6 +184,8 @@ private:
     void refreshProfile();
     void saveResumePosition();
     QString resumeKey(const QString& url) const;
+    /// 把设置里的字幕样式推给后端（打开媒体前与"默认样式"应用时各调一次）。
+    void pushSubtitleOptions();
 
     PlayerService* player_ = nullptr;
     InputRouter* router_ = nullptr;

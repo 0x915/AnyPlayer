@@ -17,6 +17,7 @@ class QQuickWindow;
 
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -27,6 +28,7 @@ class QQuickWindow;
 #include "cpap/pipeline/audio_sink.h"
 #include "cpap/pipeline/gpu_context.h"
 #include "cpap/pipeline/render_settings.h"
+#include "cpap/pipeline/subtitle.h"
 #include "cpap/pipeline/video_caps.h"
 #include "cpap/pipeline/video_renderer.h"
 
@@ -36,6 +38,8 @@ class D3D11Context;
 class FfmpegDemuxer;
 class FfmpegDecoder;
 class FfmpegAudioDecoder;
+class FfmpegSubtitleDecoder;
+class AssEngine;
 class VkContext;
 class GpuVideoTexture;
 class D3D11FramePlanes;
@@ -52,6 +56,9 @@ public:
     ~NativePlayer() override;
 
     void setStatusSink(IStatusSink* sink) override;
+
+    /// 显示区域（物理像素）：渲染目标跟它走，视频缩放与字幕都在这个分辨率上完成。
+    void setSurfaceSize(int width, int height) override;
 
     bool open(std::string_view url, std::string* error) override;
     void close() override;
@@ -70,12 +77,17 @@ public:
     void selectSubtitleTrack(int id) override;
     void setSubtitleVisible(bool visible) override;
     void setSubtitleFontSize(int points) override;
+    void setSubtitleOption(std::string_view name, std::string_view value) override;
     void setVideoOption(std::string_view name, std::string_view value) override;
 
     FrameImage grabFrame() override;
     PlayerStatus status() const override;
 
     pipeline::VideoCaps videoCaps() const { return caps_; }
+
+    /// 渲染分辨率倍数（1.0 = 显示尺寸；2.0 = 2x 超采样，字幕与缩放都更锐利）。
+    void setRenderScale(double scale) { renderScale_ = scale; }
+    Q_INVOKABLE double renderScale() const { return renderScale_; }
 
     /// 零拷贝模式：渲染结果直接作为纹理交给 Qt（需 setRenderWindow 提供窗口）。
     void enableZeroCopy(bool enabled) { zeroCopy_ = enabled; }
@@ -91,6 +103,8 @@ public:
 public slots:
     /// 场景图侧把 Qt 自己创建的 QRhiTexture 的原生句柄交给我们渲染（避免 createFrom）。
     void attachPresentTarget(quintptr d3d11Texture, int width, int height, bool hdr);
+    /// 场景图即将销毁/替换那张纹理：先丢掉我们的 pl_tex 包装，避免悬空引用。
+    void detachPresentTarget();
     /// 由场景图在渲染线程内调用：把当前该显示的一帧渲染进呈现目标。
     void renderFrameNow();
 signals:
@@ -115,6 +129,25 @@ public:
     Q_INVOKABLE bool videoHdr() const { return hdrOutput_; }
 
 private:
+    // ---- 字幕：解码线程 → 渲染线程的命令队列（libass 只在一个线程里用）----
+    struct SubCommand {
+        enum class Kind { Font, Header, Script, Event, Flush } kind = Kind::Event;
+        std::string text;                    ///< Font 名 / Header / Script
+        std::vector<uint8_t> bytes;          ///< Font 数据
+        pipeline::SubtitleEvent event;       ///< Event
+    };
+
+    void enqueueSubtitle(SubCommand cmd);
+    /// 渲染线程：把队列里的命令灌进 libass。
+    void drainSubtitleQueue();
+    /// 渲染线程：准备这一帧的字幕叠加层。
+    void appendSubtitleOverlay(int64_t ptsMs, std::vector<pipeline::OverlayLayer>* out);
+    /// 解码线程：按当前请求打开/关闭字幕轨。
+    void syncSubtitleTrack();
+    /// 解码线程：把（重新生成的）脚本文本投递给渲染线程。
+    void pushSubtitleTrackLoaded();
+    pipeline::SubtitleStyle subtitleStyle() const;
+
     // 解码线程
     void decodeLoop();
     // GUI 线程（渲染与节拍）
@@ -164,6 +197,27 @@ private:
     int audioOutChannels_ = 0;
     int audioOutRate_ = 48000;
 
+    // 字幕：解码线程独占解码器，渲染线程独占 libass
+    std::unique_ptr<pipeline::FfmpegSubtitleDecoder> subDecoder_;
+    std::vector<int> subTrackIds_;         ///< 可切换的字幕轨（AVStream index）
+    bool subTrackListReady_ = false;
+    std::atomic<int> subtitleWanted_{-1};  ///< 请求的字幕轨（AVStream index，-1 关）
+    std::atomic<bool> subtitleVisible_{true};
+    std::atomic<bool> subtitleStyleDirty_{false};
+    std::atomic<bool> subtitleTrackResync_{false};
+    mutable std::mutex subStyleMutex_;
+    pipeline::SubtitleStyle subStyle_;
+    std::mutex subMutex_;
+    std::deque<SubCommand> subQueue_;
+    int subRequestedTrack_ = -1;           ///< 解码线程看到的最后一次请求
+
+    // 渲染线程独占（libass 与字幕位图）
+    std::unique_ptr<pipeline::AssEngine> ass_;
+    pipeline::SubtitleBitmap subBitmap_;
+    bool assFailed_ = false;
+    int subOverlayW_ = 0;
+    int subOverlayH_ = 0;
+
     // GUI 线程独占（GPU 设备与渲染器）
     std::unique_ptr<pipeline::VkContext> vk_;
     pipeline::GpuContext* gpuContext_ = nullptr;  ///< 外部提供的上下文（回读路径可选）
@@ -176,8 +230,11 @@ private:
     void* d3d11Device_ = nullptr;
     QQuickWindow* renderWindow_ = nullptr;
     bool zeroCopy_ = false;
+    double renderScale_ = 1.0;           ///< 渲染分辨率倍数（超采样）
     int videoWidth_ = 0;
     int videoHeight_ = 0;
+    std::atomic<int> surfaceWidth_{0};   ///< 显示区域（物理像素）
+    std::atomic<int> surfaceHeight_{0};
     std::unique_ptr<pipeline::PlaceboRenderer> renderer_;
 #if defined(Q_OS_WIN)
     pl_tex presentTarget_ = nullptr;   ///< Qt 提供的呈现目标（我们直接渲染进去）

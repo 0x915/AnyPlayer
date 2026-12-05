@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "cpap/pipeline/subtitle.h"
 #include "cpap/pipeline/video_frame.h"
 
 namespace cpap::pipeline {
@@ -47,6 +48,13 @@ struct AudioStreamInfo {
     int bitDepth = 0;
 };
 
+/// 内嵌附件（mkv 里最常见的是字体文件）。发行/播放都不落盘，直接交给 libass。
+struct MediaAttachment {
+    std::string name;
+    std::string mimeType;
+    std::vector<uint8_t> data;
+};
+
 /// 媒体静态信息（open 之后有效）。UI 的「媒体信息」面板直接读它。
 struct MediaInfo {
     std::string url;
@@ -57,12 +65,15 @@ struct MediaInfo {
 
     std::vector<VideoStreamInfo> video;
     std::vector<AudioStreamInfo> audio;
+    std::vector<SubtitleStreamInfo> subtitle;
 
     int defaultVideo = -1;  ///< 默认视频流的下标（video[] 内），-1 = 无
     int defaultAudio = -1;
+    int defaultSubtitle = -1;
 
     bool hasVideo() const { return defaultVideo >= 0; }
     bool hasAudio() const { return defaultAudio >= 0; }
+    bool hasSubtitles() const { return !subtitle.empty(); }
 
     const VideoStreamInfo* videoStream() const
     {
@@ -94,7 +105,13 @@ public:
     virtual bool seek(int64_t ptsMs) = 0;
 
     /// 选择要输出包的流（-1 = 不输出该类型）。
-    virtual void selectStreams(int videoIndex, int audioIndex) = 0;
+    virtual void selectStreams(int videoIndex, int audioIndex, int subtitleIndex = -1) = 0;
+
+    /// 只切换字幕流（AVStream index，运行期换轨用；-1 = 关）。
+    virtual void selectSubtitleStream(int streamIndex) = 0;
+
+    /// 读取内嵌附件（字体）。opend 之后、开始播放之前调用一次。
+    virtual bool readAttachments(std::vector<MediaAttachment>* out) = 0;
 
     virtual const std::string& lastError() const = 0;
     virtual void close() = 0;

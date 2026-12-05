@@ -107,6 +107,7 @@ public slots:
     void toggleSubtitle();
     void setSubtitleVisible(bool visible);
     void setSubtitleFontSize(int points);
+    void setSubtitleOption(const QString& name, const QString& value);
     void setVideoOption(const QString& name, const QString& value);
 
     /// 抓取某一时刻的缩略图（悬停/拖动进度条时用）；maxHeight 为像素高度，

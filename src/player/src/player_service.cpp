@@ -223,6 +223,14 @@ void PlayerService::setSubtitleFontSize(int points) {
     if (backend_) backend_->setSubtitleFontSize(points);
 }
 
+void PlayerService::setSubtitleOption(const QString& name, const QString& value) {
+    if (!backend_) return;
+    const QByteArray n = name.toUtf8();
+    const QByteArray v = value.toUtf8();
+    backend_->setSubtitleOption(std::string_view(n.constData(), static_cast<size_t>(n.size())),
+                               std::string_view(v.constData(), static_cast<size_t>(v.size())));
+}
+
 void PlayerService::setVideoOption(const QString& name, const QString& value) {
     if (!backend_) return;
     const QByteArray n = name.toUtf8();

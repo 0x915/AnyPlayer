@@ -113,10 +113,31 @@ else()
     set(CPAP_LIBPLACEBO_FOUND OFF)
 endif()
 
-if (CPAP_FFMPEG_FOUND AND CPAP_VULKAN_FOUND AND CPAP_LIBPLACEBO_FOUND)
-    set(CPAP_NATIVE_DEPS_READY ON)
+# ---- 字幕：libass + freetype + harfbuzz + fribidi ----
+# 构建方式见 scripts/build-subtitle-deps.ps1（全部 DLL，随发行包分发的只有运行库）。
+# libass 自带 VSFilter 兼容的 ASS 渲染：样式、动画、特效、定位全部由它解释。
+set(_cpap_subtitle_root "${CPAP_DEPS_DIR}/subtitle")
+set(CPAP_ASS_INCLUDE_DIR "${_cpap_subtitle_root}/include" CACHE PATH "libass 头文件")
+set(CPAP_ASS_LIBRARY "${_cpap_subtitle_root}/lib/ass.lib" CACHE FILEPATH "libass 导入库")
+if (NOT EXISTS "${CPAP_ASS_INCLUDE_DIR}/ass/ass.h")
+    find_path(CPAP_ASS_INCLUDE_DIR NAMES ass/ass.h HINTS "${_cpap_subtitle_root}/include")
+endif()
+if (NOT EXISTS "${CPAP_ASS_LIBRARY}")
+    find_library(CPAP_ASS_LIBRARY NAMES ass HINTS "${_cpap_subtitle_root}/lib")
+endif()
+file(GLOB _cpap_subtitle_dlls "${_cpap_subtitle_root}/bin/*.dll")
+list(APPEND CPAP_PIPELINE_RUNTIME_DLLS ${_cpap_subtitle_dlls})
+
+if (CPAP_ASS_INCLUDE_DIR AND CPAP_ASS_LIBRARY)
+    set(CPAP_SUBTITLE_FOUND ON)
+else()
+    set(CPAP_SUBTITLE_FOUND OFF)
 endif()
 
+if (CPAP_FFMPEG_FOUND AND CPAP_VULKAN_FOUND AND CPAP_LIBPLACEBO_FOUND AND CPAP_SUBTITLE_FOUND)
+    set(CPAP_NATIVE_DEPS_READY ON)
+endif()
 message(STATUS "  FFmpeg:        ${CPAP_FFMPEG_FOUND}")
 message(STATUS "  Vulkan SDK:    ${CPAP_VULKAN_FOUND} (${CPAP_VULKAN_INCLUDE_DIR})")
 message(STATUS "  libplacebo:    ${CPAP_LIBPLACEBO_FOUND} (${CPAP_LIBPLACEBO_LIBRARY})")
+message(STATUS "  libass:        ${CPAP_SUBTITLE_FOUND} (${CPAP_ASS_LIBRARY})")

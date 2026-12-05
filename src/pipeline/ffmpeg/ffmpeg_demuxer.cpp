@@ -117,26 +117,100 @@ bool FfmpegDemuxer::open(const std::string& url, std::string* err)
 
             if (info_.defaultAudio < 0)
                 info_.defaultAudio = int(info_.audio.size()) - 1;
+        } else if (par->codec_type == AVMEDIA_TYPE_SUBTITLE) {
+            SubtitleStreamInfo s;
+            s.index = int(i);
+            s.codec = avcodec_get_name(par->codec_id);
+            s.bitmap = par->codec_id == AV_CODEC_ID_HDMV_PGS_SUBTITLE
+                       || par->codec_id == AV_CODEC_ID_DVD_SUBTITLE
+                       || par->codec_id == AV_CODEC_ID_DVB_SUBTITLE
+                       || par->codec_id == AV_CODEC_ID_XSUB;
+            const AVDictionaryEntry* lang = av_dict_get(st->metadata, "language", nullptr, 0);
+            if (lang && lang->value)
+                s.language = lang->value;
+            const AVDictionaryEntry* title = av_dict_get(st->metadata, "title", nullptr, 0);
+            if (title && title->value)
+                s.title = title->value;
+            const AVDictionaryEntry* forced = av_dict_get(st->metadata, "forced", nullptr, 0);
+            s.forced = forced && forced->value
+                       && (forced->value[0] == '1' || forced->value[0] == 'y'
+                           || forced->value[0] == 'Y');
+            s.defaultTrack = (st->disposition & AV_DISPOSITION_DEFAULT) != 0;
+            info_.subtitle.push_back(s);
+            // 默认字幕：优先「默认标记」，否则第一条非位图轨道。
+            if (info_.defaultSubtitle < 0
+                && (s.defaultTrack || (!s.bitmap && !s.forced)))
+                info_.defaultSubtitle = int(info_.subtitle.size()) - 1;
         }
     }
 
     eof_ = false;
-    selectStreams(info_.defaultVideo, info_.defaultAudio);
+    selectStreams(info_.defaultVideo, info_.defaultAudio, info_.defaultSubtitle);
     return true;
 }
 
-void FfmpegDemuxer::selectStreams(int videoIndex, int audioIndex)
+void FfmpegDemuxer::selectStreams(int videoIndex, int audioIndex, int subtitleIndex)
 {
     selectedVideo_ = -1;
     selectedAudio_ = -1;
+    selectedSubtitle_ = -1;
 
     if (videoIndex >= 0 && videoIndex < int(info_.video.size()))
         selectedVideo_ = info_.video[size_t(videoIndex)].index;
     if (audioIndex >= 0 && audioIndex < int(info_.audio.size()))
         selectedAudio_ = info_.audio[size_t(audioIndex)].index;
+    if (subtitleIndex >= 0 && subtitleIndex < int(info_.subtitle.size()))
+        selectedSubtitle_ = info_.subtitle[size_t(subtitleIndex)].index;
 
     videoStreamIndex_ = selectedVideo_;
     audioStreamIndex_ = selectedAudio_;
+}
+
+void FfmpegDemuxer::selectSubtitleStream(int streamIndex)
+{
+    if (streamIndex < 0) {
+        selectedSubtitle_ = -1;
+        return;
+    }
+    for (const SubtitleStreamInfo& s : info_.subtitle) {
+        if (s.index == streamIndex) {
+            selectedSubtitle_ = streamIndex;
+            return;
+        }
+    }
+    selectedSubtitle_ = -1;
+}
+
+bool FfmpegDemuxer::readAttachments(std::vector<MediaAttachment>* out)
+{
+    if (!fmt_ || !out)
+        return false;
+
+    // 附件（mkv 的内嵌字体）由解封装器直接放在 codecpar->extradata 里，
+    // 不作为数据包出现在 av_read_frame —— 这里按流遍历即可，不需要读码流。
+    for (unsigned i = 0; i < fmt_->nb_streams; i++) {
+        AVStream* st = fmt_->streams[i];
+        const AVCodecParameters* par = st->codecpar;
+        if (par->codec_type != AVMEDIA_TYPE_ATTACHMENT)
+            continue;
+        if (!par->extradata || par->extradata_size <= 0)
+            continue;
+        if (par->codec_id != AV_CODEC_ID_TTF && par->codec_id != AV_CODEC_ID_OTF
+            && par->codec_id != AV_CODEC_ID_NONE)
+            continue;
+
+        MediaAttachment att;
+        const AVDictionaryEntry* name = av_dict_get(st->metadata, "filename", nullptr, 0);
+        if (!name)
+            name = av_dict_get(st->metadata, "title", nullptr, 0);
+        att.name = name && name->value ? name->value : "embedded-font";
+        const AVDictionaryEntry* mime = av_dict_get(st->metadata, "mimetype", nullptr, 0);
+        if (mime && mime->value)
+            att.mimeType = mime->value;
+        att.data.assign(par->extradata, par->extradata + par->extradata_size);
+        out->push_back(std::move(att));
+    }
+    return true;
 }
 
 bool FfmpegDemuxer::readPacket(Packet* out)
@@ -165,7 +239,7 @@ bool FfmpegDemuxer::readPacket(Packet* out)
         }
 
         const int idx = pkt->stream_index;
-        if (idx != selectedVideo_ && idx != selectedAudio_) {
+        if (idx != selectedVideo_ && idx != selectedAudio_ && idx != selectedSubtitle_) {
             av_packet_unref(pkt);
             continue;
         }
@@ -186,7 +260,9 @@ bool FfmpegDemuxer::seek(int64_t ptsMs)
     if (!fmt_)
         return false;
 
-    const int streamIndex = selectedVideo_ >= 0 ? selectedVideo_ : selectedAudio_;
+    const int streamIndex = selectedVideo_ >= 0   ? selectedVideo_
+                            : selectedAudio_ >= 0 ? selectedAudio_
+                                                  : selectedSubtitle_;
     if (streamIndex < 0)
         return false;
 
@@ -213,22 +289,30 @@ void FfmpegDemuxer::close()
     }
     info_ = MediaInfo{};
     eof_ = false;
-    selectedVideo_ = selectedAudio_ = -1;
+    selectedVideo_ = selectedAudio_ = selectedSubtitle_ = -1;
     videoStreamIndex_ = audioStreamIndex_ = -1;
+}
+
+AVStream* FfmpegDemuxer::streamAt(int index) const
+{
+    if (!fmt_ || index < 0 || index >= int(fmt_->nb_streams))
+        return nullptr;
+    return fmt_->streams[index];
 }
 
 AVStream* FfmpegDemuxer::videoStream() const
 {
-    if (!fmt_ || selectedVideo_ < 0 || selectedVideo_ >= int(fmt_->nb_streams))
-        return nullptr;
-    return fmt_->streams[selectedVideo_];
+    return streamAt(selectedVideo_);
 }
 
 AVStream* FfmpegDemuxer::audioStream() const
 {
-    if (!fmt_ || selectedAudio_ < 0 || selectedAudio_ >= int(fmt_->nb_streams))
-        return nullptr;
-    return fmt_->streams[selectedAudio_];
+    return streamAt(selectedAudio_);
+}
+
+AVStream* FfmpegDemuxer::subtitleStream() const
+{
+    return streamAt(selectedSubtitle_);
 }
 
 } // namespace cpap::pipeline

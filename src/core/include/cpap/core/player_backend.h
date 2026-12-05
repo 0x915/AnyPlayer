@@ -62,6 +62,17 @@ public:
     virtual void setSubtitleVisible(bool visible) = 0;
     virtual void setSubtitleFontSize(int points) = 0;
 
+    /// 字幕外观选项（只影响明文轨道；ASS/SSA 轨道按脚本自身样式渲染）。
+    /// 约定名（与 mpv 的 sub-* 语义一致）：
+    ///   font-family / font-size / primary-color(#RRGGBB) / outline-color
+    ///   / outline-width / shadow / bold(0|1) / italic(0|1)
+    ///   / alignment(1..9 小键盘) / margin-v
+    virtual void setSubtitleOption(std::string_view name, std::string_view value)
+    {
+        (void)name;
+        (void)value;
+    }
+
     /// 通用视频选项（mpv 属性名，如 scale / dscale / sharpen / gamma）。
     virtual void setVideoOption(std::string_view name, std::string_view value) = 0;
 

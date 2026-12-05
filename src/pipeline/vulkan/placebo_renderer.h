@@ -37,8 +37,10 @@ public:
     void clear(const RenderTarget& target) override;
     OutputColorSpace outputColorSpace() const override { return actualSpace_; }
 
-    /// 离屏回读（S1 的静态帧截图 / 像素基线）。RGBA8，首行在上。
+    /// 外部呈现纹理要换掉时调用：丢掉渲染器缓存里对旧纹理的引用。
+    void flushCache();
     bool readbackRgba8(std::vector<uint8_t>* rgba, int* width, int* height, std::string* err);
+
 
     /// 回读像素格式（决定上层如何构造图像）。
     enum class PixelFormat { Rgba8, Rgba16F };
@@ -94,5 +96,6 @@ private:
 };
 
 } // namespace cpap::pipeline
+
 
 

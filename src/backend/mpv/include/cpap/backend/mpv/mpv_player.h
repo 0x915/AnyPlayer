@@ -12,7 +12,9 @@
 #include <QObject>
 #include <QTimer>
 
+#include <map>
 #include <memory>
+#include <string>
 
 struct mpv_handle;
 
@@ -51,6 +53,7 @@ public:
     void selectSubtitleTrack(int id) override;
     void setSubtitleVisible(bool visible) override;
     void setSubtitleFontSize(int points) override;
+    void setSubtitleOption(std::string_view name, std::string_view value) override;
     void setVideoOption(std::string_view name, std::string_view value) override;
     void setSurfaceSize(int width, int height) override;
     FrameImage grabFrame() override;
@@ -95,6 +98,8 @@ private:
     double pendingSpeed_ = 1.0;
     bool pendingSubVisible_ = true;
     int pendingSubFontSize_ = 55;
+    /// 初始化前收到的字幕样式（属性名 → 值），初始化后统一 apply。
+    std::map<std::string, std::string> pendingSubOptions_;
     int pendingAudioTrack_ = -1000;
     int pendingSubTrack_ = -1000;
     bool grabFrameSupported_ = true;

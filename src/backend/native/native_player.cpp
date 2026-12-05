@@ -18,6 +18,10 @@
 #include "pipeline/ffmpeg/ffmpeg_audio_decoder.h"
 #include "pipeline/ffmpeg/ffmpeg_decoder.h"
 #include "pipeline/ffmpeg/ffmpeg_demuxer.h"
+#include "pipeline/ffmpeg/ffmpeg_subtitle_decoder.h"
+#include "pipeline/subtitle/ass_engine.h"
+#include "pipeline/subtitle/ass_script.h"
+#include "pipeline/subtitle/system_fonts.h"
 #if defined(Q_OS_WIN)
 #include <QQuickWindow>
 #include <QtGui/private/qrhid3d11_p.h>
@@ -71,6 +75,12 @@ NativePlayer::NativePlayer(QObject* parent) : QObject(parent)
 {
     qRegisterMetaType<QImage>("QImage");
     status_.outputHdr = HdrKind::Sdr;
+    // 超采样倍数可用环境变量覆盖（排查/录制用）：CPAP_RENDER_SCALE=2
+    if (qEnvironmentVariableIsSet("CPAP_RENDER_SCALE")) {
+        const double scale = qEnvironmentVariable("CPAP_RENDER_SCALE").toDouble();
+        if (scale >= 1.0 && scale <= 3.0)
+            renderScale_ = scale;
+    }
 }
 
 NativePlayer::~NativePlayer()
@@ -126,6 +136,27 @@ void NativePlayer::attachPresentTarget(quintptr d3d11Texture, int width, int hei
 #endif
 }
 
+void NativePlayer::detachPresentTarget()
+{
+#if defined(Q_OS_WIN)
+    if (!presentTarget_)
+        return;
+    // Qt 马上要删这张纹理：先让渲染器忘掉它，再销毁我们的包装。
+    if (d3d11Ctx_)
+        d3d11Ctx_->finish();
+    if (renderer_)
+        renderer_->flushCache();
+    if (d3d11Ctx_)
+        pl_tex_destroy(d3d11Ctx_->gpu(), &presentTarget_);
+    presentTarget_ = nullptr;
+    presentTexture_ = 0;
+    presentWidth_ = presentHeight_ = 0;
+    presentBound_ = false;
+    if (target_.native == static_cast<void*>(&presentTarget_))
+        target_.native = nullptr;
+#endif
+}
+
 void NativePlayer::renderFrameNow()
 {
     // 场景图在渲染线程里调用：与 Qt 的 RHI 同线程，D3D11 上下文串行使用。
@@ -151,6 +182,14 @@ void NativePlayer::renderTick()
 
 void NativePlayer::setStatusSink(IStatusSink* sink){
     sink_ = sink;
+}
+
+void NativePlayer::setSurfaceSize(int width, int height)
+{
+    if (width <= 0 || height <= 0)
+        return;
+    surfaceWidth_ = width;
+    surfaceHeight_ = height;
 }
 
 void NativePlayer::setGpuContext(pipeline::GpuContext* ctx, void* d3d11Device)
@@ -285,6 +324,9 @@ void NativePlayer::stopRendering()
         pendingFrame_ = pipeline::DecodedFrame{};
     }
     renderer_.reset();
+    ass_.reset();
+    subBitmap_.clear();
+    subOverlayW_ = subOverlayH_ = 0;
 #if defined(Q_OS_WIN)
     if (d3d11Ctx_ && gpuContext_ == static_cast<pipeline::GpuContext*>(d3d11Ctx_.get()))
         gpuContext_ = nullptr;
@@ -301,6 +343,17 @@ void NativePlayer::close()
     audioDecoder_.reset();
     audioSink_.reset();
     decoder_.reset();
+    if (subDecoder_) {
+        subDecoder_->close();
+        subDecoder_.reset();
+    }
+    {
+        std::lock_guard<std::mutex> lock(subMutex_);
+        subTrackIds_.clear();
+        subQueue_.clear();
+    }
+    subRequestedTrack_ = -1;
+    subtitleWanted_ = -1;
     demuxer_.reset();
     std::lock_guard<std::mutex> lock(frameMutex_);
     lastFrame_ = QImage();
@@ -372,15 +425,302 @@ void NativePlayer::setSpeed(double speed)
 }
 
 void NativePlayer::selectAudioTrack(int) {}
-void NativePlayer::selectSubtitleTrack(int) {}
-void NativePlayer::setSubtitleVisible(bool) {}
-void NativePlayer::setSubtitleFontSize(int) {}
+
+// ---- 字幕 ----
+// 界面约定（见 player_backend.h）：id=-2 表示"下一轨"，id<0 表示关闭，
+// 其余按 AVStream index 定位轨道。真正切换在解码线程里完成（syncSubtitleTrack），
+// 因为字幕包的读取与解封装在同一个线程。
+void NativePlayer::selectSubtitleTrack(int id)
+{
+    int want = -1;
+    {
+        std::lock_guard<std::mutex> lock(subMutex_);
+        if (id == -2) {
+            if (subTrackIds_.empty()) {
+                want = -1;
+            } else {
+                const int current = subtitleWanted_.load();
+                auto it = std::find(subTrackIds_.begin(), subTrackIds_.end(), current);
+                if (it == subTrackIds_.end())
+                    want = subTrackIds_.front();
+                else if (++it == subTrackIds_.end())
+                    want = -1;   // 绕回"关闭"
+                else
+                    want = *it;
+            }
+        } else if (id >= 0) {
+            want = std::find(subTrackIds_.begin(), subTrackIds_.end(), id) != subTrackIds_.end()
+                       ? id
+                       : -1;
+        }
+    }
+    subtitleWanted_ = want;
+    subtitleTrackResync_ = true;
+    PlayerStatus st = status();
+    st.subtitleTrackId = want;
+    st.subtitleVisible = subtitleVisible_.load() && want >= 0;
+    pushStatus(st);
+}
+
+void NativePlayer::setSubtitleVisible(bool visible)
+{
+    subtitleVisible_ = visible;
+    PlayerStatus st = status();
+    st.subtitleVisible = visible && subtitleWanted_.load() >= 0;
+    pushStatus(st);
+}
+
+void NativePlayer::setSubtitleFontSize(int points)
+{
+    if (points <= 0)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(subStyleMutex_);
+        if (subStyle_.fontSize == points)
+            return;
+        subStyle_.fontSize = points;
+    }
+    // 明文轨道需要按新字号重建脚本（解码线程里有完整事件表）。
+    subtitleStyleDirty_ = true;
+}
+
+// 明文样式的全部可调项（字号走 setSubtitleFontSize，其余走这里）。
+void NativePlayer::setSubtitleOption(std::string_view name, std::string_view value)
+{
+    const std::string key(name);
+    const std::string text(value);
+    auto num = [&text](int fallback) {
+        return text.empty() ? fallback : std::atoi(text.c_str());
+    };
+    auto color = [](const std::string& s, int fallback) {
+        // 接受 "#RRGGBB" / "0xRRGGBB" / "RRGGBB"
+        std::string t = s;
+        if (!t.empty() && (t[0] == '#'))
+            t.erase(0, 1);
+        else if (t.size() > 2 && t[0] == '0' && (t[1] == 'x' || t[1] == 'X'))
+            t.erase(0, 2);
+        if (t.size() != 6)
+            return fallback;
+        return int(std::strtol(t.c_str(), nullptr, 16));
+    };
+
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(subStyleMutex_);
+        const pipeline::SubtitleStyle before = subStyle_;
+        if (key == "font-family" && !text.empty())
+            subStyle_.fontFamily = text;
+        else if (key == "primary-color")
+            subStyle_.primaryColor = color(text, subStyle_.primaryColor);
+        else if (key == "outline-color")
+            subStyle_.outlineColor = color(text, subStyle_.outlineColor);
+        else if (key == "outline-width")
+            subStyle_.outline = std::clamp(num(subStyle_.outline), 0, 8);
+        else if (key == "shadow")
+            subStyle_.shadow = std::clamp(num(subStyle_.shadow), 0, 8);
+        else if (key == "bold")
+            subStyle_.bold = (text == "1" || text == "true");
+        else if (key == "italic")
+            subStyle_.italic = (text == "1" || text == "true");
+        else if (key == "alignment")
+            subStyle_.alignment = std::clamp(num(subStyle_.alignment), 1, 9);
+        else if (key == "margin-v")
+            subStyle_.marginV = std::clamp(num(subStyle_.marginV), 0, 200);
+        changed = !(subStyle_ == before);
+    }
+    // ASS/SSA 轨道按脚本自身样式渲染，样式变化只对明文轨道生效（解码线程重建脚本）。
+    if (changed)
+        subtitleStyleDirty_ = true;
+}
+
+pipeline::SubtitleStyle NativePlayer::subtitleStyle() const
+{
+    std::lock_guard<std::mutex> lock(subStyleMutex_);
+    return subStyle_;
+}
+
+void NativePlayer::enqueueSubtitle(SubCommand cmd)
+{
+    std::lock_guard<std::mutex> lock(subMutex_);
+    subQueue_.push_back(std::move(cmd));
+}
+
+void NativePlayer::drainSubtitleQueue()
+{
+    std::deque<SubCommand> queue;
+    {
+        std::lock_guard<std::mutex> lock(subMutex_);
+        queue.swap(subQueue_);
+    }
+    if (queue.empty() && !ass_)
+        return;
+
+    if (!ass_) {
+        ass_ = std::make_unique<pipeline::AssEngine>();
+        std::string err;
+        if (!ass_->init(&err)) {
+            qWarning("[cpap] 字幕渲染器初始化失败: %s", err.c_str());
+            ass_.reset();
+            assFailed_ = true;
+            return;
+        }
+        ass_->setLogLevel(qEnvironmentVariableIsSet("CPAP_SUBTITLE_DEBUG") ? 4 : 2);
+        const bool debug = qEnvironmentVariableIsSet("CPAP_SUBTITLE_DEBUG");
+        ass_->setLogSink([debug](int level, const std::string& message) {
+            // libass: 0=fatal 1=err 2=warn 4=info（fontselect 在 info 级）
+            if (debug)
+                qInfo("[libass] %s", message.c_str());
+            else if (level <= 2)
+                qWarning("[libass] %s", message.c_str());
+        });
+        // Windows 由 libass 的 DirectWrite 提供者枚举；其他平台在这里补字体文件。
+        const std::vector<std::string> fonts = pipeline::platformFontFiles();
+        for (const std::string& path : fonts)
+            ass_->addFontFile(path);
+        if (!fonts.empty())
+            qInfo("[cpap] 已注册 %zu 个系统字体文件", fonts.size());
+    }
+
+    ass_->setDefaultFontFamily(subtitleStyle().fontFamily);
+
+    for (SubCommand& cmd : queue) {
+        switch (cmd.kind) {
+        case SubCommand::Kind::Font:
+            if (!ass_->addFont(cmd.text, cmd.bytes.data(), cmd.bytes.size()))
+                qWarning("[cpap] 内嵌字体注册失败: %s", cmd.text.c_str());
+            break;
+        case SubCommand::Kind::Header: {
+            std::string err;
+            if (!ass_->loadHeader(cmd.text, &err))
+                qWarning("[cpap] 载入 ASS 头部失败: %s", err.c_str());
+            else
+                qInfo("[cpap] 字幕轨道已载入（ASS/SSA，脚本样式原样渲染）");
+            break;
+        }
+        case SubCommand::Kind::Script: {
+            std::string err;
+            if (!ass_->loadScript(cmd.text, &err))
+                qWarning("[cpap] 载入 ASS 脚本失败: %s", err.c_str());
+            else
+                qInfo("[cpap] 字幕轨道已载入（明文，使用当前字体样式）");
+            break;
+        }
+        case SubCommand::Kind::Event:
+            ass_->addEvent(cmd.event.chunk, cmd.event.startMs, cmd.event.durationMs);
+            break;
+        case SubCommand::Kind::Flush:
+            ass_->flush();
+            subBitmap_.clear();
+            break;
+        }
+    }
+}
+
+void NativePlayer::appendSubtitleOverlay(int64_t ptsMs,
+                                         std::vector<pipeline::OverlayLayer>* out)
+{
+    if (!out || !ass_ || !subtitleVisible_.load())
+        return;
+    // 显示尺寸 = 渲染目标尺寸（视频分辨率 × 超采样倍数），存储尺寸 = 视频像素。
+    // libass 据此把 PlayRes 坐标换算到这个分辨率，字幕因此不需要任何二次缩放。
+    const int w = target_.width > 0 ? target_.width : videoWidth_;
+    const int h = target_.height > 0 ? target_.height : videoHeight_;
+    if (w <= 0 || h <= 0)
+        return;
+    if (w != subOverlayW_ || h != subOverlayH_) {
+        ass_->setStorageSize(videoWidth_ > 0 ? videoWidth_ : w,
+                             videoHeight_ > 0 ? videoHeight_ : h);
+        ass_->setFrameSize(w, h);
+        subOverlayW_ = w;
+        subOverlayH_ = h;
+    }
+
+    bool changed = false;
+    ass_->render(ptsMs, &subBitmap_, &changed);
+    if (subBitmap_.empty())
+        return;
+
+    pipeline::OverlayLayer layer;
+    layer.kind = pipeline::OverlayLayer::Kind::Bitmap;
+    layer.x = subBitmap_.x;
+    layer.y = subBitmap_.y;
+    layer.width = subBitmap_.width;
+    layer.height = subBitmap_.height;
+    layer.stride = subBitmap_.width * 4;
+    layer.pixels = subBitmap_.pixels.data();
+    out->push_back(layer);
+}
+
+void NativePlayer::pushSubtitleTrackLoaded()
+{
+    if (!subDecoder_ || !subDecoder_->valid())
+        return;
+    SubCommand cmd;
+    if (subDecoder_->isAss()) {
+        cmd.kind = SubCommand::Kind::Header;
+        cmd.text = subDecoder_->header();
+    } else {
+        cmd.kind = SubCommand::Kind::Script;
+        cmd.text = subDecoder_->buildScript(subtitleStyle());
+    }
+    enqueueSubtitle(std::move(cmd));
+}
+
+void NativePlayer::syncSubtitleTrack()
+{
+    const int want = subtitleWanted_.load();
+    if (want == subRequestedTrack_ && !subtitleTrackResync_.exchange(false))
+        return;
+    subRequestedTrack_ = want;
+    subtitleTrackResync_ = false;
+
+    if (subDecoder_) {
+        subDecoder_->close();
+        subDecoder_.reset();
+    }
+    // 换轨/关闭：让渲染线程先清空旧轨道的事件。
+    SubCommand flush;
+    flush.kind = SubCommand::Kind::Flush;
+    enqueueSubtitle(std::move(flush));
+
+    if (want >= 0 && demuxer_) {
+        demuxer_->selectSubtitleStream(want);
+        auto decoder = std::make_unique<pipeline::FfmpegSubtitleDecoder>();
+        std::string err;
+        if (!decoder->openStream(*demuxer_, want, &err)) {
+            qWarning("[cpap] 打开字幕轨失败: %s", err.c_str());
+            subDecoder_.reset();
+        } else if (decoder->isBitmap()) {
+            qWarning("[cpap] 位图字幕（PGS/DVD）暂不支持，已忽略");
+            subDecoder_.reset();
+        } else {
+            subDecoder_ = std::move(decoder);
+            pushSubtitleTrackLoaded();
+        }
+    }
+
+    PlayerStatus st = status();
+    st.subtitleTrackCount = int(subTrackIds_.size());
+    st.subtitleTrackId = subDecoder_ ? want : -1;
+    st.subtitleVisible = subtitleVisible_.load() && subDecoder_ != nullptr;
+    pushStatus(st);
+}
 
 void NativePlayer::setVideoOption(std::string_view name, std::string_view value)
 {
     const std::string key(name);
     const std::string text(value);
     const double num = std::atof(text.c_str());
+
+    if (key == "render-scale") {
+        // 超采样倍数只影响渲染目标尺寸（视频缩放 + 字幕都在这个分辨率上完成）。
+        const double scale = std::clamp(num > 0.0 ? num : 1.0, 1.0, 3.0);
+        if (std::abs(scale - renderScale_) < 0.001)
+            return;
+        renderScale_ = scale;
+        qInfo("[cpap] 渲染分辨率倍数 = %.2fx", renderScale_);
+        return;
+    }
 
     if (key == "scale")
         settings_.scale.upscaler = text;
@@ -626,6 +966,45 @@ void NativePlayer::decodeLoop()
         }
     }
 
+    // ---- 字幕：内嵌字体（mkv 附件）+ 默认轨道 ----
+    {
+        std::vector<pipeline::MediaAttachment> attachments;
+        if (!demuxer_->readAttachments(&attachments))
+            qWarning("[cpap] 内嵌附件读取不完整（已拿 %zu 个）", attachments.size());
+        if (!attachments.empty()) {
+            qInfo("[cpap] 已提取 %zu 个内嵌附件（字体）", attachments.size());
+            for (pipeline::MediaAttachment& a : attachments) {
+                SubCommand cmd;
+                cmd.kind = SubCommand::Kind::Font;
+                cmd.text = a.name;
+                cmd.bytes = std::move(a.data);
+                enqueueSubtitle(std::move(cmd));
+            }
+        }
+
+        std::vector<int> ids;
+        for (const pipeline::SubtitleStreamInfo& s : demuxer_->info().subtitle) {
+            if (s.bitmap) {
+                qInfo("[cpap] 跳过位图字幕轨 #%d（%s）", s.index, s.codec.c_str());
+                continue;
+            }
+            ids.push_back(s.index);
+        }
+        const int defaultId =
+            demuxer_->info().defaultSubtitle >= 0
+                    && demuxer_->info().defaultSubtitle < int(demuxer_->info().subtitle.size())
+                ? demuxer_->info().subtitle[size_t(demuxer_->info().defaultSubtitle)].index
+                : -1;
+        {
+            std::lock_guard<std::mutex> lock(subMutex_);
+            subTrackIds_ = ids;
+        }
+        subTrackListReady_ = true;
+        subtitleWanted_ = !ids.empty() ? defaultId : -1;
+        subRequestedTrack_ = -2;   // 强制建立默认轨道
+        syncSubtitleTrack();
+    }
+
     // ---- 能力声明（UI 只读） ----
     caps_.decoder = decoder_->kind() == pipeline::DecoderKind::FFmpegHw
                         ? pipeline::DecoderKind::FFmpegHw
@@ -654,12 +1033,25 @@ void NativePlayer::decodeLoop()
         if (stopRequested_.load())
             break;
 
+        // 字幕换轨（界面点「下一字幕轨」/隐藏）
+        if (subtitleTrackResync_.load() || subtitleWanted_.load() != subRequestedTrack_)
+            syncSubtitleTrack();
+
+        // 明文样式的字号变了：用解码线程里累积的事件重建成整份脚本。
+        if (subtitleStyleDirty_.exchange(false) && subDecoder_ && !subDecoder_->isAss())
+            pushSubtitleTrackLoaded();
+
         if (seekRequested_.exchange(false)) {
             const int64_t targetMs = seekTargetMs_.load();
             if (demuxer_->seek(targetMs)) {
                 decoder_->flush();
                 if (audioDecoder_)
                     audioDecoder_->flush();
+                if (subDecoder_) {
+                    // 事件从关键帧重新投递；重建轨道即可丢掉跳转前的内容。
+                    subDecoder_->clearEvents();
+                    pushSubtitleTrackLoaded();
+                }
                 if (audioSink_) {
                     audioSink_->flush();
                     audioClockBaseSamples_ = audioSink_->playedSamples();
@@ -696,6 +1088,17 @@ void NativePlayer::decodeLoop()
             decoder_->sendPacket(&packet);
         } else if (audioDecoder_ && packet.streamIndex == audioDecoder_->streamIndex()) {
             audioDecoder_->sendPacket(&packet);
+        } else if (subDecoder_ && packet.streamIndex == subDecoder_->streamIndex()) {
+            std::vector<pipeline::SubtitleEvent> events;
+            subDecoder_->decode(packet, &events);
+            for (pipeline::SubtitleEvent& e : events) {
+                SubCommand cmd;
+                cmd.kind = SubCommand::Kind::Event;
+                cmd.event = std::move(e);
+                enqueueSubtitle(std::move(cmd));
+            }
+            packet.data.reset();
+            continue;
         }
         packet.data.reset();
 
@@ -760,6 +1163,24 @@ void NativePlayer::renderPendingFrame()
         emit videoFormatKnown(videoWidth_, videoHeight_, hdrOutput_);
 #endif
 
+    // 显示区域与渲染目标：非零拷贝时由这里决定（回读图像 = 目标尺寸）；
+    // 零拷贝时目标由 Qt 的纹理尺寸决定（含超采样倍数）。
+    if (!zeroCopy_) {
+        const int sw = surfaceWidth_.load();
+        const int sh = surfaceHeight_.load();
+        const int baseW = sw > 0 ? sw : videoWidth_;
+        const int baseH = sh > 0 ? sh : videoHeight_;
+        if (baseW > 0 && baseH > 0) {
+            const int wantW = int(std::lround(baseW * renderScale_));
+            const int wantH = int(std::lround(baseH * renderScale_));
+            if (wantW != target_.width || wantH != target_.height) {
+                target_.width = wantW;
+                target_.height = wantH;
+                qInfo("[cpap] 渲染目标 %dx%d（%.2fx）", wantW, wantH, renderScale_);
+            }
+        }
+    }
+
     // 音频时钟（或单调时钟）决定这一帧是否该显示。
     const bool stepping = stepRequest_.load() != 0;
     if (paused_.load() && !stepping)
@@ -821,6 +1242,11 @@ void NativePlayer::renderPendingFrame()
         stepRequest_ = 0;
 
     std::string err;
+    // 字幕叠加层与视频同一次渲染：HDR/色调映射/缩放对两者一致，且位于 QML 浮层之下。
+    drainSubtitleQueue();
+    std::vector<pipeline::OverlayLayer> overlays;
+    appendSubtitleOverlay(frame.ptsMs, &overlays);
+
 #if defined(Q_OS_WIN)
     // 硬件解码帧：直接包成 pl_tex 渲染，不做 CPU 下载（4K 时省下每帧 12MB 的拷贝）。
     if (frame.memory == pipeline::FrameMemory::D3D11Texture && d3d11Ctx_ && frame.native.handle) {
@@ -830,7 +1256,7 @@ void NativePlayer::renderPendingFrame()
         if (framePlanes_->wrap(*d3d11Ctx_, frame.native.handle, frame.native.arraySlice,
                                frame.native.width, frame.native.height, frame.native.bitDepth,
                                &planes)) {
-            if (!renderer_->render(frame, &planes, {}, target_, &err)) {
+            if (!renderer_->render(frame, &planes, overlays, target_, &err)) {
                 if (!renderFailLogged_) {
                     renderFailLogged_ = true;
                     qWarning("[cpap] 硬件帧渲染失败: %s", err.c_str());
@@ -843,7 +1269,7 @@ void NativePlayer::renderPendingFrame()
     } else
 #endif
     {
-        if (!renderer_->render(frame, nullptr, {}, target_, &err)) {
+        if (!renderer_->render(frame, nullptr, overlays, target_, &err)) {
             if (!renderFailLogged_) {
                 renderFailLogged_ = true;
                 qWarning("[cpap] 渲染失败: %s", err.c_str());
@@ -920,6 +1346,7 @@ void NativePlayer::renderPendingFrame()
 }
 
 } // namespace cpap::backend
+
 
 
 

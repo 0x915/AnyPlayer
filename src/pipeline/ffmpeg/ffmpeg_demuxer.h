@@ -27,13 +27,20 @@ public:
     bool readPacket(Packet* out) override;
     bool eof() const override { return eof_; }
     bool seek(int64_t ptsMs) override;
-    void selectStreams(int videoIndex, int audioIndex) override;
+    void selectStreams(int videoIndex, int audioIndex, int subtitleIndex = -1) override;
+    void selectSubtitleStream(int streamIndex) override;
+    bool readAttachments(std::vector<MediaAttachment>* out) override;
     const std::string& lastError() const override { return err_; }
     void close() override;
 
     /// 解码器需要码流参数来创建 AVCodecContext。
     AVStream* videoStream() const;
     AVStream* audioStream() const;
+    AVStream* subtitleStream() const;
+    /// 按 AVStream index 取流（字幕解码器用）。
+    AVStream* streamAt(int index) const;
+    /// 已选字幕流的 AVStream index（-1 = 无）。
+    int selectedSubtitleIndex() const { return selectedSubtitle_; }
 
 private:
     AVFormatContext* fmt_ = nullptr;
@@ -42,6 +49,7 @@ private:
     bool eof_ = false;
     int selectedVideo_ = -1;  ///< AVStream::index，而不是 video[] 的下标
     int selectedAudio_ = -1;
+    int selectedSubtitle_ = -1;
     int videoStreamIndex_ = -1;
     int audioStreamIndex_ = -1;
 };

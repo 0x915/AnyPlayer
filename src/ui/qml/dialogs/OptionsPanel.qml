@@ -186,6 +186,14 @@ Item {
         // 字幕
         property bool subtitleVisible: true
         property int subtitleFontSize: 55
+        property string subtitleFontFamily: "sans-serif"
+        property string subtitlePrimaryColor: "#FFFFFF"
+        property string subtitleOutlineColor: "#000000"
+        property int subtitleOutlineWidth: 2
+        property int subtitleShadow: 0
+        property bool subtitleBold: false
+        property bool subtitleItalic: false
+        property string subtitleAlignment: "2"
 
         // 音频
         property int defaultVolume: 100
@@ -243,6 +251,14 @@ Item {
 
         draft.subtitleVisible = app.settings.get("subtitles/visible", true)
         draft.subtitleFontSize = app.settings.get("subtitles/fontSize", 55)
+        draft.subtitleFontFamily = app.settings.get("subtitles/fontFamily", "sans-serif")
+        draft.subtitlePrimaryColor = app.settings.get("subtitles/primaryColor", "#FFFFFF")
+        draft.subtitleOutlineColor = app.settings.get("subtitles/outlineColor", "#000000")
+        draft.subtitleOutlineWidth = app.settings.get("subtitles/outlineWidth", 2)
+        draft.subtitleShadow = app.settings.get("subtitles/shadow", 0)
+        draft.subtitleBold = app.settings.get("subtitles/bold", false)
+        draft.subtitleItalic = app.settings.get("subtitles/italic", false)
+        draft.subtitleAlignment = String(app.settings.get("subtitles/alignment", 2))
 
         draft.defaultVolume = Math.round(app.settings.get("audio/volume", 100))
         draft.mutedOnStart = app.settings.get("audio/muted", false)
@@ -299,12 +315,30 @@ Item {
         app.settings.set("ui/autohideMs", draft.autohideMs)
         app.settings.set("subtitles/visible", draft.subtitleVisible)
         app.settings.set("subtitles/fontSize", draft.subtitleFontSize)
+        app.settings.set("subtitles/fontFamily", draft.subtitleFontFamily)
+        app.settings.set("subtitles/primaryColor", draft.subtitlePrimaryColor)
+        app.settings.set("subtitles/outlineColor", draft.subtitleOutlineColor)
+        app.settings.set("subtitles/outlineWidth", draft.subtitleOutlineWidth)
+        app.settings.set("subtitles/shadow", draft.subtitleShadow)
+        app.settings.set("subtitles/bold", draft.subtitleBold)
+        app.settings.set("subtitles/italic", draft.subtitleItalic)
+        app.settings.set("subtitles/alignment", parseInt(draft.subtitleAlignment))
         app.settings.set("audio/volume", draft.defaultVolume)
         app.settings.set("audio/muted", draft.mutedOnStart)
         app.settings.sync()
 
         app.autohideMs = draft.autohideMs
-        app.applySubtitleStyle(draft.subtitleFontSize, draft.subtitleVisible)
+        app.applySubtitleStyle({
+            fontFamily: draft.subtitleFontFamily,
+            fontSize: draft.subtitleFontSize,
+            primaryColor: draft.subtitlePrimaryColor,
+            outlineColor: draft.subtitleOutlineColor,
+            outlineWidth: draft.subtitleOutlineWidth,
+            shadow: draft.subtitleShadow,
+            bold: draft.subtitleBold,
+            italic: draft.subtitleItalic,
+            alignment: parseInt(draft.subtitleAlignment)
+        }, draft.subtitleVisible)
         app.player.setVolume(draft.defaultVolume)
         app.player.setMuted(draft.mutedOnStart)
         app.applyVideoSettings()
@@ -1761,7 +1795,7 @@ Item {
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("字幕由 libmpv（libass）渲染；HDR 模式下按 203 nits 参考白绘制。")
+                                            text: qsTr("字幕由 libass 渲染为独立叠加层，与视频在同一趟 GPU 合成里输出（HDR 走同一条色彩管线）。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
@@ -1793,6 +1827,16 @@ Item {
                                         title: qsTr("默认样式")
 
                                         OptRow {
+                                            label: qsTr("字体")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "subtitleFontFamily"
+                                                values: app.subtitleFontFamilies()
+                                                labels: values
+                                            }
+                                        }
+                                        OptRow {
                                             label: qsTr("字号")
                                             OptSlider {
                                                 Layout.fillWidth: true
@@ -1809,16 +1853,89 @@ Item {
                                                 font.pixelSize: Mpc.fontSmallPx
                                             }
                                         }
+                                        OptRow {
+                                            label: qsTr("文字颜色")
+                                            MpcTextField {
+                                                Layout.fillWidth: true
+                                                text: draft.subtitlePrimaryColor
+                                                placeholderText: "#FFFFFF"
+                                                onEditingFinished: {
+                                                    draft.subtitlePrimaryColor = text
+                                                    draft.touch()
+                                                }
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("描边颜色")
+                                            MpcTextField {
+                                                Layout.fillWidth: true
+                                                text: draft.subtitleOutlineColor
+                                                placeholderText: "#000000"
+                                                onEditingFinished: {
+                                                    draft.subtitleOutlineColor = text
+                                                    draft.touch()
+                                                }
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("描边宽度")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "subtitleOutlineWidth"
+                                                from: 0
+                                                to: 8
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: draft.subtitleOutlineWidth
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("阴影")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "subtitleShadow"
+                                                from: 0
+                                                to: 8
+                                                stepSize: 1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 44
+                                                text: draft.subtitleShadow
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+                                        OptRow {
+                                            label: qsTr("位置")
+                                            OptCombo {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "subtitleAlignment"
+                                                values: ["2", "8", "5", "1", "3"]
+                                                labels: [qsTr("底部居中"), qsTr("顶部居中"),
+                                                         qsTr("画面中央"), qsTr("左下角"), qsTr("右下角")]
+                                            }
+                                        }
                                         OptCheck {
-                                            text: qsTr("使用 ASS 样式（跟随字幕文件）")
+                                            text: qsTr("粗体")
                                             draft: panel.draftRef
-                                            key: "assStyle"
-                                            readOnly: true
+                                            key: "subtitleBold"
+                                        }
+                                        OptCheck {
+                                            text: qsTr("斜体")
+                                            draft: panel.draftRef
+                                            key: "subtitleItalic"
                                         }
                                     }
 
                                     OptPlaceholder {
-                                        text: qsTr("字体、颜色、边框、阴影、描边、位置、边距等 MPV/MPC-HC 字幕样式选项尚未实现。")
+                                        text: qsTr("以上样式只作用于 SRT / 纯文本字幕；ASS/SSA 字幕按脚本自带的样式、动画与特效渲染（与 VSFilter 行为一致）。颜色写成 #RRGGBB。")
                                     }
                                 }
                             }

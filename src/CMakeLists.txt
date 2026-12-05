@@ -26,17 +26,20 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
             pipeline/platform/win32/d3d11_context.h
             pipeline/platform/win32/d3d11_frame_planes.cpp
             pipeline/platform/win32/d3d11_frame_planes.h
+            pipeline/platform/win32/system_fonts.cpp
             pipeline/platform/win32/wasapi_sink.cpp
             pipeline/platform/win32/wasapi_sink.h)
     elseif (ANDROID)
         set(_cpap_platform_src
             pipeline/platform/android/hw_preference_android.cpp
             pipeline/platform/android/hw_device_factory.cpp
+            pipeline/platform/android/system_fonts.cpp
             pipeline/platform/android/vk_surface_ext_android.cpp)
     else()
         set(_cpap_platform_src
             pipeline/platform/linux/hw_preference_linux.cpp
             pipeline/platform/linux/hw_device_factory.cpp
+            pipeline/platform/linux/system_fonts.cpp
             pipeline/platform/linux/vk_surface_ext_linux.cpp)
     endif()
 
@@ -62,6 +65,8 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
         pipeline/ffmpeg/ffmpeg_decoder.h
         pipeline/ffmpeg/ffmpeg_audio_decoder.cpp
         pipeline/ffmpeg/ffmpeg_audio_decoder.h
+        pipeline/ffmpeg/ffmpeg_subtitle_decoder.cpp
+        pipeline/ffmpeg/ffmpeg_subtitle_decoder.h
         pipeline/ffmpeg/hw_preference.h
     )
     target_include_directories(cpap_pipeline_ffmpeg
@@ -95,6 +100,26 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
         target_link_libraries(cpap_pipeline_vulkan PUBLIC shlwapi ole32 dbghelp)
     endif()
     cpap_set_warnings(cpap_pipeline_vulkan)
+
+    # ---- 字幕：libass 封装与 ASS 生成（跨平台，唯一实现） ----
+    add_library(cpap_pipeline_subtitle STATIC
+        pipeline/subtitle/ass_engine.cpp
+        pipeline/subtitle/ass_engine.h
+        pipeline/subtitle/ass_script.cpp
+        pipeline/subtitle/ass_script.h
+        pipeline/subtitle/system_fonts.h
+    )
+    target_include_directories(cpap_pipeline_subtitle
+        PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
+        PRIVATE ${CPAP_ASS_INCLUDE_DIR})
+    target_link_libraries(cpap_pipeline_subtitle
+        PUBLIC cpap_pipeline_contract
+        PRIVATE ${CPAP_ASS_LIBRARY})
+    cpap_set_warnings(cpap_pipeline_subtitle)
+
+    # 字幕解码要用到 cpap_pipeline_ffmpeg 的封包格式，反向依赖在这里接上。
+    target_link_libraries(cpap_pipeline_ffmpeg PUBLIC cpap_pipeline_subtitle)
+    target_include_directories(cpap_pipeline_ffmpeg PRIVATE ${CPAP_ASS_INCLUDE_DIR})
 
     set(CPAP_PIPELINE_ENABLED ON)
     message(STATUS "NativePipeline: enabled (FFmpeg + libplacebo/Vulkan)")
