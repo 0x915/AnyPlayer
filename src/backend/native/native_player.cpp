@@ -134,9 +134,15 @@ void NativePlayer::renderFrameNow()
 
 void NativePlayer::renderTick()
 {
-    // 零拷贝：渲染发生在场景图的绘制里，这里只按显示节拍请求重绘。
+    // 零拷贝：渲染发生在场景图的绘制里，这里只按需请求重绘。
     if (renderOnPaint_) {
-        emit requestRepaint();
+        bool hasFrame = false;
+        {
+            std::lock_guard<std::mutex> lock(frameMutexQueue_);
+            hasFrame = hasPending_;
+        }
+        if (hasFrame)
+            emit requestRepaint();
         return;
     }
     renderPendingFrame();
