@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+//
+// NativePipeline 后端：FFmpeg 解码 + libplacebo/Vulkan 渲染，输出到 QML 场景纹理。
+//
+// 线程模型：
+//   · UI 线程调用 open/seek/pause（只写原子标志）
+//   · 工作线程做 解封装 → 解码 → 渲染 → 回读，并用 queued 调用把帧/状态投递回 UI
+// 现阶段音频尚未接入，时钟退化为自适应（按 PTS 节流）。
+#pragma once
+
+#include <QImage>
+#include <QObject>
+#include <QString>
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "cpap/core/player_backend.h"
+#include "cpap/pipeline/render_settings.h"
+#include "cpap/pipeline/video_caps.h"
+
+namespace cpap::pipeline {
+class FfmpegDemuxer;
+class FfmpegDecoder;
+class VkContext;
+class PlaceboVkRenderer;
+} // namespace cpap::pipeline
+
+namespace cpap::backend {
+
+class NativePlayer : public QObject, public IPlayerBackend {
+    Q_OBJECT
+
+public:
+    explicit NativePlayer(QObject* parent = nullptr);
+    ~NativePlayer() override;
+
+    void setStatusSink(IStatusSink* sink) override;
+
+    bool open(std::string_view url, std::string* error) override;
+    void close() override;
+
+    void setPaused(bool paused) override;
+    void stop() override;
+    void seekTo(int64_t ms) override;
+    void seekBy(int64_t deltaMs) override;
+    void stepFrame(int direction) override;
+
+    void setVolume(float volume) override;
+    void setMuted(bool muted) override;
+    void setSpeed(double speed) override;
+
+    void selectAudioTrack(int id) override;
+    void selectSubtitleTrack(int id) override;
+    void setSubtitleVisible(bool visible) override;
+    void setSubtitleFontSize(int points) override;
+    void setVideoOption(std::string_view name, std::string_view value) override;
+
+    FrameImage grabFrame() override;
+    PlayerStatus status() const override;
+
+    pipeline::VideoCaps videoCaps() const { return caps_; }
+
+signals:
+    /// 工作线程 → UI 线程（自动 queued）。
+    void frameReady(const QImage& frame);
+    void statusChanged();
+
+private:
+    void runLoop();
+    void pushStatus(const PlayerStatus& st);
+    void stopThread();
+
+    IStatusSink* sink_ = nullptr;
+
+    mutable std::mutex statusMutex_;
+    PlayerStatus status_;
+
+    std::thread thread_;
+    std::atomic<bool> running_{false};
+    std::atomic<bool> paused_{false};
+    std::atomic<bool> seekRequested_{false};
+    std::atomic<int64_t> seekTargetMs_{0};
+    std::atomic<int> stepRequest_{0};
+    std::atomic<bool> stopRequested_{false};
+
+    // 工作线程独占
+    std::unique_ptr<pipeline::VkContext> vk_;
+    std::unique_ptr<pipeline::PlaceboVkRenderer> renderer_;
+    std::unique_ptr<pipeline::FfmpegDemuxer> demuxer_;
+    std::unique_ptr<pipeline::FfmpegDecoder> decoder_;
+    pipeline::RenderSettings settings_;
+    pipeline::VideoCaps caps_;
+
+    QImage lastFrame_;
+    std::mutex frameMutex_;
+    std::string url_;
+};
+
+} // namespace cpap::backend
+
+Q_DECLARE_METATYPE(QImage)

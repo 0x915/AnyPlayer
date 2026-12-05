@@ -95,7 +95,8 @@ AppController::AppController(PlayerService* player, InputRouter* router, QObject
 
 void AppController::setVideoPresenter(IVideoPresenter* presenter) {
     presenter_ = presenter;
-    videoAvailable_ = presenter_ && presenter_->available();
+    // 原生管线没有 presenter，但视频层由场景纹理承载，仍然可用。
+    videoAvailable_ = nativePipeline_ || (presenter_ && presenter_->available());
 }
 
 void AppController::setVideoSource(QObject* source) {

@@ -8,8 +8,10 @@ Item {
     Loader {
         anchors.fill: parent
         active: app.videoAvailable
-        source: app.player.videoNativeSurface
-                ? Qt.resolvedUrl("VideoSurfaceNative.qml")
-                : Qt.resolvedUrl("VideoSurfaceFbo.qml")
+        source: app.nativePipeline
+                ? Qt.resolvedUrl("VideoSurfaceTexture.qml")
+                : (app.player.videoNativeSurface
+                   ? Qt.resolvedUrl("VideoSurfaceNative.qml")
+                   : Qt.resolvedUrl("VideoSurfaceFbo.qml"))
     }
 }

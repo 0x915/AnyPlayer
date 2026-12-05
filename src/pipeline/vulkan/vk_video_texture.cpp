@@ -122,57 +122,73 @@ bool VkVideoTexture::copyToDisplay(std::string* err)
     if (!ctx_ || video_ == VK_NULL_HANDLE || display_ == VK_NULL_HANDLE)
         return false;
 
-    VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-    poolInfo.queueFamilyIndex = ctx_->graphicsQueueFamily();
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    VkCommandPool pool = VK_NULL_HANDLE;
-    if (vkCreateCommandPool(ctx_->device(), &poolInfo, nullptr, &pool) != VK_SUCCESS) {
-        *err = "vkCreateCommandPool 失败";
+    // 让 libplacebo 把 videoImage 转到 TRANSFER_SRC 并交出控制权
+    //（它内部知道真实布局，我们不去猜）。
+    pl_vulkan_hold_params hold = {};
+    hold.tex = tex_;
+    hold.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    hold.qf = VK_QUEUE_FAMILY_IGNORED;
+    if (!pl_vulkan_hold_ex(ctx_->gpu(), &hold)) {
+        *err = "pl_vulkan_hold_ex 失败";
         return false;
     }
-    VkCommandBufferAllocateInfo cmdInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    cmdInfo.commandPool = pool;
-    cmdInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cmdInfo.commandBufferCount = 1;
-    VkCommandBuffer cmd = VK_NULL_HANDLE;
-    vkAllocateCommandBuffers(ctx_->device(), &cmdInfo, &cmd);
 
-    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &begin);
+    bool ok = true;
+    {
+        VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        poolInfo.queueFamilyIndex = ctx_->graphicsQueueFamily();
+        poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+        VkCommandPool pool = VK_NULL_HANDLE;
+        vkCreateCommandPool(ctx_->device(), &poolInfo, nullptr, &pool);
+        VkCommandBufferAllocateInfo cmdInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        cmdInfo.commandPool = pool;
+        cmdInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        cmdInfo.commandBufferCount = 1;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        vkAllocateCommandBuffers(ctx_->device(), &cmdInfo, &cmd);
 
-    imageBarrier(cmd, video_, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-                 VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                 VK_PIPELINE_STAGE_TRANSFER_BIT);
-    imageBarrier(cmd, display_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
-                 VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                 VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cmd, &begin);
 
-    VkImageCopy region{};
-    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    region.extent = {uint32_t(width_), uint32_t(height_), 1};
-    vkCmdCopyImage(cmd, video_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, display_,
-                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        imageBarrier(cmd, display_, VK_IMAGE_LAYOUT_UNDEFINED,
+                     VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+                     VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
 
-    imageBarrier(cmd, display_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
-                 VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
-    vkEndCommandBuffer(cmd);
+        VkImageCopy region{};
+        region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.extent = {uint32_t(width_), uint32_t(height_), 1};
+        vkCmdCopyImage(cmd, video_, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, display_,
+                       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
-    VkQueue queue = VK_NULL_HANDLE;
-    vkGetDeviceQueue(ctx_->device(), ctx_->graphicsQueueFamily(), 0, &queue);
-    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-    submit.commandBufferCount = 1;
-    submit.pCommandBuffers = &cmd;
-    vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE);
-    vkQueueWaitIdle(queue);
+        imageBarrier(cmd, display_, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+                     VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                     VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+        vkEndCommandBuffer(cmd);
 
-    vkFreeCommandBuffers(ctx_->device(), pool, 1, &cmd);
-    vkDestroyCommandPool(ctx_->device(), pool, nullptr);
-    return true;
+        VkQueue queue = VK_NULL_HANDLE;
+        vkGetDeviceQueue(ctx_->device(), ctx_->graphicsQueueFamily(), 0, &queue);
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &cmd;
+        if (vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) != VK_SUCCESS
+            || vkQueueWaitIdle(queue) != VK_SUCCESS) {
+            *err = "视频纹理拷贝提交失败";
+            ok = false;
+        }
+        vkFreeCommandBuffers(ctx_->device(), pool, 1, &cmd);
+        vkDestroyCommandPool(ctx_->device(), pool, nullptr);
+    }
+
+    // 交还 libplacebo（下一帧继续渲染到它）。
+    pl_vulkan_release_params rel = {};
+    rel.tex = tex_;
+    rel.layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    rel.qf = VK_QUEUE_FAMILY_IGNORED;
+    pl_vulkan_release_ex(ctx_->gpu(), &rel);
+    return ok;
 }
 
 void VkVideoTexture::destroy()

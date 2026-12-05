@@ -40,6 +40,8 @@ class AppController : public QObject {
     Q_PROPERTY(int autohideMs READ autohideMs WRITE setAutohideMs NOTIFY autohideMsChanged)
     Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
     Q_PROPERTY(bool nativeVideo READ nativeVideo CONSTANT)
+    /// 使用 NativePipeline（FFmpeg + libplacebo）：视频层由场景纹理承载。
+    Q_PROPERTY(bool nativePipeline READ nativePipeline CONSTANT)
     Q_PROPERTY(bool windowChromeAvailable READ windowChromeAvailable CONSTANT)
     // 界面模式："window" = 传统多窗口；"embedded" = 子窗口全部嵌入主窗口
     // （浮动面板 + 侧板栏），适配 Android 无窗口环境。
@@ -74,6 +76,7 @@ public:
     void setAutohideMs(int ms);
     QPointF pointerPos() const { return pointerPos_; }
     bool nativeVideo() const;
+    bool nativePipeline() const { return nativePipeline_; }
     bool windowChromeAvailable() const;
     QString uiMode() const;
     void setUiMode(const QString& mode);
@@ -85,6 +88,8 @@ public:
 
     void setVideoPresenter(IVideoPresenter* presenter);
     void setVideoSource(QObject* source);
+    /// 原生管线没有 IVideoPresenter：直接声明视频层可用。
+    void setNativePipeline(bool enabled) { nativePipeline_ = enabled; videoAvailable_ = enabled; }
 
 public slots:
     void openUrl(const QUrl& url);
@@ -176,6 +181,7 @@ private:
     int contentHandle_ = -1;
     QString toast_;
     bool videoAvailable_ = false;
+    bool nativePipeline_ = false;
     QObject* videoSource_ = nullptr;
 };
 

@@ -115,16 +115,15 @@ cpap_set_warnings(cpap_player)
 
 # ---- backend: native（FFmpeg + libplacebo 渲染结果作为 QML 场景纹理） ----
 if (CPAP_PIPELINE_ENABLED)
-    # Qt RHI 的私有头（QRhiTexture 包装原生图像必需；Qt 未提供公开替代）。
     add_library(cpap_backend_native STATIC
-        backend/native/vk_video_item.cpp
-        backend/native/vk_video_item.h
+        backend/native/native_player.cpp
+        backend/native/native_player.h
+        backend/native/video_texture_item.cpp
+        backend/native/video_texture_item.h
     )
-    target_include_directories(cpap_backend_native
-        PUBLIC backend/native
-        PRIVATE ${Qt6Gui_PRIVATE_INCLUDE_DIRS})
+    target_include_directories(cpap_backend_native PUBLIC backend/native)
     target_link_libraries(cpap_backend_native PUBLIC
-        cpap_player cpap_pipeline_vulkan cpap_pipeline_ffmpeg
+        cpap_core cpap_player cpap_pipeline_vulkan cpap_pipeline_ffmpeg
         Qt6::Core Qt6::Gui Qt6::Quick)
     cpap_set_warnings(cpap_backend_native)
 endif()
@@ -292,7 +291,6 @@ endif()
 if (CPAP_MPV_ENABLED)
     target_link_libraries(cpap_app PRIVATE cpap_backend_mpv)
     target_compile_definitions(cpap_app PRIVATE CPAP_WITH_MPV=1)
-
     if (ANDROID)
         # 预编译 libmpv 及其 FFmpeg 依赖；libplayer.so 是 mpv-android 的 JNI 包装，不需要
         file(GLOB CPAP_MPV_RUNTIME_LIBS
@@ -305,6 +303,10 @@ if (CPAP_MPV_ENABLED)
     endif()
 endif()
 
+if (CPAP_PIPELINE_ENABLED)
+    target_link_libraries(cpap_app PRIVATE cpap_backend_native)
+    target_compile_definitions(cpap_app PRIVATE CPAP_WITH_NATIVE_PIPELINE=1)
+endif()
 if (CPAP_SDL3_ENABLED)
     target_link_libraries(cpap_app PRIVATE cpap_gamepad_sdl3)
     target_compile_definitions(cpap_app PRIVATE CPAP_WITH_SDL3=1)
@@ -356,6 +358,7 @@ qt_add_resources(cpap_app "qml"
         ui/qml/components/VideoSurface.qml
         ui/qml/components/VideoSurfaceFbo.qml
         ui/qml/components/VideoSurfaceNative.qml
+        ui/qml/components/VideoSurfaceTexture.qml
         ui/qml/components/WindowControl.qml
         ui/qml/components/options/OptCheck.qml
         ui/qml/components/options/OptCombo.qml
@@ -500,6 +503,9 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
         )
     endif()
 endif()
+
+
+
 
 
 

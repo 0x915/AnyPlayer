@@ -9,6 +9,11 @@
 #include "cpap/input/input_scope.h"
 #include "cpap/player/player_service.h"
 
+#if defined(CPAP_WITH_NATIVE_PIPELINE)
+#include "backend/native/native_player.h"
+#include "backend/native/video_texture_item.h"
+#endif
+
 #ifdef CPAP_WITH_MPV
 #include "cpap/backend/mpv/mpv_player.h"
 #include "cpap/backend/mpv/mpv_preview_thumbnailer.h"
@@ -132,6 +137,41 @@ int main(int argc, char** argv) {
     std::unique_ptr<cpap::IVideoPresenter> presenter;
     QObject* videoSource = nullptr;
     bool androidNativeSurface = false;
+    bool useNativePipeline = false;
+
+#if defined(CPAP_WITH_NATIVE_PIPELINE)
+    // --backend native / --native：使用 FFmpeg + libplacebo 自研管线。
+    cpap::backend::NativePlayer* nativePlayer = nullptr;
+    {
+        const QStringList nativeArgs = QCoreApplication::arguments();
+        const int idx = nativeArgs.indexOf(QStringLiteral("--backend"));
+        const bool wantNative =
+            nativeArgs.contains(QStringLiteral("--native"))
+            || (idx >= 0 && idx + 1 < nativeArgs.size()
+                && nativeArgs.at(idx + 1).compare(QStringLiteral("native"),
+                                                  Qt::CaseInsensitive) == 0);
+        if (wantNative) {
+            auto native = std::make_unique<cpap::backend::NativePlayer>();
+            nativePlayer = native.get();
+            videoSource = nativePlayer;
+            playerService->setBackend(std::move(native), QStringLiteral("native-pipeline"));
+            qmlRegisterType<cpap::backend::VideoTextureItem>("Cpap", 1, 0, "VideoTextureItem");
+            useNativePipeline = true;
+
+            // 能力声明：场景纹理 + Vulkan 算法面（UI 只读）。
+            cpap::pipeline::VideoCaps caps;
+            caps.decoder = cpap::pipeline::DecoderKind::FFmpegHw;
+            caps.renderer = cpap::pipeline::RendererKind::VulkanPlacebo;
+            caps.sink = cpap::pipeline::SinkKind::SceneTexture;
+            caps.sceneTexture = true;
+            caps.playableOverlay = true;
+            caps.hdrToSdrToneMap = true;
+            caps.maxBitDepth = 16;
+            caps.detail = QStringLiteral("ffmpeg-hw / vulkan+libplacebo / scene-texture");
+            playerService->setVideoCaps(caps);
+        }
+    }
+#endif
 
 #ifdef CPAP_WITH_MPV
 #ifdef Q_OS_ANDROID
@@ -168,7 +208,7 @@ int main(int argc, char** argv) {
     }
 #endif
 
-    if (!presenter) {
+    if (!presenter && !useNativePipeline) {
         auto mpv = std::make_unique<cpap::MpvPlayer>();
         if (mpv->isReady()) {
             videoSource = mpv.get();
@@ -186,7 +226,7 @@ int main(int argc, char** argv) {
     }
 #endif
 
-    if (!presenter) {
+    if (!presenter && !useNativePipeline) {
         auto nullPresenter = std::make_unique<cpap::NullVideoPresenter>();
         presenter = std::move(nullPresenter);
         playerService->setBackend(std::make_unique<cpap::NullPlayer>(), QStringLiteral("null"));
@@ -224,7 +264,7 @@ int main(int argc, char** argv) {
 
     // 声明后端能力（契约见 doc/17-pipeline-architecture.md §5）：
     // UI 只据此决定「浮层用什么载体」，不改变布局与交互。
-    {
+    if (!useNativePipeline) {
         cpap::pipeline::VideoCaps caps;
         caps.decoder = cpap::pipeline::DecoderKind::EngineInternal;
         caps.renderer = cpap::pipeline::RendererKind::EngineInternal;
@@ -244,6 +284,8 @@ int main(int argc, char** argv) {
     cpap::setSystemFilePickedHandler([&controller](const QString& uri) {
         controller.openUrl(QUrl(uri));
     });
+
+    controller.setNativePipeline(useNativePipeline);
 
 #ifdef CPAP_WITH_SDL3
     auto* gamepad = new cpap::Sdl3GamepadSource(&app);
@@ -279,6 +321,12 @@ int main(int argc, char** argv) {
     // 不依赖 qt.conf，避免覆盖 Qt 默认插件搜索路径（测试需要 offscreen 插件）。
     engine.addImportPath(QCoreApplication::applicationDirPath() + QStringLiteral("/qml"));
     engine.rootContext()->setContextProperty(QStringLiteral("app"), &controller);
+#if defined(CPAP_WITH_NATIVE_PIPELINE)
+    // 视频帧源：QML 视频层在 onCompleted 里连接 frameReady（避免 Loader 延迟实例化）。
+    if (nativePlayer) {
+        engine.rootContext()->setContextProperty(QStringLiteral("nativeVideo"), nativePlayer);
+    }
+#endif
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
     if (engine.rootObjects().isEmpty()) return 1;
 
@@ -297,7 +345,7 @@ int main(int argc, char** argv) {
         QString arg = args.at(i);
         // 带值的诊断参数：跳过其值，避免被误当成媒体路径（如 --size 1280x800）
         if (arg == QLatin1String("--size") || arg == QLatin1String("--grab")
-            || arg == QLatin1String("--gpu")) {
+            || arg == QLatin1String("--gpu") || arg == QLatin1String("--backend")) {
             ++i;
             continue;
         }
@@ -379,3 +427,7 @@ int main(int argc, char** argv) {
 
     return app.exec();
 }
+
+
+
+
