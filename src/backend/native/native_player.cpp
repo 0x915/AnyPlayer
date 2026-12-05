@@ -635,6 +635,8 @@ void NativePlayer::decodeLoop()
                     audioClockBaseMs_ = targetMs;
                 }
                 eofReached_ = false;
+                // 暂停时也要出这一帧：让渲染节拍放行一次。
+                stepRequest_ = 1;
                 PlayerStatus s = status();
                 s.positionMs = targetMs;
                 s.state = paused_.load() ? PlaybackState::Paused : PlaybackState::Playing;
