@@ -215,7 +215,7 @@ FFmpeg 解码 → 重采样（swresample，仅非直通） → IAudioSink → �
 
 同步：`playedSamples()` 为唯一时钟源；视频以「音频时钟 + 显示刷新」调度；无音频流时退化为系统单调时钟。
 
-> **当前实现状态（agent-ffmpeg）**：IAudioSink 仍是契约，未接入实现；NativePlayer 用单调时钟按 PTS 节流（无音频）。音频接入是下一步（Windows WASAPI 优先）。
+> **当前实现状态（agent-ffmpeg）**：Windows 已实现 `IAudioSink`（`src/pipeline/platform/win32/wasapi_sink.cpp`）：float32、多声道、独占优先 / 共享回落；`NativePlayer` 解码音频并用 **音频时钟** 驱动视频（实测 audioMs 与 videoPts 差 ≤ 3ms，缓冲 ~0.15s）。Android(AAudio) / Linux(PipeWire) 待实现（S4/S5）；位流直通（AC3/E-AC3/TrueHD/DTS）尚未接入。
 直通协商失败时自动回落 PCM（并在日志与「媒体信息」写明），不允许静音或崩溃。
 
 ## 8. 输入与 UI 一致性（C3 / C5）

@@ -10,8 +10,12 @@
 #include <cstring>
 #include <vector>
 
+#include "pipeline/ffmpeg/ffmpeg_audio_decoder.h"
 #include "pipeline/ffmpeg/ffmpeg_decoder.h"
 #include "pipeline/ffmpeg/ffmpeg_demuxer.h"
+#if defined(Q_OS_WIN)
+#include "pipeline/platform/win32/wasapi_sink.h"
+#endif
 #include "pipeline/vulkan/placebo_renderer.h"
 #include "pipeline/vulkan/vk_context.h"
 
@@ -175,6 +179,10 @@ void NativePlayer::stopThread()
 void NativePlayer::close()
 {
     stopThread();
+    if (audioSink_)
+        audioSink_->close();
+    audioDecoder_.reset();
+    audioSink_.reset();
     decoder_.reset();
     demuxer_.reset();
     renderer_.reset();
@@ -186,6 +194,8 @@ void NativePlayer::close()
 void NativePlayer::setPaused(bool paused)
 {
     paused_ = paused;
+    if (audioSink_)
+        audioSink_->setPaused(paused);
     PlayerStatus st = status();
     if (st.state == PlaybackState::Error || st.state == PlaybackState::Ended
         || st.state == PlaybackState::Idle)
@@ -225,6 +235,8 @@ void NativePlayer::setVolume(float volume)
 {
     PlayerStatus st = status();
     st.volume = clampVolume(volume);
+    if (audioSink_)
+        audioSink_->setVolume(st.volume);
     pushStatus(st);
 }
 
@@ -232,6 +244,8 @@ void NativePlayer::setMuted(bool muted)
 {
     PlayerStatus st = status();
     st.muted = muted;
+    if (audioSink_)
+        audioSink_->setMuted(muted);
     pushStatus(st);
 }
 
@@ -372,6 +386,42 @@ void NativePlayer::runLoop()
         return;
     }
 
+    // ---- 音频输出（平台实现：Windows WASAPI）----
+    // 优先独占模式 + 源采样率/声道数（最高规格）；不支持时回落共享模式。
+    if (demuxer_->info().hasAudio()) {
+        int preferredRate = 48000;
+        int preferredChannels = 2;
+        if (const auto* a = demuxer_->info().audioStream()) {
+            preferredRate = a->sampleRate > 0 ? a->sampleRate : 48000;
+            preferredChannels = a->channels > 0 ? a->channels : 2;
+        }
+
+        auto* sink = new pipeline::WasapiSink();
+        pipeline::AudioFormat want;
+        want.sampleRate = preferredRate;
+        want.channels = preferredChannels;
+        want.sampleFormat = pipeline::AudioSampleFormat::F32;
+        std::string audioErr;
+        if (sink->open(want, &audioErr)) {
+            audioSink_.reset(sink);
+            const pipeline::AudioFormat actual = sink->actualFormat();
+            audioDecoder_ = std::make_unique<pipeline::FfmpegAudioDecoder>();
+            std::string decErr;
+            if (!audioDecoder_->open(*demuxer_, actual.sampleRate, actual.channels, &decErr)) {
+                audioDecoder_.reset();
+            }
+            audioScratch_.resize(size_t(actual.channels) * 8192);
+            audioOutChannels_ = actual.channels;
+            audioOutRate_ = actual.sampleRate;
+            qInfo("[cpap] 音频输出: %s %dHz %dch %s",
+                  sink->platformTag(), actual.sampleRate, actual.channels,
+                  sink->exclusiveMode() ? "(独占)" : "(共享)");
+        } else {
+            delete sink;
+            qWarning("[cpap] 音频输出不可用: %s", audioErr.c_str());
+        }
+    }
+
     // ---- 能力声明（UI 只读） ----
     caps_.decoder = decoder_->kind() == pipeline::DecoderKind::FFmpegHw
                         ? pipeline::DecoderKind::FFmpegHw
@@ -418,6 +468,13 @@ void NativePlayer::runLoop()
             const int64_t targetMs = seekTargetMs_.load();
             if (demuxer_->seek(targetMs)) {
                 decoder_->flush();
+                if (audioDecoder_)
+                    audioDecoder_->flush();
+                if (audioSink_) {
+                    audioSink_->flush();
+                    audioClockBaseSamples_ = audioSink_->playedSamples();
+                    audioClockBaseMs_ = targetMs;
+                }
                 started = false;
                 PlayerStatus s = status();
                 s.positionMs = targetMs;
@@ -445,31 +502,69 @@ void NativePlayer::runLoop()
         }
 
         const bool isVideo = packet.streamIndex == video->index;
-        if (isVideo)
+        if (isVideo) {
             decoder_->sendPacket(&packet);
+        } else if (audioDecoder_ && packet.streamIndex == audioDecoder_->streamIndex()) {
+            audioDecoder_->sendPacket(&packet);
+        }
         packet.data.reset();
 
-        if (!isVideo)
+        // 音频包：解码并写入平台音频输出（不阻塞视频路径以外的逻辑）。
+        if (!isVideo) {
+            if (audioSink_ && audioDecoder_) {
+                int got = 0;
+                while (audioDecoder_->receive(audioScratch_.data(), 8192, &got) && got > 0) {
+                    const long long bytes =
+                        static_cast<long long>(got) * audioOutChannels_ * sizeof(float);
+                    audioSink_->write(audioScratch_.data(), bytes);
+                }
+            }
             continue;
+        }
 
         pipeline::DecodedFrame frame;
         if (!decoder_->receiveFrame(&frame))
             continue;
 
-        // 时钟：无音频时用单调时钟按 PTS 节流。
+        // 时钟：有音频时以音频时钟为准（音画同步），无音频时退化到单调时钟。
         if (!started) {
             started = true;
             clockBase = steadyMs();
             ptsBase = frame.ptsMs;
+            if (audioSink_) {
+                audioClockBaseSamples_ = audioSink_->playedSamples();
+                audioClockBaseMs_ = frame.ptsMs;
+            }
         }
         if (stepRequest_.load() != 0) {
             stepRequest_ = 0;
             clockBase = steadyMs() - (frame.ptsMs - ptsBase);
+            if (audioSink_) {
+                audioClockBaseSamples_ = audioSink_->playedSamples();
+                audioClockBaseMs_ = frame.ptsMs;
+            }
         } else if (!paused_.load()) {
-            const int64_t deadline = clockBase + (frame.ptsMs - ptsBase);
-            const int64_t wait = deadline - steadyMs();
-            if (wait > 0)
-                sleepMs(std::min<int64_t>(wait, 200));
+            if (audioSink_) {
+                // 音频时钟：已播放样本 → 媒体时间；视频落后就丢弃，超前就等待。
+                const long long played = audioSink_->playedSamples();
+                const int64_t audioMs =
+                    audioClockBaseMs_.load()
+                    + (played - audioClockBaseSamples_.load()) * 1000
+                          / std::max(1, audioOutRate_);
+                if (frame.ptsMs < audioMs - 60) {
+                    continue;  // 落后超过 60ms：丢帧追赶
+                }
+                if (frame.ptsMs > audioMs) {
+                    const int64_t wait = std::min<int64_t>(frame.ptsMs - audioMs, 200);
+                    if (wait > 1)
+                        sleepMs(wait);
+                }
+            } else {
+                const int64_t deadline = clockBase + (frame.ptsMs - ptsBase);
+                const int64_t wait = deadline - steadyMs();
+                if (wait > 0)
+                    sleepMs(std::min<int64_t>(wait, 200));
+            }
         }
 
         if (!renderer_->render(frame, nullptr, {}, target, &err))
@@ -516,6 +611,16 @@ void NativePlayer::runLoop()
         const int64_t now = steadyMs();
         if (now - lastStatusPush > 200) {
             lastStatusPush = now;
+            if (audioSink_ && qEnvironmentVariableIsSet("CPAP_AUDIO_DEBUG")) {
+                const long long played = audioSink_->playedSamples();
+                const int64_t audioMs =
+                    audioClockBaseMs_.load()
+                    + (played - audioClockBaseSamples_.load()) * 1000
+                          / std::max(1, audioOutRate_);
+                qInfo("[cpap] 音频诊断: played=%lld 样本 audioMs=%lld videoPts=%lld 缓冲=%.2fs",
+                      played, (long long)audioMs, (long long)frame.ptsMs,
+                      audioSink_->bufferedSeconds());
+            }
             PlayerStatus s = status();
             s.positionMs = frame.ptsMs;
             pushStatus(s);

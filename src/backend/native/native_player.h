@@ -17,14 +17,17 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "cpap/core/player_backend.h"
+#include "cpap/pipeline/audio_sink.h"
 #include "cpap/pipeline/render_settings.h"
 #include "cpap/pipeline/video_caps.h"
 
 namespace cpap::pipeline {
 class FfmpegDemuxer;
 class FfmpegDecoder;
+class FfmpegAudioDecoder;
 class VkContext;
 class PlaceboVkRenderer;
 } // namespace cpap::pipeline
@@ -95,6 +98,13 @@ private:
     std::unique_ptr<pipeline::PlaceboVkRenderer> renderer_;
     std::unique_ptr<pipeline::FfmpegDemuxer> demuxer_;
     std::unique_ptr<pipeline::FfmpegDecoder> decoder_;
+    std::unique_ptr<pipeline::FfmpegAudioDecoder> audioDecoder_;
+    std::unique_ptr<pipeline::IAudioSink> audioSink_;
+    std::atomic<long long> audioClockBaseSamples_{0};
+    std::atomic<int64_t> audioClockBaseMs_{0};
+    std::vector<float> audioScratch_;
+    int audioOutChannels_ = 0;
+    int audioOutRate_ = 48000;
     pipeline::RenderSettings settings_;
     pipeline::VideoCaps caps_;
     bool hdrOutput_ = false;
@@ -108,4 +118,5 @@ private:
 } // namespace cpap::backend
 
 Q_DECLARE_METATYPE(QImage)
+
 

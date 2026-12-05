@@ -18,7 +18,9 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
     if (WIN32)
         set(_cpap_platform_src
             pipeline/platform/win32/hw_preference_win32.cpp
-            pipeline/platform/win32/vk_surface_ext_win32.cpp)
+            pipeline/platform/win32/vk_surface_ext_win32.cpp
+            pipeline/platform/win32/wasapi_sink.cpp
+            pipeline/platform/win32/wasapi_sink.h)
     elseif (ANDROID)
         set(_cpap_platform_src
             pipeline/platform/android/hw_preference_android.cpp
@@ -42,6 +44,8 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
         pipeline/ffmpeg/ffmpeg_demuxer.h
         pipeline/ffmpeg/ffmpeg_decoder.cpp
         pipeline/ffmpeg/ffmpeg_decoder.h
+        pipeline/ffmpeg/ffmpeg_audio_decoder.cpp
+        pipeline/ffmpeg/ffmpeg_audio_decoder.h
         pipeline/ffmpeg/hw_preference.h
     )
     target_include_directories(cpap_pipeline_ffmpeg
@@ -503,6 +507,7 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
         )
     endif()
 endif()
+
 
 
 
