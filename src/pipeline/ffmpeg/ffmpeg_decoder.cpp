@@ -354,14 +354,9 @@ bool FfmpegDecoder::receiveFrame(DecodedFrame* out)
         return false;
     }
 
-    AVFrame* resolved = nullptr;
-    std::string why;
-    if (!toCpuFrame(decoded_, &resolved, &why)) {
-        av_frame_unref(decoded_);
-        err_ = "帧转换失败：" + why;
-        return false;
-    }
-
+    // decodeToOutput() 内部会按需下载硬件帧，并把帧引用交给 DecodedFrame::keepAlive。
+    // 这里**不能**再额外调一次 toCpuFrame()：那会克隆出一帧（约 3MB@1080p、25MB@4K）
+    // 却没人释放——表现为「内存每秒涨一帧大小」。
     const bool ok = decodeToOutput(decoded_, out);
     av_frame_unref(decoded_);
     return ok;
