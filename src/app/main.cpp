@@ -202,9 +202,6 @@ int main(int argc, char** argv) {
     // --backend native / --native：使用 FFmpeg + libplacebo 自研管线。
     cpap::backend::NativePlayer* nativePlayer = nullptr;
     bool gpuZeroCopyWanted = false;
-#if defined(Q_OS_WIN)
-    std::unique_ptr<cpap::pipeline::D3D11Context> d3d11Ctx;
-#endif
     {
         if (wantNativeBackend) {
             auto native = std::make_unique<cpap::backend::NativePlayer>();
@@ -212,24 +209,12 @@ int main(int argc, char** argv) {
 #if defined(Q_OS_WIN)
             // QML 里两种视频层都会引用该类型，因此始终注册（即使当前走回读路径）。
             qmlRegisterType<cpap::backend::D3d11VideoItem>("Cpap", 1, 0, "D3d11VideoItem");
-            // 零拷贝：我们自己创建 D3D11 设备，同一设备既给 libplacebo 渲染，
-            // 也给 Qt 场景图采样（HDR 交换链也在这个后端上）。
-            // 现状：需要显式开启（CPAP_GPU_ZEROCOPY=1）——工作线程与 GUI 线程共用
-            // 同一 D3D11 设备时仍有卡死，见 doc/17 §6.3 的待办。
+            // 零拷贝：播放器在首个渲染拍里取 Qt 的 D3D11 设备建 GPU 上下文，
+            // 渲染结果直接作为纹理给场景图采样（需显式开启 CPAP_GPU_ZEROCOPY=1）。
             if (qEnvironmentVariableIsSet("CPAP_GPU_ZEROCOPY")
                 && !qEnvironmentVariableIsSet("CPAP_FORCE_READBACK")) {
-                d3d11Ctx = std::make_unique<cpap::pipeline::D3D11Context>();
-                std::string gpuErr;
-                if (d3d11Ctx->create(true, &gpuErr)) {
-                    nativePlayer->setGpuContext(d3d11Ctx.get(), d3d11Ctx->device());
-                    qmlRegisterType<cpap::backend::D3d11VideoItem>("Cpap", 1, 0,
-                                                                  "D3d11VideoItem");
-                    gpuZeroCopyWanted = true;
-                    qInfo("[cpap] GPU 零拷贝启用（%s）", d3d11Ctx->adapterName().c_str());
-                } else {
-                    qWarning("[cpap] 零拷贝不可用，回落回读路径: %s", gpuErr.c_str());
-                    d3d11Ctx.reset();
-                }
+                nativePlayer->enableZeroCopy(true);
+                gpuZeroCopyWanted = true;
             }
 #endif
             // HDR 直通：显示器在 HDR 模式时，视频以 scRGB 线性 FP16 进入 Qt 的 HDR 交换链。
@@ -387,6 +372,13 @@ int main(int argc, char** argv) {
 
     controller.setNativePipeline(useNativePipeline);
     controller.setGpuZeroCopy(gpuZeroCopyWanted);
+#if defined(CPAP_WITH_NATIVE_PIPELINE)
+    // 零拷贝不可用时（当前需渲染线程内渲染）让 UI 切回回读路径。
+    if (nativePlayer) {
+        QObject::connect(nativePlayer, &cpap::backend::NativePlayer::zeroCopyUnavailable,
+                         &controller, [&controller]() { controller.setGpuZeroCopy(false); });
+    }
+#endif
 
 #ifdef CPAP_WITH_SDL3
     auto* gamepad = new cpap::Sdl3GamepadSource(&app);
@@ -406,17 +398,13 @@ int main(int argc, char** argv) {
 
     QQmlApplicationEngine engine;
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
-    // 零拷贝：把我们的 D3D11 设备交给 Qt 场景图（必须与视频纹理同一设备）。
-    if (nativePlayer && d3d11Ctx) {
+    // 零拷贝：把窗口交给播放器，让它在首个渲染拍里用 Qt 的 D3D11 设备建 GPU 上下文。
+    if (nativePlayer) {
         QObject::connect(
             &engine, &QQmlApplicationEngine::objectCreated, &app,
-            [&d3d11Ctx](QObject* obj, const QUrl&) {
-                auto* window = qobject_cast<QQuickWindow*>(obj);
-                if (!window || !d3d11Ctx)
-                    return;
-                window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceAndContext(
-                    d3d11Ctx->device(), d3d11Ctx->deviceContext()));
-                qInfo("[cpap] Qt 场景图使用我们的 D3D11 设备（零拷贝）");
+            [nativePlayer](QObject* obj, const QUrl&) {
+                if (auto* window = qobject_cast<QQuickWindow*>(obj))
+                    nativePlayer->setRenderWindow(window);
             },
             Qt::DirectConnection);
     }

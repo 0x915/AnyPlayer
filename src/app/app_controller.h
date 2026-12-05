@@ -46,7 +46,7 @@ class AppController : public QObject {
     /// 使用 NativePipeline（FFmpeg + libplacebo）：视频层由场景纹理承载。
     Q_PROPERTY(bool nativePipeline READ nativePipeline CONSTANT)
     /// 视频纹理零拷贝（D3D11 直通场景图，不经过 CPU）。
-    Q_PROPERTY(bool gpuZeroCopy READ gpuZeroCopy CONSTANT)
+    Q_PROPERTY(bool gpuZeroCopy READ gpuZeroCopy NOTIFY gpuZeroCopyChanged)
     Q_PROPERTY(bool windowChromeAvailable READ windowChromeAvailable CONSTANT)
     // 界面模式："window" = 传统多窗口；"embedded" = 子窗口全部嵌入主窗口
     // （浮动面板 + 侧板栏），适配 Android 无窗口环境。
@@ -85,7 +85,11 @@ public:
     bool nativeVideo() const;
     bool nativePipeline() const { return nativePipeline_; }
     bool gpuZeroCopy() const { return gpuZeroCopy_; }
-    void setGpuZeroCopy(bool enabled) { gpuZeroCopy_ = enabled; }
+    void setGpuZeroCopy(bool enabled) {
+        if (gpuZeroCopy_ == enabled) return;
+        gpuZeroCopy_ = enabled;
+        emit gpuZeroCopyChanged();
+    }
     bool windowChromeAvailable() const;
     QString uiMode() const;
     void setUiMode(const QString& mode);
@@ -152,6 +156,7 @@ signals:
     void contextMenuOpenChanged();
     void dialogOpenChanged();
     void nativeSurfaceModeChanged();
+    void gpuZeroCopyChanged();
     void deviceProfileChanged();
     void toastChanged();
     void confirmRequested();
@@ -203,3 +208,4 @@ private:
 };
 
 } // namespace cpap
+

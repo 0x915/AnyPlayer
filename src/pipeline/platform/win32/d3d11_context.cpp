@@ -112,6 +112,46 @@ bool D3D11Context::create(bool preferIntegrated, std::string* err)
     return true;
 }
 
+bool D3D11Context::createFromDevice(void* d3d11Device, std::string* err)
+{
+    destroy();
+
+    pl_log_params logParams = pl_log_default_params;
+    logParams.log_level = PL_LOG_WARN;
+    log_ = pl_log_create(PL_API_VER, &logParams);
+    if (!log_) {
+        if (err)
+            *err = "无法创建 libplacebo 日志上下文";
+        return false;
+    }
+
+    auto* device = static_cast<ID3D11Device*>(d3d11Device);
+    if (!device) {
+        if (err)
+            *err = "缺少 D3D11 设备";
+        destroy();
+        return false;
+    }
+
+    // 借用外部设备：我们自己持有引用，device_/context_ 仅用于识别，不释放外部对象。
+    device->AddRef();
+    device_ = device;
+    device->GetImmediateContext(reinterpret_cast<ID3D11DeviceContext**>(&context_));
+
+    pl_d3d11_params params = pl_d3d11_default_params;
+    params.device = device;
+    d3d11_ = pl_d3d11_create(log_, &params);
+    if (!d3d11_) {
+        if (err)
+            *err = "libplacebo 无法使用该 D3D11 设备";
+        destroy();
+        return false;
+    }
+    gpu_ = d3d11_->gpu;
+    adapterName_ = "qt-rhi-device";
+    return true;
+}
+
 void D3D11Context::finish()
 {
     if (gpu_)

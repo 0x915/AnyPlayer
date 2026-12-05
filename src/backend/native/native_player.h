@@ -10,6 +10,8 @@
 
 #include <QImage>
 #include <QTimer>
+
+class QQuickWindow;
 #include <QObject>
 #include <QString>
 
@@ -28,7 +30,9 @@
 #include "cpap/pipeline/video_caps.h"
 #include "cpap/pipeline/video_renderer.h"
 
+
 namespace cpap::pipeline {
+class D3D11Context;
 class FfmpegDemuxer;
 class FfmpegDecoder;
 class FfmpegAudioDecoder;
@@ -72,25 +76,50 @@ public:
 
     pipeline::VideoCaps videoCaps() const { return caps_; }
 
-    /// 零拷贝模式：由外部提供 GPU 上下文与 D3D11 设备（与 Qt 场景图同一个），
-    /// 渲染结果直接作为纹理交给 Qt，不做任何 CPU 回读。须在 open 前设置。
+    /// 零拷贝模式：渲染结果直接作为纹理交给 Qt（需 setRenderWindow 提供窗口）。
+    void enableZeroCopy(bool enabled) { zeroCopy_ = enabled; }
+    /// 渲染窗口：用它的 D3D11 设备创建我们的 GPU 上下文与纹理（同一设备才能被采样）。
+    void setRenderWindow(QQuickWindow* window) { renderWindow_ = window; }
+
+    /// 兼容旧接口：外部提供 GPU 上下文（非零拷贝时用于 Vulkan 渲染）。
     void setGpuContext(pipeline::GpuContext* ctx, void* d3d11Device);
 
     /// 输出到 HDR 交换链（scRGB 线性 FP16）：由 main 依据显示器状态决定，须在 open 前设置。
     void setHdrOutput(bool enabled) { hdrOutput_ = enabled; }
 
+public slots:
+    /// 场景图侧把 Qt 自己创建的 QRhiTexture 的原生句柄交给我们渲染（避免 createFrom）。
+    void attachPresentTarget(quintptr d3d11Texture, int width, int height, bool hdr);
+    /// 由场景图在渲染线程内调用：把当前该显示的一帧渲染进呈现目标。
+    void renderFrameNow();
 signals:
     /// 工作线程 → UI 线程（自动 queued）。
     void frameReady(const QImage& frame);
     /// 零拷贝：直接给 Qt 一个 D3D11 纹理（quintptr 承载 ID3D11Texture2D*）。
     void frameTextureReady(quintptr texture, int width, int height, bool hdr);
+    /// 零拷贝：这一帧已渲染到 Qt 的纹理，请重绘一次。
+    void framePresented();
+    /// 零拷贝：请求场景图重绘一次（会触发绘制内的渲染）。
+    void requestRepaint();
+    /// 视频格式已知（场景图据此创建匹配的 QRhiTexture）。
+    void videoFormatKnown(int width, int height, bool hdr);
+    /// 零拷贝不可用（需渲染线程内渲染）：UI 应切回回读路径。
+    void zeroCopyUnavailable();
     void statusChanged();
+
+public:
+    /// 供 QML 在创建视频层时主动查询（信号可能在项创建前就发过了）。
+    Q_INVOKABLE int videoWidth() const { return videoWidth_; }
+    Q_INVOKABLE int videoHeight() const { return videoHeight_; }
+    Q_INVOKABLE bool videoHdr() const { return hdrOutput_; }
 
 private:
     // 解码线程
     void decodeLoop();
     // GUI 线程（渲染与节拍）
     void renderTick();
+    void renderPendingFrame();
+    bool ensureRenderer(std::string* err);
     bool startRendering(std::string* err);
     void stopRendering();
 
@@ -136,17 +165,28 @@ private:
 
     // GUI 线程独占（GPU 设备与渲染器）
     std::unique_ptr<pipeline::VkContext> vk_;
-    pipeline::GpuContext* gpuContext_ = nullptr;  ///< 非空则走零拷贝（由 main 提供并持有）
+    pipeline::GpuContext* gpuContext_ = nullptr;  ///< 外部提供的上下文（回读路径可选）
+    std::unique_ptr<pipeline::D3D11Context> d3d11Ctx_;  ///< 由窗口设备创建（零拷贝）
     void* d3d11Device_ = nullptr;
+    QQuickWindow* renderWindow_ = nullptr;
+    bool zeroCopy_ = false;
+    int videoWidth_ = 0;
+    int videoHeight_ = 0;
     std::unique_ptr<pipeline::PlaceboRenderer> renderer_;
 #if defined(Q_OS_WIN)
-    std::unique_ptr<pipeline::GpuVideoTexture> gpuTexture_;
-    pl_tex zeroCopyTarget_ = nullptr;
+    pl_tex presentTarget_ = nullptr;   ///< Qt 提供的呈现目标（我们直接渲染进去）
+    quintptr presentTexture_ = 0;
+    int presentWidth_ = 0;
+    int presentHeight_ = 0;
+    bool presentBound_ = false;
 #endif
     pipeline::RenderSettings settings_;
     pipeline::VideoCaps caps_;
     bool hdrOutput_ = false;
     bool hdrPeakLogged_ = false;
+    bool renderFailLogged_ = false;
+    bool zeroCopyDisabledLogged_ = false;
+    bool renderOnPaint_ = false;   ///< 零拷贝：渲染由场景图渲染线程驱动
 
     QImage lastFrame_;
     std::mutex frameMutex_;
@@ -156,6 +196,15 @@ private:
 } // namespace cpap::backend
 
 Q_DECLARE_METATYPE(QImage)
+
+
+
+
+
+
+
+
+
 
 
 

@@ -19,6 +19,10 @@
 #include "pipeline/ffmpeg/ffmpeg_decoder.h"
 #include "pipeline/ffmpeg/ffmpeg_demuxer.h"
 #if defined(Q_OS_WIN)
+#include <QQuickWindow>
+#include <QtGui/private/qrhid3d11_p.h>
+
+#include "pipeline/platform/win32/d3d11_context.h"
 #include "pipeline/platform/win32/gpu_video_texture.h"
 #include "pipeline/platform/win32/wasapi_sink.h"
 #endif
@@ -73,8 +77,74 @@ NativePlayer::~NativePlayer()
     close();
 }
 
-void NativePlayer::setStatusSink(IStatusSink* sink)
+void NativePlayer::attachPresentTarget(quintptr d3d11Texture, int width, int height, bool hdr)
 {
+#if defined(Q_OS_WIN)
+    if (!d3d11Ctx_ || !d3d11Texture || width <= 0 || height <= 0)
+        return;
+    if (presentTexture_ == d3d11Texture && presentWidth_ == width && presentHeight_ == height
+        && presentTarget_)
+        return;
+
+    if (presentTarget_) {
+        pl_tex_destroy(d3d11Ctx_->gpu(), &presentTarget_);
+        presentTarget_ = nullptr;
+    }
+
+    auto* texture = reinterpret_cast<ID3D11Texture2D*>(d3d11Texture);
+    pl_d3d11_wrap_params wrap = {};
+    wrap.tex = texture;
+    wrap.fmt = hdr ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+    wrap.w = width;
+    wrap.h = height;
+    presentTarget_ = pl_d3d11_wrap(d3d11Ctx_->gpu(), &wrap);
+    if (!presentTarget_) {
+        qWarning("[cpap] 无法包装 Qt 的呈现纹理，回落回读路径");
+        return;
+    }
+
+    presentTexture_ = d3d11Texture;
+    presentWidth_ = width;
+    presentHeight_ = height;
+    target_.native = &presentTarget_;
+    target_.width = width;
+    target_.height = height;
+    target_.colorSpace = hdr ? pipeline::OutputColorSpace::ScRgbLinear
+                             : pipeline::OutputColorSpace::SdrRec709;
+
+    // 渲染改由场景图的渲染线程驱动：libplacebo 与 Qt RHI 共用同一 D3D11 设备时，
+    // 必须在同一个线程里串行使用，否则会争用立即上下文而卡死。
+    renderOnPaint_ = true;
+    if (renderTimer_)
+        renderTimer_->stop();
+    qInfo("[cpap] 零拷贝已绑定 Qt 纹理 %dx%d %s（渲染线程驱动）", width, height,
+          hdr ? "RGBA16F" : "RGBA8");
+#else
+    Q_UNUSED(d3d11Texture);
+    Q_UNUSED(width);
+    Q_UNUSED(height);
+    Q_UNUSED(hdr);
+#endif
+}
+
+void NativePlayer::renderFrameNow()
+{
+    // 场景图在渲染线程里调用：与 Qt 的 RHI 同线程，D3D11 上下文串行使用。
+    if (renderOnPaint_)
+        renderPendingFrame();
+}
+
+void NativePlayer::renderTick()
+{
+    // 零拷贝：渲染发生在场景图的绘制里，这里只按显示节拍请求重绘。
+    if (renderOnPaint_) {
+        emit requestRepaint();
+        return;
+    }
+    renderPendingFrame();
+}
+
+void NativePlayer::setStatusSink(IStatusSink* sink){
     sink_ = sink;
 }
 
@@ -177,19 +247,7 @@ bool NativePlayer::open(std::string_view url, std::string* error)
     paused_ = false;   // 与 libmpv 一致：打开即播
     eofReached_ = false;
 
-    // GPU 设备与渲染器都在 GUI 线程创建/使用（D3D11 同设备跨线程会卡死）。
-    {
-        std::string renderErr;
-        if (!startRendering(&renderErr)) {
-            PlayerStatus st = status();
-            st.state = PlaybackState::Error;
-            st.error = ErrorCode::Internal;
-            st.errorDetail = renderErr;
-            pushStatus(st);
-            return false;
-        }
-    }
-
+    // GPU 设备与渲染器在第一个 renderTick 里惰性创建（那时 Qt 场景图已就绪）。
     running_ = true;
     thread_ = std::thread(&NativePlayer::decodeLoop, this);
     return true;
@@ -219,8 +277,9 @@ void NativePlayer::stopRendering()
     }
     renderer_.reset();
 #if defined(Q_OS_WIN)
-    gpuTexture_.reset();
-    zeroCopyTarget_ = nullptr;
+    if (d3d11Ctx_ && gpuContext_ == static_cast<pipeline::GpuContext*>(d3d11Ctx_.get()))
+        gpuContext_ = nullptr;
+    d3d11Ctx_.reset();
 #endif
     vk_.reset();
 }
@@ -363,6 +422,41 @@ FrameImage NativePlayer::grabFrame()
 }
 
 
+bool NativePlayer::ensureRenderer(std::string* err)
+{
+    if (renderer_)
+        return true;
+
+#if defined(Q_OS_WIN)
+    // 零拷贝：用 Qt 场景图**实际使用**的 D3D11 设备创建 pl_gpu，
+    // 这样纹理才能被 QRhi 直接采样（设备不一致会崩溃，已实测）。
+    if (zeroCopy_) {
+        if (!renderWindow_ || !renderWindow_->rhi())
+            return false;  // 场景图还没就绪，下个 tick 再试
+        auto* handles = static_cast<QRhiD3D11NativeHandles*>(
+            const_cast<QRhiNativeHandles*>(renderWindow_->rhi()->nativeHandles()));
+        if (!handles || !handles->dev) {
+            qWarning("[cpap] 取不到 QRhi 的 D3D11 设备，回落回读路径");
+            zeroCopy_ = false;
+        } else {
+            d3d11Ctx_ = std::make_unique<pipeline::D3D11Context>();
+            std::string devErr;
+            if (!d3d11Ctx_->createFromDevice(handles->dev, &devErr)) {
+                qWarning("[cpap] 零拷贝初始化失败，回落回读: %s", devErr.c_str());
+                d3d11Ctx_.reset();
+                zeroCopy_ = false;
+            } else {
+                gpuContext_ = d3d11Ctx_.get();
+                d3d11Device_ = handles->dev;
+                qInfo("[cpap] 零拷贝就绪：使用 Qt 的 D3D11 设备 %p", handles->dev);
+            }
+        }
+    }
+#endif
+
+    return startRendering(err);
+}
+
 bool NativePlayer::startRendering(std::string* err)
 {
     // GPU 设备与渲染器只在 GUI 线程创建和销毁：
@@ -403,16 +497,12 @@ bool NativePlayer::startRendering(std::string* err)
     target_.colorSpace = out.colorSpace;
 
 #if defined(Q_OS_WIN)
-    if (gpuContext_ && d3d11Device_) {
-        gpuTexture_ = std::make_unique<pipeline::GpuVideoTexture>();
-        if (!gpuTexture_->create(*gpuContext_, d3d11Device_, out.width, out.height, hdrOutput_,
-                                 err)) {
-            *err = "零拷贝纹理: " + *err;
-            return false;
-        }
-        zeroCopyTarget_ = gpuTexture_->placeboTexture();
-        target_.native = &zeroCopyTarget_;
-        qInfo("[cpap] 零拷贝呈现：D3D11 %dx%d %s", out.width, out.height,
+    if (zeroCopy_ && presentTarget_) {
+        // 零拷贝：直接渲染进 Qt 创建并持有的纹理。
+        target_.native = &presentTarget_;
+        target_.width = presentWidth_;
+        target_.height = presentHeight_;
+        qInfo("[cpap] 零拷贝呈现：Qt 纹理 %dx%d %s", presentWidth_, presentHeight_,
               hdrOutput_ ? "RGBA16F(scRGB)" : "RGBA8");
     }
 #endif
@@ -424,6 +514,11 @@ bool NativePlayer::startRendering(std::string* err)
         connect(renderTimer_, &QTimer::timeout, this, &NativePlayer::renderTick);
         renderTimer_->start();
     }
+
+    videoWidth_ = out.width;
+    videoHeight_ = out.height;
+    if (zeroCopy_)
+        emit videoFormatKnown(out.width, out.height, hdrOutput_);
     return true;
 }
 
@@ -596,13 +691,34 @@ void NativePlayer::decodeLoop()
         QMetaObject::invokeMethod(this, [this]() { renderTick(); }, Qt::QueuedConnection);
 }
 
-void NativePlayer::renderTick()
+void NativePlayer::renderPendingFrame()
 {
-    if (!running_.load() || !renderer_) {
+    if (!running_.load()) {
         if (renderTimer_)
             renderTimer_->stop();
         return;
     }
+
+    if (!renderer_) {
+        std::string err;
+        if (!ensureRenderer(&err)) {
+            if (!err.empty()) {
+                PlayerStatus st = status();
+                st.state = PlaybackState::Error;
+                st.error = ErrorCode::Internal;
+                st.errorDetail = err;
+                pushStatus(st);
+                running_ = false;
+            }
+            return;  // 场景图尚未就绪，稍后重试
+        }
+    }
+
+#if defined(Q_OS_WIN)
+    // 场景图可能比播放器晚创建：在拿到呈现目标前，每拍都把格式再发一次。
+    if (zeroCopy_ && !presentTarget_ && videoWidth_ > 0)
+        emit videoFormatKnown(videoWidth_, videoHeight_, hdrOutput_);
+#endif
 
     // 音频时钟（或单调时钟）决定这一帧是否该显示。
     const bool stepping = stepRequest_.load() != 0;
@@ -665,14 +781,18 @@ void NativePlayer::renderTick()
         stepRequest_ = 0;
 
     std::string err;
-    if (!renderer_->render(frame, nullptr, {}, target_, &err))
+    if (!renderer_->render(frame, nullptr, {}, target_, &err)) {
+        if (!renderFailLogged_) {
+            renderFailLogged_ = true;
+            qWarning("[cpap] 渲染失败: %s", err.c_str());
+        }
         return;
+    }
 
 #if defined(Q_OS_WIN)
-    if (gpuTexture_ && gpuTexture_->valid()) {
-        gpuTexture_->finishWrites();
-        emit frameTextureReady(quintptr(gpuTexture_->d3d11Texture()), target_.width, target_.height,
-                               hdrOutput_);
+    if (zeroCopy_ && presentTarget_) {
+        d3d11Ctx_->finish();
+        emit framePresented();
         const int64_t nowMs = steadyMs();
         if (nowMs - lastStatusPush_ > 200) {
             lastStatusPush_ = nowMs;
@@ -737,5 +857,15 @@ void NativePlayer::renderTick()
 }
 
 } // namespace cpap::backend
+
+
+
+
+
+
+
+
+
+
 
 

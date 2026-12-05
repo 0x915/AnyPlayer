@@ -24,6 +24,9 @@ public:
 
     /// preferIntegrated：优先核显（显示输出通常挂在核显上，避免跨 GPU 拷贝）。
     bool create(bool preferIntegrated, std::string* err);
+
+    /// 直接使用外部 D3D11 设备（Qt 场景图实际使用的那个），保证纹理可被 Qt 采样。
+    bool createFromDevice(void* d3d11Device, std::string* err);
     void destroy();
 
     pl_gpu gpu() const override { return gpu_; }

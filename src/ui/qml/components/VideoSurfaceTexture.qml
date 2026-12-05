@@ -6,7 +6,7 @@ import Cpap 1.0
 Item {
     id: root
 
-    // GPU 零拷贝（Windows/D3D11）：直接采样 libplacebo 渲染好的显存纹理。
+    // GPU 零拷贝（Windows/D3D11）：Qt 创建纹理，我们直接渲染进去。
     Loader {
         anchors.fill: parent
         active: app.gpuZeroCopy
@@ -15,8 +15,17 @@ Item {
                 objectName: "nativeVideoOutput"
                 visible: app.player.hasMedia && !app.dialogOpen
                 Component.onCompleted: {
-                    if (typeof nativeVideo !== "undefined")
-                        nativeVideo.frameTextureReady.connect(setVideoTexture)
+                    if (typeof nativeVideo === "undefined")
+                        return
+                    nativeVideo.videoFormatKnown.connect(setVideoFormat)
+                    nativeVideo.framePresented.connect(markFrameReady)
+                    nativeVideo.requestRepaint.connect(markFrameReady)
+                    textureAttached.connect(nativeVideo.attachPresentTarget)
+                    setPlayer(nativeVideo)
+                    // 信号可能在项创建之前就发过了，这里主动取一次。
+                    if (nativeVideo.videoWidth() > 0)
+                        setVideoFormat(nativeVideo.videoWidth(), nativeVideo.videoHeight(),
+                                       nativeVideo.videoHdr())
                 }
             }
         }
@@ -38,3 +47,6 @@ Item {
         }
     }
 }
+
+
+
