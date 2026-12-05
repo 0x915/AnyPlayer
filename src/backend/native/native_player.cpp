@@ -115,8 +115,6 @@ void NativePlayer::attachPresentTarget(quintptr d3d11Texture, int width, int hei
     // 渲染改由场景图的渲染线程驱动：libplacebo 与 Qt RHI 共用同一 D3D11 设备时，
     // 必须在同一个线程里串行使用，否则会争用立即上下文而卡死。
     renderOnPaint_ = true;
-    if (renderTimer_)
-        renderTimer_->stop();
     qInfo("[cpap] 零拷贝已绑定 Qt 纹理 %dx%d %s（渲染线程驱动）", width, height,
           hdr ? "RGBA16F" : "RGBA8");
 #else
@@ -857,6 +855,8 @@ void NativePlayer::renderPendingFrame()
 }
 
 } // namespace cpap::backend
+
+
 
 
 

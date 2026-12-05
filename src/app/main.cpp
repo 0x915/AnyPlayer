@@ -211,8 +211,8 @@ int main(int argc, char** argv) {
             qmlRegisterType<cpap::backend::D3d11VideoItem>("Cpap", 1, 0, "D3d11VideoItem");
             // 零拷贝：播放器在首个渲染拍里取 Qt 的 D3D11 设备建 GPU 上下文，
             // 渲染结果直接作为纹理给场景图采样（需显式开启 CPAP_GPU_ZEROCOPY=1）。
-            if (qEnvironmentVariableIsSet("CPAP_GPU_ZEROCOPY")
-                && !qEnvironmentVariableIsSet("CPAP_FORCE_READBACK")) {
+            // 默认走零拷贝（视频像素全程留在 GPU）；CPAP_FORCE_READBACK=1 强制回读路径。
+            if (!qEnvironmentVariableIsSet("CPAP_FORCE_READBACK")) {
                 nativePlayer->enableZeroCopy(true);
                 gpuZeroCopyWanted = true;
             }
@@ -558,6 +558,7 @@ int main(int argc, char** argv) {
 
     return app.exec();
 }
+
 
 
 
