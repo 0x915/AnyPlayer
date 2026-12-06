@@ -2,28 +2,26 @@
 import QtQuick
 import "../theme/MpcTheme.js" as Mpc
 
-// 进度条帧预览气泡（内容与载体解耦）。
-//
-// 载体有两种，视觉结果必须一致：
-//   · 独立穿透置顶窗（Windows / Linux 桌面）：可浮在原生视频画面之上
-//   · 场景内 Item（Android 内嵌 UI）：直接叠在 QML 层
+// 进度条帧预览气泡（场景内叠加项）。
 Rectangle {
     id: bubble
 
     /// 底部叠加的时间/章节文字
     property string labelText: ""
     property real thumbHeight: 160
-    readonly property real thumbWidth: Math.round(thumbHeight * 16 / 9)
+    /// 预览帧的实际宽高比（由 Image 回填）。固定 16:9 会让 4:3 / 2.35:1 的片子
+    /// 在气泡左右留出黑边——气泡宽度必须跟着画面走。
+    property real frameAspect: 16 / 9
 
+    readonly property real thumbWidth: Math.max(1, Math.round(thumbHeight * frameAspect))
     readonly property bool hasFrame: app.player.previewSupported
                                      && app.player.previewRevision > 0
 
     width: thumbWidth
     height: Math.round(thumbHeight)
-    radius: 4
+    // 直角矩形框（不用圆角，与 MPC-HC 的预览窗一致）
+    radius: 0
     color: "#E6000000"
-    border.width: 1
-    border.color: "#4A4A4A"
     clip: true
 
     Image {
@@ -38,6 +36,11 @@ Rectangle {
         fillMode: Image.PreserveAspectFit
         cache: false
         asynchronous: true
+
+        onStatusChanged: {
+            if (status === Image.Ready && implicitHeight > 0)
+                bubble.frameAspect = implicitWidth / implicitHeight
+        }
     }
 
     // 无帧时的占位（例如缩略图解码器不可用）
@@ -67,5 +70,15 @@ Rectangle {
             font.pixelSize: 11
             elide: Text.ElideRight
         }
+    }
+
+    // 边框必须是覆盖层：Image 用 anchors.fill 会盖住 Rectangle 自带的 border。
+    Rectangle {
+        anchors.fill: parent
+        color: "transparent"
+        radius: 0
+        border.width: 1
+        border.color: "#B4B4B4"
+        z: 100
     }
 }
