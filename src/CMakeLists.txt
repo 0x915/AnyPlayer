@@ -489,6 +489,14 @@ if (CPAP_SYNC_DIST AND WIN32 AND NOT ANDROID)
             )
         endif()
 
+        # 翻译目录：Crowdin 下载的新语言放进来即可生效，不必重新打包。
+        list(APPEND _cpap_dist_cmds
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_cpap_dist}/translations"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                    "${CMAKE_CURRENT_SOURCE_DIR}/../translations"
+                    "${_cpap_dist}/translations"
+        )
+
         add_custom_target(cpap_dist ALL
             ${_cpap_dist_cmds}
             DEPENDS cpap_app
