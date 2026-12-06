@@ -406,12 +406,16 @@ Item {
             }
 
             // ---------- 右侧：目录内容 ----------
-            ListView {
-                id: fileList
+            Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                clip: true
-                ScrollBar.vertical: ScrollBar {}
+                color: Mpc.bg
+
+                ListView {
+                    id: fileList
+                    anchors.fill: parent
+                    clip: true
+                    ScrollBar.vertical: ScrollBar {}
 
                 model: FolderListModel {
                     folder: view.currentPath.length > 0 ? app.pathToUrl(view.currentPath) : ""
@@ -429,13 +433,14 @@ Item {
                     required property string fileName
                     required property string filePath
                     required property bool fileIsDir
+                    required property int index
                     // 目录始终显示；文件按「扩展名方案 + 名称包含」过滤
                     readonly property bool entryShown: view.entryVisible(fileName, fileIsDir)
                     width: fileList.width
                     height: entryShown ? 26 : 0
                     visible: entryShown
                     color: entryHover.containsMouse ? Mpc.faceHover
-                                                    : (index % 2 === 0 ? "transparent" : "#0DFFFFFF")
+                                                    : (index % 2 === 0 ? Mpc.bg : Mpc.panel)
 
                     Row {
                         anchors.left: parent.left
@@ -471,7 +476,8 @@ Item {
                         }
                     }
                 }
-            }
+                }   // ListView
+            }       // Rectangle（列表底衬）
         }
     }
 
