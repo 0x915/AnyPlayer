@@ -28,9 +28,15 @@ ApplicationWindow {
     // 内嵌 UI 模式（Android 默认）：子窗口全部嵌入主窗口，变成浮动面板 + 侧板栏。
     readonly property bool embedded: app.embeddedUi
     property int dockTabIndex: 0
-    // 用户期望的侧板栏宽度（持久化：ui/sidePanelWidth / ui/leftPanelWidth，单位为 100% 缩放）
-    property int dockWidth: window.storedLength("ui/sidePanelWidth", 320)
-    property int leftDockWidth: window.storedLength("ui/leftPanelWidth", 240)
+    // 用户期望的侧板栏宽度（持久化：ui/sidePanelWidth / ui/leftPanelWidth，100% 缩放标度）
+    property int dockWidth: {
+        app.metrics.scale
+        return app.metrics.length("ui/sidePanelWidth", 320)
+    }
+    property int leftDockWidth: {
+        app.metrics.scale
+        return app.metrics.length("ui/leftPanelWidth", 240)
+    }
     // 实际生效的宽度：靠屏幕右侧放不下时会压缩，绝不靠移动窗口来腾地方
     property int sidecarEffectiveWidth: 320
 
@@ -84,41 +90,25 @@ ApplicationWindow {
         return app.settings.get(key, fallback)
     }
 
-    // ---------- 高分屏尺寸持久化 ----------
-    // 所有「尺寸」都以 **100% 缩放时的像素（= 物理像素）** 存盘：存 = 逻辑值 × DPR，
-    // 取 = 存值 ÷ 当前 DPR。这样改系统缩放后，窗口/侧板栏占屏幕的比例保持不变
-    // （缩放从 100% 提到 150%，逻辑尺寸会相应变小，而物理尺寸不变）。
-    // 生效值 = app.uiScaleOverride（调试用，可用 POST /v1/scale 在运行时改）> 系统 DPR。
-    readonly property real uiScale: {
-        const override = app.uiScaleOverride
-        if (override > 0)
-            return override
-        const dpr = window.screen ? window.screen.devicePixelRatio : 0
-        return dpr > 0 ? dpr : 1
-    }
+    // ---------- 缩放相关尺寸 ----------
+    // 具体换算（存 = 逻辑值 × 生效缩放，取 = 存值 ÷ 生效缩放）全部封装在
+    // AppController::metrics（UiMetrics）里，QML 只跟逻辑像素打交道。
+    readonly property real uiScale: app.metrics.scale
     /// 读取以「100% 缩放」为单位保存的尺寸，换算成当前逻辑值；不存在时用逻辑默认值
     function storedLength(key, fallbackLogical) {
         settingsRevision
-        if (!app.settings.contains(key))
-            return fallbackLogical
-        return Math.round(app.settings.get(key, 0) / window.uiScale)
+        return app.metrics.length(key, fallbackLogical)
     }
     /// 把逻辑值按当前缩放换算成「100% 缩放」单位后写盘
     function saveLength(key, logicalValue) {
-        app.settings.set(key, Math.round(logicalValue * window.uiScale))
+        app.metrics.setLength(key, Math.round(logicalValue))
     }
     /// 老配置里的尺寸是「当时的逻辑像素」，首次升级时按当前 DPR 换算一次
     function migrateSizeUnits() {
-        if (app.settings.get("ui/sizeUnit", 0) >= 1)
-            return
-        const dpr = window.uiScale
-        const keys = ["ui/windowWidth", "ui/windowHeight", "ui/windowX", "ui/windowY",
-                      "ui/sidePanelWidth", "ui/leftPanelWidth"]
-        for (var i = 0; i < keys.length; ++i) {
-            if (app.settings.contains(keys[i]))
-                app.settings.set(keys[i], Math.round(app.settings.get(keys[i], 0) * dpr))
-        }
-        app.settings.set("ui/sizeUnit", 1)
+        app.metrics.migrateLegacyLengths(
+            ["ui/windowWidth", "ui/windowHeight", "ui/windowX", "ui/windowY",
+             "ui/sidePanelWidth", "ui/leftPanelWidth"],
+            "ui/sizeUnit")
     }
     /// 侧板栏宽度写回设置（拖动中缝松手时调用）
     function savePanelWidth(key, value) {
@@ -129,12 +119,17 @@ ApplicationWindow {
     /// 无边框缩放手柄的厚度；视频输入作用域要让开同样的宽度，
     /// 否则边缘按下会被输入路由吞掉，手柄永远收不到事件。
     readonly property int resizeMargin: 6
-    /// 主窗体边框宽度：1 个物理像素（按系统缩放倍率向下取整，高 DPI 下也不会变粗）
-    readonly property real windowBorderWidth: {
-        const dpr = window.screen && window.screen.devicePixelRatio > 0
-                    ? window.screen.devicePixelRatio : 1
-        return Math.max(1, Math.floor(dpr)) / dpr
+    /// 主窗体边框：2 个物理像素（按缩放取整，高 DPI 下跟着变粗）
+    readonly property real windowBorderWidth: app.metrics.strokes(2)
+    /// 窗口圆角：默认圆角，可切换直角。半径 8 逻辑像素与 DWM 的圆角一致
+    /// （DWM 按 DPI 缩放，我们这边同样按逻辑像素，两者始终吻合）。
+    readonly property bool windowRounded: {
+        settingsRevision
+        return app.settings.get("ui/windowCorners", "round") !== "square"
     }
+    readonly property real windowRadius: windowRounded ? 8 : 0
+
+    onWindowRoundedChanged: app.applyWindowCorners(window, window.windowRounded)
 
     // ---------- 窗口尺寸模式（显式定义） ----------
     // dynamic：App 有权主动改变主窗体尺寸（桌面窗口化、未最大化）——系统不会单方面固定它。
@@ -331,13 +326,19 @@ ApplicationWindow {
     property bool aspectCorrecting: false
     /// 上一次「稳定下来」的窗口尺寸，用来判断本次是哪个方向的变化
     property size lastSettledWindowSize: Qt.size(0, 0)
+    /// 上一次稳定时的侧板栏占宽：它变了说明是开关面板/拖中缝，不是窗口缩放
+    property int lastSettledSpan: 0
 
     Timer {
         id: aspectSettleTimer
         interval: 140
         repeat: false
         onTriggered: {
-            window.correctAspectRatio()
+            const span = window.sidecarWidth + window.leftDockSpan
+            // 侧板栏变化只重排内部布局，不算窗口缩放，不能去改窗口高度
+            if (span === window.lastSettledSpan)
+                window.correctAspectRatio()
+            window.lastSettledSpan = span
             window.lastSettledWindowSize = Qt.size(window.width, window.height)
         }
     }
@@ -636,12 +637,10 @@ ApplicationWindow {
             Layout.preferredWidth: window.leftDockSpan
             Layout.fillHeight: true
             visible: window.leftDockVisible
-            title: qsTr("预留")
             seamResizable: window.leftDockVisible
             seamOnRight: true
             seamMinWidth: 160
             seamMaxWidth: 480
-            onCloseRequested: app.leftPanelVisible = false
 
             onSeamWidthChanged: function (w) { window.leftDockWidth = w }
             onSeamWidthCommitted: function (w) { window.savePanelWidth("ui/leftPanelWidth", w) }
@@ -857,9 +856,6 @@ ApplicationWindow {
         height: window.height - window.sidecarTop
         visible: window.sidecarVisible
         z: window.sidePanelOverlay ? 900 : 5
-        title: window.dockTabIndex === 0 ? qsTr("播放列表")
-             : window.dockTabIndex === 1 ? qsTr("媒体信息") : qsTr("字幕")
-        onCloseRequested: app.sidePanelVisible = false
 
         // 中缝（面板左边缘）拖动调宽：被移动的是中缝本身和它内侧的画面，
         // 窗口外边缘不动 —— 即窗口尺寸不变，画面与面板重新分配空间。
@@ -1176,9 +1172,8 @@ ApplicationWindow {
     }
 
     // ---------- 窗口边框 ----------
-    // 平台层只负责 DWM 的深色边框/圆角；客户区最外圈再叠 1 个物理像素的实线，
-    // 让窗口在任何背景上都看得出边界（高 DPI 下按倍率向下取整，不会变粗）。
-    // 用不含 MouseArea 的 Rectangle 且 enabled: false，保证只画不挡输入。
+    // 圆角/方角由 DWM 裁剪（圆角外侧是真透明，不是不透明填充）；客户区最外圈再叠
+    // 2 个物理像素的实线边框，随缩放变粗。用 enabled: false 的 Rectangle，只画不挡输入。
     Rectangle {
         visible: !app.fullscreen
         anchors.fill: parent
@@ -1187,7 +1182,7 @@ ApplicationWindow {
         color: "transparent"
         border.width: window.windowBorderWidth
         border.color: window.maximized ? Mpc.borderLight : Mpc.border
-        radius: window.maximized ? 0 : 8
+        radius: window.maximized ? 0 : window.windowRadius
         antialiasing: true
     }
 
@@ -1450,7 +1445,9 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        window.migrateSizeUnits()   // 老配置的逻辑像素 → 100% 缩放单位（一次性）
+        app.metrics.attach(window)          // 取本窗口所在屏幕的 DPR
+        window.migrateSizeUnits()           // 老配置的逻辑像素 → 100% 缩放单位（一次性）
+        app.applyWindowCorners(window, window.windowRounded)
         if (app.windowChromeAvailable)
             window.restoreWindowGeometry()
         else

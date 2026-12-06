@@ -232,6 +232,8 @@ qt_add_executable(cpap_app
     app/app_controller.h
     app/settings_store.cpp
     app/settings_store.h
+    app/ui_metrics.cpp
+    app/ui_metrics.h
     remote/http_input_server.cpp
     remote/http_input_server.h
     remote/remote_control.cpp

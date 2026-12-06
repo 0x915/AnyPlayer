@@ -149,6 +149,8 @@ Item {
         property bool keepAspectOnResize: false
         // 侧板栏呈现方式：docked（分屏）/ overlay（悬浮，失焦自动隐藏）
         property string sidePanelMode: "docked"
+        // 窗口圆角：round（圆角，由合成器裁剪，外侧真透明）/ square（直角）
+        property string windowCorners: "round"
 
         // 工具栏
         property string toolbarLayout: ""
@@ -225,6 +227,7 @@ Item {
         draft.titleBarFileName = app.settings.get("ui/titleBarFileName", true)
         draft.keepAspectOnResize = app.settings.get("ui/keepAspectOnResize", false)
         draft.sidePanelMode = app.settings.get("ui/sidePanelMode", "docked")
+        draft.windowCorners = app.settings.get("ui/windowCorners", "round")
 
         draft.toolbarLayout = app.settings.get("ui/toolbar/layout", Toolbar.defaultLayout)
 
@@ -291,6 +294,7 @@ Item {
         app.settings.set("ui/titleBarFileName", draft.titleBarFileName)
         app.settings.set("ui/keepAspectOnResize", draft.keepAspectOnResize)
         app.settings.set("ui/sidePanelMode", draft.sidePanelMode)
+        app.settings.set("ui/windowCorners", draft.windowCorners)
 
         app.settings.set("ui/toolbar/layout",
                           draft.toolbarLayout.length > 0 ? draft.toolbarLayout : Toolbar.defaultLayout)
@@ -540,6 +544,25 @@ Item {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
                                             text: qsTr("当前为固定窗口尺寸模式，该选项不生效。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+
+                                        OptRow {
+                                            label: qsTr("窗口圆角")
+                                            OptCombo {
+                                                draft: panel.draftRef
+                                                key: "windowCorners"
+                                                values: ["round", "square"]
+                                                labels: [qsTr("圆角（外侧透明）"), qsTr("直角")]
+                                                Layout.preferredWidth: 300
+                                            }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("圆角由系统合成器裁剪，圆角外侧是真正的透明（能透出桌面），"
+                                                       + "不是用背景色填出来的；边框 2 个物理像素会随缩放变粗。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }

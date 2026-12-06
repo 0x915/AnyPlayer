@@ -28,6 +28,9 @@ namespace cpap {
 
 AppController::AppController(PlayerService* player, InputRouter* router, QObject* parent)
     : QObject(parent), player_(player), router_(router), settings_(new SettingsStore(this)) {
+    metrics_ = new UiMetrics(settings_, this);
+    QObject::connect(metrics_, &UiMetrics::scaleChanged, this,
+                     [this] { emit uiScaleOverrideChanged(); });
     if (router_) {
         QObject::connect(router_, &InputRouter::actionTriggered, this, [this](int action) {
             handleAction(static_cast<ActionId>(action));
@@ -157,10 +160,17 @@ void AppController::setLeftPanelVisible(bool visible) {
 }
 
 void AppController::setUiScaleOverride(double scale) {
-    const double value = (scale > 0.1 && scale < 8.0) ? scale : 0.0;
-    if (qFuzzyCompare(1.0 + uiScaleOverride_, 1.0 + value)) return;
-    uiScaleOverride_ = value;
-    emit uiScaleOverrideChanged();
+    if (metrics_)
+        metrics_->setScaleOverride(scale);
+}
+
+double AppController::uiScaleOverride() const {
+    return metrics_ ? metrics_->scaleOverride() : 0.0;
+}
+
+void AppController::applyWindowCorners(QObject* windowObject, bool rounded) {
+    // 平台差异留在 src/platform：Windows 用 DWM 圆角，圆角外侧由合成器真正裁掉（不是不透明填充）。
+    cpap::setWindowRounding(qobject_cast<QWindow*>(windowObject), rounded);
 }
 
 bool AppController::nativeVideo() const {

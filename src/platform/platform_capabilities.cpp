@@ -124,18 +124,31 @@ void applyNativeWindowFrame(QWindow* window) {
     const HWND hwnd = reinterpret_cast<HWND>(window->winId());
     if (!hwnd) return;
 
-    // 与系统对话框一致的深色边框 + 圆角（Windows 11）。
+    // 与系统对话框一致的深色边框（圆角偏好由 setWindowRounding 单独控制：
+    // 界面层按「圆角/直角」设置决定，避免这里覆盖用户的选择）。
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
-
-    const int corner = 2;   // DWMWCP_ROUND
-    DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
 
     // COLORREF: 0x00BBGGRR —— 取主题边框色附近的中性灰
     const COLORREF borderColor = RGB(0x4A, 0x4A, 0x4A);
     DwmSetWindowAttribute(hwnd, 34 /*DWMWA_BORDER_COLOR*/, &borderColor, sizeof(borderColor));
 #else
     (void)window;
+#endif
+}
+
+void setWindowRounding(QWindow* window, bool rounded) {
+#if defined(Q_OS_WIN)
+    if (!window) return;
+    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (!hwnd) return;
+    // DWMWCP_ROUND = 2 / DWMWCP_DONOTROUND = 1
+    // 圆角由合成器裁剪：圆角外侧是真正的透明（桌面透出来），不是不透明填充。
+    const int corner = rounded ? 2 : 1;
+    DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
+#else
+    (void)window;
+    (void)rounded;
 #endif
 }
 

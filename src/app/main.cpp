@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "app_controller.h"
+#include "ui_metrics.h"
 #include "platform_capabilities.h"
 
 #include "cpap/backend/null/null_player.h"
@@ -284,6 +285,8 @@ int main(int argc, char** argv) {
                                                     QStringLiteral("由 main 提供"));
     qmlRegisterUncreatableType<cpap::SettingsStore>("Cpap", 1, 0, "SettingsStore",
                                                     QStringLiteral("由 AppController 提供"));
+    qmlRegisterUncreatableType<cpap::UiMetrics>("Cpap", 1, 0, "UiMetrics",
+                                                QStringLiteral("由 AppController 提供"));
     qmlRegisterType<cpap::InputScope>("Cpap", 1, 0, "InputScope");
 
     QQmlApplicationEngine engine;

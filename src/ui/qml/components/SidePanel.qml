@@ -1,15 +1,13 @@
 import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
 import Cpap 1.0
 import "../components"
 import "../theme/MpcTheme.js" as Mpc
 
-// 右侧面板：纯容器，调用方通过默认属性往里放内容
+// 侧板栏：纯容器（无自己的标题栏、无独立关闭按钮）。
+// 标题与窗口边框归主窗体；开关走工具栏两端的按钮（悬浮模式另可按 Esc / 点面板外收起）。
 Rectangle {
     id: root
 
-    property string title: qsTr("播放列表")
     default property alias content: body.data
 
     /// 中缝拖动调整宽度：拖动的是面板的「内边缘」（中缝），
@@ -22,8 +20,6 @@ Rectangle {
 
     signal seamWidthChanged(int width)
     signal seamWidthCommitted(int width)
-
-    signal closeRequested()
 
     color: Mpc.panel
 
@@ -79,59 +75,19 @@ Rectangle {
         }
     }
 
+    // 与画面之间的分割线：2 个物理像素（随缩放），比普通描边更明显
     Rectangle {
-        width: 1
-        anchors.left: parent.left
+        width: app.metrics.strokes(2)
+        anchors.left: root.seamOnRight ? undefined : parent.left
+        anchors.right: root.seamOnRight ? parent.right : undefined
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        color: Mpc.border
+        color: Mpc.borderLight
     }
 
-    ColumnLayout {
+    Item {
+        id: body
         anchors.fill: parent
-        spacing: 0
-
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 36
-            color: Mpc.panelHeader
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 6
-                spacing: 4
-
-                Text {
-                    Layout.fillWidth: true
-                    text: root.title
-                    color: Mpc.text
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-
-                MpcIconButton {
-                    iconSource: "qrc:/icons/close.svg"
-                    toolTip: qsTr("收起面板")
-                    implicitWidth: 26
-                    implicitHeight: 26
-                    onClicked: root.closeRequested()
-                }
-            }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: Mpc.border
-        }
-
-        Item {
-            id: body
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-        }
     }
 
     // 侧栏输入槽（内容自行处理；未来可绑定列表滚动/右键菜单）
