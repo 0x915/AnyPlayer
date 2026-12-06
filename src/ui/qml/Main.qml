@@ -37,7 +37,9 @@ ApplicationWindow {
     // 响应式布局：手机（短边 < 520）无侧板栏/浮动窗口；
     // 平板（无桌面外壳且 >= 520）使用右侧停靠设置面板；
     // 桌面（有窗口外壳且 >= 1000）使用浮动面板（仅内嵌模式）。
-    readonly property bool phoneLayout: Math.min(window.width, window.height) < 520
+    readonly property int compactLayoutThreshold: 520
+    readonly property bool phoneLayout:
+        Math.min(window.width, window.height) < window.compactLayoutThreshold
     // 自绘标题栏 / 底部进度条+控制条占用的高度（用于停靠设置面板）
     readonly property int chromeTop: (app.windowChromeAvailable && !app.fullscreen) ? 36 : 0
     readonly property int bottomBars: 62
@@ -184,26 +186,37 @@ ApplicationWindow {
     /// 任何情况下都不移动窗口位置：右侧放不下就压缩面板宽度。
     function syncSidecarWindowWidth() {
         if (window.maximized || app.fullscreen || !app.windowChromeAvailable
-                || app.embeddedUi || window.phoneLayout)
+                || app.embeddedUi || window.phoneLayout) {
+            // 窗口尺寸归系统合成器掌握：面板只能从内容区里挖。内容区尺寸记新基准，
+            // 免得下一次窗口缩放把这次「面板吃掉的空间」误判成缩放方向。
+            window.noteContentSettled()
             return
+        }
 
         var want = 0
+        const contentBefore = Math.max(window.minimumWidth, window.width - window.sidecarExpandExtra)
         if (window.sidecarVisible && !window.sidePanelOverlay && window.dynamicWindow) {
-            const contentW = Math.max(window.minimumWidth, window.width - window.sidecarExpandExtra)
             want = window.dockWidth
             const wa = app.workArea(window)
             if (wa.width > 0) {
-                const room = (wa.x + wa.width) - (window.x + contentW)
+                const room = (wa.x + wa.width) - (window.x + contentBefore)
                 // 面板最多占满右侧剩余空间（不低于 160，再窄就没可读性了）
                 want = Math.max(160, Math.min(want, room))
             }
             window.sidecarEffectiveWidth = want
         }
-        if (want === window.sidecarExpandExtra)
+        if (want === window.sidecarExpandExtra) {
+            window.noteContentSettled()
             return
-        window.width = Math.max(window.minimumWidth,
-                                window.width - window.sidecarExpandExtra) + want
+        }
+        window.width = contentBefore + want
         window.sidecarExpandExtra = want
+        // 内容区宽度是「窗口宽度 - 面板宽度」，正常情况开关面板不改变它，画面比例本来就没动；
+        // 但一旦被最小宽度 / 工作区余量夹住，内容区就跟着变了 —— 这里直接按内容区宽度
+        // 重算窗口高度（不去读回刚写入的 window.width，那是平台还没落地的值），
+        // 画面区立刻回到视频比例，不必等用户去手动拖一次窗口。
+        window.applyAspectHeightForContentWidth(contentBefore - window.leftDockSpanNow())
+        window.noteContentSettled()
         // 即改即写：面板开关导致窗口宽度变化，立刻落盘
         window.saveWindowGeometry()
     }
@@ -335,6 +348,14 @@ ApplicationWindow {
     /// 客户区里「不属于画面」的高度（标题栏 + 进度条 + 工具栏）
     readonly property int videoChromeHeight:
         app.fullscreen ? 0 : (window.chromeTop + window.bottomBars)
+    /// 画面内容区（扣掉侧板栏与窗口装饰）—— 等比修正唯一依据：
+    /// 用「内容区」而不是「窗口尺寸」比较，侧板栏开关只是把空间在面板与画面之间
+    /// 重新分配时不会被误判成窗口缩放，而内容区真的变了（被最小宽度/工作区余量夹住、
+    /// 左侧板栏开关、分屏↔悬浮切换等）就会被立刻修正回来。
+    readonly property int contentWidth:
+        Math.max(1, window.width - window.sidecarWidth - window.leftDockSpan)
+    readonly property int contentHeight:
+        Math.max(1, window.height - window.videoChromeHeight)
 
     /// 把当前的等比缩放参数推给平台层（Windows 用 WM_SIZING 钩子实现）。
     function syncResizeAspectLock() {
@@ -342,7 +363,12 @@ ApplicationWindow {
                                 window.videoAspect, window.sidecarWidth,
                                 window.videoChromeHeight)
     }
-    onKeepAspectOnResizeChanged: syncResizeAspectLock()
+    onKeepAspectOnResizeChanged: {
+        syncResizeAspectLock()
+        // 打开「保持画面比例」的瞬间就修正一次，不必等用户去拖一次窗口
+        window.applyAspectHeightForContentWidth(window.contentWidth)
+        window.noteContentSettled()
+    }
     onVideoAspectChanged: syncResizeAspectLock()
     onSidecarWidthChanged: syncResizeAspectLock()
     onVideoChromeHeightChanged: syncResizeAspectLock()
@@ -351,28 +377,47 @@ ApplicationWindow {
     // 拖动过程中 Windows 上的 WM_SIZING 钩子会实时修正；这里负责两件事：
     //   1) 修正原生缩放循环最后写回的尺寸（QML 在拖动期间设的高度会被它覆盖）；
     //   2) 在没有该钩子的平台（Android / Linux）上同样成立。
-    // 按「哪个方向变了」决定跟谁：
+    // 按内容区「哪个方向变了」决定跟谁：
     //   只有高度变了（上下边拖动）→ 宽度跟随高度；
-    //   其余（左右边/角/程序性改变）→ 高度跟随宽度。
+    //   其余（左右边/角/程序性改变/侧板栏开关顺带改变了内容区）→ 高度跟随宽度。
     property bool aspectCorrecting: false
-    /// 上一次「稳定下来」的窗口尺寸，用来判断本次是哪个方向的变化
-    property size lastSettledWindowSize: Qt.size(0, 0)
-    /// 上一次稳定时的侧板栏占宽：它变了说明是开关面板/拖中缝，不是窗口缩放
-    property int lastSettledSpan: 0
+    /// 上一次「稳定下来」的内容区尺寸：只比内容区，侧板栏只重排布局时自然不触发修正
+    property size lastSettledContentSize: Qt.size(0, 0)
+    /// 中缝拖动期间：被移动的是中缝与它内侧的画面，窗口尺寸必须保持不变，
+    /// 此时画面比例由黑边吸收，不做窗口等比修正。
+    property bool seamAdjusting: false
+
+    /// 记下当前内容区尺寸作为下一次比较的基准（不修改任何尺寸）
+    function noteContentSettled() {
+        window.lastSettledContentSize = Qt.size(window.contentWidth, window.contentHeight)
+    }
 
     Timer {
         id: aspectSettleTimer
         interval: 140
         repeat: false
         onTriggered: {
-            const span = window.sidecarWidth + window.leftDockSpan
-            // 侧板栏变化只重排内部布局，不算窗口缩放，不能去改窗口高度
-            if (span === window.lastSettledSpan)
+            if (window.seamAdjusting)
+                window.noteContentSettled()
+            else {
                 window.correctAspectRatio()
-            window.lastSettledSpan = span
-            window.lastSettledWindowSize = Qt.size(window.width, window.height)
+                window.noteContentSettled()
+            }
         }
     }
+
+    Timer {
+        id: seamIdleTimer
+        interval: 400
+        repeat: false
+        onTriggered: {
+            window.seamAdjusting = false
+            window.noteContentSettled()
+        }
+    }
+
+    // 窗口尺寸一变就排一次修正（防抖）：稳定后按内容区比较，判断该跟哪个方向。
+    // 侧板栏开关走的不是这条路 —— 它在 syncSidecarWindowWidth 里同步修正，见那里。
     onWidthChanged: {
         aspectSettleTimer.restart()
         if (window.windowRounded)
@@ -383,31 +428,80 @@ ApplicationWindow {
         if (window.windowRounded)
             window.applyWindowShape()
     }
+    // 左侧板栏开关不改变主窗体尺寸，只会从内容区里挖走宽度 —— 立刻把窗口高度拉回来，
+    // 让画面区继续保持视频比例（等价于右侧板栏的「窗口外扩」，只是方向不同）。
+    onLeftDockVisibleChanged: {
+        // 只读属性的绑定要到本轮事件处理结束才刷新，延迟一格再读 contentWidth 才是新值
+        Qt.callLater(window.correctAspectForLeftDock)
+    }
+    function correctAspectForLeftDock() {
+        window.applyAspectHeightForContentWidth(window.contentWidth)
+        window.noteContentSettled()
+    }
+
+    /// 左侧板栏此刻真正占的宽度（直接由开关状态算，不依赖可能还没刷新的绑定）
+    function leftDockSpanNow() {
+        return (app.leftPanelVisible && !window.phoneLayout && !app.fullscreen)
+               ? window.leftDockWidth : 0
+    }
+
+    /// 按「内容区宽度」直接给出应有的窗口高度（不读回窗口当前值，避开平台尚未落地的尺寸）。
+    /// 保持比例关闭 / 尺寸不由 App 掌握时什么都不做。
+    function applyAspectHeightForContentWidth(contentW) {
+        if (!window.keepAspectOnResize || window.videoAspect <= 0 || contentW <= 0)
+            return
+        if (window.maximized || app.fullscreen || window.phoneLayout)
+            return
+        const h = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
+        if (window.aspectTargetTooSmall(window.width, h))
+            return
+        if (h !== window.height)
+            window.height = h
+    }
+
+    /// 自动等比修正不要试图把窗口缩进「紧凑布局」阈值：那会连锁把侧板栏整个隐藏掉。
+    /// 这种极端小窗口宁可留黑边，交给用户手动调整。
+    function aspectTargetTooSmall(w, h) {
+        return !window.phoneLayout && Math.min(w, h) < window.compactLayoutThreshold
+    }
 
     function correctAspectRatio() {
         if (!window.keepAspectOnResize || window.videoAspect <= 0)
             return
         if (window.maximized || app.fullscreen || window.phoneLayout || window.aspectCorrecting)
             return
-        const ref = window.lastSettledWindowSize
-        const widthChanged = ref.width > 0 && Math.abs(window.width - ref.width) > 1
-        const heightChanged = ref.height > 0 && Math.abs(window.height - ref.height) > 1
+        const ref = window.lastSettledContentSize
+        if (ref.width <= 0 || ref.height <= 0)
+            return
+        const contentW = window.contentWidth
+        const contentH = window.contentHeight
+        const widthChanged = Math.abs(contentW - ref.width) > 1
+        const heightChanged = Math.abs(contentH - ref.height) > 1
         if (!widthChanged && !heightChanged)
             return
 
-        const contentW = Math.max(1, window.width - window.sidecarWidth - window.leftDockSpan)
-        const contentH = Math.max(1, window.height - window.videoChromeHeight)
         window.aspectCorrecting = true
+        var newW = window.width
+        var newH = window.height
         if (heightChanged && !widthChanged) {
             // 纵向变化：宽度跟随高度（右边伸展，左边与顶边不动）
-            window.width = Math.max(window.minimumWidth,
-                                    Math.round(contentH * window.videoAspect)
-                                    + window.sidecarWidth + window.leftDockSpan)
+            newW = Math.max(window.minimumWidth,
+                            Math.round(contentH * window.videoAspect)
+                            + window.sidecarWidth + window.leftDockSpan)
         } else {
             // 横向变化：高度跟随宽度（顶边不动）
-            window.height = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
+            newH = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
         }
+        if (!window.aspectTargetTooSmall(newW, newH))
+            window.setWindowSize(newW, newH)
         window.aspectCorrecting = false
+    }
+
+    function setWindowSize(w, h) {
+        if (w !== window.width)
+            window.width = w
+        if (h !== window.height)
+            window.height = h
     }
 
     // ---------- 无边框窗口缩放（自己算几何） ----------
@@ -685,8 +779,17 @@ ApplicationWindow {
             seamMinWidth: 160
             seamMaxWidth: 480
 
-            onSeamWidthChanged: function (w) { window.leftDockWidth = w }
-            onSeamWidthCommitted: function (w) { window.savePanelWidth("ui/leftPanelWidth", w) }
+            onSeamWidthChanged: function (w) {
+                window.seamAdjusting = true
+                seamIdleTimer.restart()
+                window.leftDockWidth = w
+            }
+            onSeamWidthCommitted: function (w) {
+                seamIdleTimer.stop()
+                window.seamAdjusting = false
+                window.noteContentSettled()
+                window.savePanelWidth("ui/leftPanelWidth", w)
+            }
 
             Text {
                 anchors.centerIn: parent
@@ -907,10 +1010,18 @@ ApplicationWindow {
         seamMinWidth: 200
         seamMaxWidth: Math.max(220, Math.min(560, window.width - window.leftDockSpan - 160))
         onSeamWidthChanged: function (w) {
+            // 拖中缝：只改面板宽度，窗口尺寸不变 → 这段时间不做等比修正
+            window.seamAdjusting = true
+            seamIdleTimer.restart()
             window.dockWidth = w
             window.sidecarEffectiveWidth = w
         }
-        onSeamWidthCommitted: function (w) { window.savePanelWidth("ui/sidePanelWidth", w) }
+        onSeamWidthCommitted: function (w) {
+            seamIdleTimer.stop()
+            window.seamAdjusting = false
+            window.noteContentSettled()
+            window.savePanelWidth("ui/sidePanelWidth", w)
+        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -1498,7 +1609,7 @@ ApplicationWindow {
         if (app.fullscreen)
             hideTimer.restart()
         window.syncResizeAspectLock()
-        window.lastSettledWindowSize = Qt.size(window.width, window.height)
+        window.noteContentSettled()
     }
 }
 
