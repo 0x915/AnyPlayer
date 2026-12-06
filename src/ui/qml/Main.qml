@@ -28,15 +28,9 @@ ApplicationWindow {
     // 内嵌 UI 模式（Android 默认）：子窗口全部嵌入主窗口，变成浮动面板 + 侧板栏。
     readonly property bool embedded: app.embeddedUi
     property int dockTabIndex: 0
-    // 用户期望的侧板栏宽度（持久化：ui/sidePanelWidth / ui/leftPanelWidth，100% 缩放标度）
-    property int dockWidth: {
-        app.metrics.scale
-        return app.metrics.length("ui/sidePanelWidth", 320)
-    }
-    property int leftDockWidth: {
-        app.metrics.scale
-        return app.metrics.length("ui/leftPanelWidth", 240)
-    }
+    // 用户期望的侧板栏宽度（模板化的 UI 数值属性：存 100% 标度、读逻辑值）
+    property int dockWidth: app.ui.sidePanelWidth.value
+    property int leftDockWidth: app.ui.leftPanelWidth.value
     // 实际生效的宽度：靠屏幕右侧放不下时会压缩，绝不靠移动窗口来腾地方
     property int sidecarEffectiveWidth: 320
 
@@ -91,28 +85,51 @@ ApplicationWindow {
     }
 
     // ---------- 缩放相关尺寸 ----------
-    // 具体换算（存 = 逻辑值 × 生效缩放，取 = 存值 ÷ 生效缩放）全部封装在
-    // AppController::metrics（UiMetrics）里，QML 只跟逻辑像素打交道。
-    readonly property real uiScale: app.metrics.scale
-    /// 读取以「100% 缩放」为单位保存的尺寸，换算成当前逻辑值；不存在时用逻辑默认值
+    // 换算（存 = 逻辑值 × 生效缩放，取 = 存值 ÷ 生效缩放）封装在模板化的
+    // UI 数值属性里（app.ui.*，见 src/app/ui_property.h），QML 只见逻辑像素；
+    // 写入即落盘。不能缩放的配置项仍直接用 app.settings。
+    readonly property real uiScale: app.ui.scale
+    /// 读取一个「绑定到 100% 缩放标度」的尺寸
     function storedLength(key, fallbackLogical) {
         settingsRevision
-        return app.metrics.length(key, fallbackLogical)
+        const item = window.panelLengthItem(key)
+        return item ? item.value : fallbackLogical
     }
-    /// 把逻辑值按当前缩放换算成「100% 缩放」单位后写盘
-    function saveLength(key, logicalValue) {
-        app.metrics.setLength(key, Math.round(logicalValue))
+    function panelLengthItem(key) {
+        if (key === "ui/sidePanelWidth") return app.ui.sidePanelWidth
+        if (key === "ui/leftPanelWidth") return app.ui.leftPanelWidth
+        return null
     }
-    /// 老配置里的尺寸是「当时的逻辑像素」，首次升级时按当前 DPR 换算一次
+    /// 老配置里的尺寸是「当时的逻辑像素」，首次升级时按当前 DPR 换算一次；
+    /// 之后再把分散的 windowX/Y/Width/Height 收进 Vec2 属性（ui/windowPos / ui/windowSize）。
     function migrateSizeUnits() {
-        app.metrics.migrateLegacyLengths(
-            ["ui/windowWidth", "ui/windowHeight", "ui/windowX", "ui/windowY",
-             "ui/sidePanelWidth", "ui/leftPanelWidth"],
-            "ui/sizeUnit")
+        if (app.settings.get("ui/sizeUnit", 0) < 1) {
+            const dpr = window.uiScale
+            const keys = ["ui/windowWidth", "ui/windowHeight", "ui/windowX", "ui/windowY",
+                          "ui/sidePanelWidth", "ui/leftPanelWidth"]
+            for (var i = 0; i < keys.length; ++i) {
+                if (app.settings.contains(keys[i]))
+                    app.settings.set(keys[i], Math.round(app.settings.get(keys[i], 0) * dpr))
+            }
+            app.settings.set("ui/sizeUnit", 1)
+        }
+        if (!app.ui.windowSize.present
+                && (app.settings.contains("ui/windowWidth")
+                    || app.settings.contains("ui/windowHeight"))) {
+            app.ui.seedWindowSize(app.settings.get("ui/windowWidth", 1200),
+                                  app.settings.get("ui/windowHeight", 720))
+        }
+        if (!app.ui.windowPosition.present
+                && (app.settings.contains("ui/windowX") || app.settings.contains("ui/windowY"))) {
+            app.ui.seedWindowPosition(app.settings.get("ui/windowX", 0),
+                                      app.settings.get("ui/windowY", 0))
+        }
     }
-    /// 侧板栏宽度写回设置（拖动中缝松手时调用）
+    /// 侧板栏宽度写回（UI 数值属性内部即改即写）
     function savePanelWidth(key, value) {
-        window.saveLength(key, value)
+        const item = window.panelLengthItem(key)
+        if (item)
+            item.value = Math.round(value)
     }
     readonly property bool windowResizable:
         app.windowChromeAvailable && !window.maximized && !app.fullscreen
@@ -120,7 +137,7 @@ ApplicationWindow {
     /// 否则边缘按下会被输入路由吞掉，手柄永远收不到事件。
     readonly property int resizeMargin: 6
     /// 主窗体边框：2 个物理像素（按缩放取整，高 DPI 下跟着变粗）
-    readonly property real windowBorderWidth: app.metrics.strokes(2)
+    readonly property real windowBorderWidth: app.ui.stroke(2)
     /// 窗口圆角：默认圆角，可切换直角。半径 8 逻辑像素与 DWM 的圆角一致
     /// （DWM 按 DPI 缩放，我们这边同样按逻辑像素，两者始终吻合）。
     readonly property bool windowRounded: {
@@ -184,6 +201,8 @@ ApplicationWindow {
         window.width = Math.max(window.minimumWidth,
                                 window.width - window.sidecarExpandExtra) + want
         window.sidecarExpandExtra = want
+        // 即改即写：面板开关导致窗口宽度变化，立刻落盘
+        window.saveWindowGeometry()
     }
 
     Connections {
@@ -228,9 +247,13 @@ ApplicationWindow {
 
     function restoreWindowGeometry() {
         const wa = app.workArea(window)
-        // 存盘单位为「100% 缩放」，这里换算成当前缩放下的逻辑值
-        var w = window.storedLength("ui/windowWidth", 1200)   // 内容区宽度（不含侧板栏）
-        var h = window.storedLength("ui/windowHeight", 720)
+        // 模板化的 UI 数值属性：读出来已经是当前缩放下的逻辑值
+        const sizeProp = app.ui.windowSize
+        const posProp = app.ui.windowPosition
+        const defaultW = 1200
+        const defaultH = 720
+        var w = sizeProp.present ? Math.round(sizeProp.value.width) : defaultW
+        var h = sizeProp.present ? Math.round(sizeProp.value.height) : defaultH
         if (wa.width > 0) {
             w = Math.min(w, wa.width)
             h = Math.min(h, wa.height)
@@ -241,10 +264,10 @@ ApplicationWindow {
             window.height = h
         }
         if (wa.width > 0 && app.settings.get("ui/rememberWindowPos", true)) {
-            const px = window.storedLength("ui/windowX",
-                                           wa.x + Math.max(0, (wa.width - window.width) / 2))
-            const py = window.storedLength("ui/windowY",
-                                           wa.y + Math.max(0, (wa.height - window.height) / 2))
+            const defX = wa.x + Math.max(0, (wa.width - window.width) / 2)
+            const defY = wa.y + Math.max(0, (wa.height - window.height) / 2)
+            const px = posProp.present ? Math.round(posProp.value.x) : defX
+            const py = posProp.present ? Math.round(posProp.value.y) : defY
             window.x = Math.max(wa.x, Math.min(px, wa.x + wa.width - window.width))
             window.y = Math.max(wa.y, Math.min(py, wa.y + wa.height - window.height))
         } else if (wa.width > 0) {
@@ -259,14 +282,12 @@ ApplicationWindow {
     function saveWindowGeometry() {
         if (window.maximized || app.fullscreen) return
         if (app.settings.get("ui/rememberWindowSize", true)) {
-            // 记内容区宽度（不含为侧板栏撑出来的部分），单位为 100% 缩放
-            window.saveLength("ui/windowWidth", window.width - window.sidecarExpandExtra)
-            window.saveLength("ui/windowHeight", window.height)
+            // 记内容区宽度（不含为侧板栏撑出来的部分）；属性内部按 100% 标度立即落盘
+            app.ui.windowSize.value = Qt.size(window.width - window.sidecarExpandExtra,
+                                              window.height)
         }
-        if (app.settings.get("ui/rememberWindowPos", true)) {
-            window.saveLength("ui/windowX", window.x)
-            window.saveLength("ui/windowY", window.y)
-        }
+        if (app.settings.get("ui/rememberWindowPos", true))
+            app.ui.windowPosition.value = Qt.point(window.x, window.y)
     }
 
 
@@ -449,7 +470,11 @@ ApplicationWindow {
     }
 
     function endResize() {
+        if (!window.resizing)
+            return
         window.resizing = false
+        // 即改即写：拖完立刻落盘，崩溃也不丢
+        window.saveWindowGeometry()
     }
 
     // ---------- 视图切换（单窗口内的「标签页」） ----------
@@ -1445,8 +1470,8 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
-        app.metrics.attach(window)          // 取本窗口所在屏幕的 DPR
-        window.migrateSizeUnits()           // 老配置的逻辑像素 → 100% 缩放单位（一次性）
+        app.ui.attach(window)               // 绑定窗口：跟随屏幕 DPR
+        window.migrateSizeUnits()           // 老配置的逻辑像素 → 100% 缩放标度（一次性）
         app.applyWindowCorners(window, window.windowRounded)
         if (app.windowChromeAvailable)
             window.restoreWindowGeometry()

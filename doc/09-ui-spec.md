@@ -150,10 +150,38 @@
 | 方式 | 用法 | 效果 |
 |---|---|---|
 | 启动参数 | `cpap_app.exe --ui-scale=1.75` | 在 `QGuiApplication` 构造前设 `QT_SCALE_FACTOR`，整个界面按该倍率渲染，`devicePixelRatio` 同步变化（可用于验证不同缩放下的布局/字体/边框） |
-| 运行时接口 | `POST /v1/scale {"scale": 1.75}`（`0` = 跟随系统） | 改「生效的 UI 缩放值」（`app.uiScaleOverride`），用于验证尺寸持久化的换算：存盘值 = 逻辑值 × 生效缩放，读取 = 存值 ÷ 生效缩放。`/v1/state` 的 `ui.uiScaleOverride` 可回读 |
+| 运行时接口 | `POST /v1/scale {"scale": 1.75}`（`0` = 跟随系统） | 改「生效的 UI 缩放值」（`app.ui.scale`），用于验证尺寸持久化的换算：存盘值 = 逻辑值 × 生效缩放，读取 = 存值 ÷ 生效缩放。`/v1/state` 的 `ui.uiScaleOverride` 可回读 |
 
 验证步骤示例：把缩放设为 2.0 → 拖动侧板栏中缝，`ui/sidePanelWidth` 应等于「逻辑宽度 × 2」；
 再设回 0 → 重启后窗口/侧板栏的逻辑尺寸恢复原值。
+
+### 1.5 UI 数值属性（模板）与本地存储
+
+`src/app/ui_property.h` 提供模板化的 UI 数值属性，`app.ui` 下按名暴露：
+
+| 类型 | 用途 |
+|---|---|
+| `ScaleFactor` / `ScaleFactorPtr` | **共享的缩放系数**（`shared_ptr` 持有，属性自身不存缩放值，避免悬空） |
+| `ScaleCodec<T>` | 正/逆缩放算法。默认线性（int / qreal / QPoint / QSize / QVector2D / QVector3D 直接乘除，无需拆分量）；`bool`/`QString`/`RelativeFraction` 等特殊模式各自特化 |
+| `UiProperty<T, Codec>` | 数值内核：存 100% 缩放标度、读逻辑值、写入即落盘 |
+| `UiValue<T>`（别名 `IntScale`/`FloatScale`/`Vec2Scale`/`Vec3Scale`…） | QML 可见包装（`value` + `valueChanged` + `present`） |
+
+- 绑定关系：`PersistenceManager` 一个实例绑定一个配置文件（`settings.ini`），属性都挂在它上面；
+  关闭缩放 = 构造时传空 `ScaleFactorPtr`，读写都走原值。
+- **即改即写**：任何 `value` 赋值立刻 `QSettings::sync()` 落盘，不等退出（窗口拖动结束、
+  侧板栏中缝松手、面板开关都会立即写一次）。
+- 当前属性：`sidePanelWidth` / `leftPanelWidth`（int）、`windowPosition`（Vec2）、`windowSize`（Vec2）。
+- 老配置（注册表、分散的 `ui/windowX/Y/Width/Height`）首次启动时自动迁移到 ini 与 Vec2 属性。
+
+### 1.6 多语言
+
+用 Qt 自带的 `QTranslator`（LGPL）做运行时翻译，目录格式是 JSON（`{"原文": "译文"}`），
+不依赖 `lrelease`：
+
+- 内置 `:/i18n/zh_CN.json`（源文案本身就是简体中文，作为默认）；外部目录
+  `<程序目录>/translations/<语言>.json` 会被自动发现并出现在设置里。
+- `app.i18n.language` 切换后立即生效并落盘，`QQmlEngine::retranslate()` 让所有 `qsTr()` 重新求值。
+- 验证接口：`POST /v1/language {"language":"xx"}`，`/v1/state` 的 `ui.language` 可回读。
 
 ### 侧板栏呈现方式（`ui/sidePanelMode`）
 

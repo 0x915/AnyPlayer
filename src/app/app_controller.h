@@ -14,7 +14,8 @@
 
 #include "cpap/player/player_service.h"
 #include "settings_store.h"
-#include "ui_metrics.h"
+#include "translation_manager.h"
+#include "ui_properties.h"
 
 namespace cpap {
 
@@ -40,8 +41,11 @@ class AppController : public QObject {
     /// 调试用：覆盖「生效的 UI 缩放值」（0 = 跟随系统 DPR）。用于验证尺寸持久化与缩放相关设计。
     Q_PROPERTY(double uiScaleOverride READ uiScaleOverride WRITE setUiScaleOverride
                NOTIFY uiScaleOverrideChanged)
-    /// 与缩放相关尺寸的统一入口（存盘值是 100% 缩放下的物理像素，对外只给逻辑值）
-    Q_PROPERTY(cpap::UiMetrics* metrics READ metrics CONSTANT)
+    /// 与缩放相关尺寸的统一入口：每个成员是模板化的 UI 数值属性（存 100% 缩放值，
+    /// 对外只给逻辑值，写入即落盘）
+    Q_PROPERTY(cpap::ui::UiProperties* ui READ ui CONSTANT)
+    /// 全局多语言（Qt QTranslator + JSON 目录，切换后 QML 自动重译）
+    Q_PROPERTY(cpap::TranslationManager* i18n READ i18n CONSTANT)
     Q_PROPERTY(int autohideMs READ autohideMs WRITE setAutohideMs NOTIFY autohideMsChanged)
     Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
     /// 远程控制锁生效时，窗口标题显示“远程控制中”。
@@ -80,7 +84,8 @@ public:
     void setSidePanelVisible(bool visible);
     bool leftPanelVisible() const;
     void setLeftPanelVisible(bool visible);
-    UiMetrics* metrics() const { return metrics_; }
+    cpap::ui::UiProperties* ui() const { return ui_; }
+    TranslationManager* i18n() const { return i18n_; }
     double uiScaleOverride() const;
     void setUiScaleOverride(double scale);
     /// 应用窗口圆角偏好（Windows 交给 DWM 裁剪，圆角外侧真正透明；其它平台空实现）
@@ -227,7 +232,8 @@ private:
     bool lastMuted_ = false;
     QPointF pointerPos_;
     bool remoteControlled_ = false;
-    UiMetrics* metrics_ = nullptr;
+    ui::UiProperties* ui_ = nullptr;
+    TranslationManager* i18n_ = nullptr;
     QHash<QObject*, QObject*> cursorModels_;
     QString screen_ = QStringLiteral("home");
     bool fullscreen_ = false;

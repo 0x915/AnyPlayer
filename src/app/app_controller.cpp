@@ -27,10 +27,19 @@
 namespace cpap {
 
 AppController::AppController(PlayerService* player, InputRouter* router, QObject* parent)
-    : QObject(parent), player_(player), router_(router), settings_(new SettingsStore(this)) {
-    metrics_ = new UiMetrics(settings_, this);
-    QObject::connect(metrics_, &UiMetrics::scaleChanged, this,
+    : QObject(parent), player_(player), router_(router) {
+    // 一个配置文件一份配置：放到应用配置目录（老版本的注册表配置首次启动时迁移过来）
+    const QString configDir =
+        QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    if (!configDir.isEmpty())
+        QDir().mkpath(configDir);
+    settings_ = new SettingsStore(configDir + QStringLiteral("/settings.ini"), this);
+    settings_->migrateFromLegacyStore();
+
+    ui_ = new ui::UiProperties(settings_, this);
+    QObject::connect(ui_, &ui::UiProperties::scaleChanged, this,
                      [this] { emit uiScaleOverrideChanged(); });
+    i18n_ = new TranslationManager(settings_, this);
     if (router_) {
         QObject::connect(router_, &InputRouter::actionTriggered, this, [this](int action) {
             handleAction(static_cast<ActionId>(action));
@@ -160,12 +169,12 @@ void AppController::setLeftPanelVisible(bool visible) {
 }
 
 void AppController::setUiScaleOverride(double scale) {
-    if (metrics_)
-        metrics_->setScaleOverride(scale);
+    if (ui_)
+        ui_->setScaleOverride(scale);
 }
 
 double AppController::uiScaleOverride() const {
-    return metrics_ ? metrics_->scaleOverride() : 0.0;
+    return ui_ ? ui_->scaleOverride() : 0.0;
 }
 
 void AppController::applyWindowCorners(QObject* windowObject, bool rounded) {

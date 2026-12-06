@@ -77,7 +77,7 @@ Rectangle {
 
     // 与画面之间的分割线：2 个物理像素（随缩放），比普通描边更明显
     Rectangle {
-        width: app.metrics.strokes(2)
+        width: app.ui.stroke(2)
         anchors.left: root.seamOnRight ? undefined : parent.left
         anchors.right: root.seamOnRight ? parent.right : undefined
         anchors.top: parent.top

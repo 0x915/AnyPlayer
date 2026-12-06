@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "app_controller.h"
-#include "ui_metrics.h"
+#include "ui_property.h"
 #include "platform_capabilities.h"
 
 #include "cpap/backend/null/null_player.h"
@@ -285,8 +285,12 @@ int main(int argc, char** argv) {
                                                     QStringLiteral("由 main 提供"));
     qmlRegisterUncreatableType<cpap::SettingsStore>("Cpap", 1, 0, "SettingsStore",
                                                     QStringLiteral("由 AppController 提供"));
-    qmlRegisterUncreatableType<cpap::UiMetrics>("Cpap", 1, 0, "UiMetrics",
-                                                QStringLiteral("由 AppController 提供"));
+    qmlRegisterUncreatableType<cpap::ui::UiProperties>("Cpap", 1, 0, "UiProperties",
+                                                       QStringLiteral("由 AppController 提供"));
+    qmlRegisterUncreatableType<cpap::ui::UiValueBase>("Cpap", 1, 0, "UiValue",
+                                                      QStringLiteral("由 UiProperties 提供"));
+    qmlRegisterUncreatableType<cpap::TranslationManager>("Cpap", 1, 0, "TranslationManager",
+                                                         QStringLiteral("由 AppController 提供"));
     qmlRegisterType<cpap::InputScope>("Cpap", 1, 0, "InputScope");
 
     QQmlApplicationEngine engine;
@@ -325,6 +329,10 @@ int main(int argc, char** argv) {
         engine.rootContext()->setContextProperty(QStringLiteral("nativeVideo"), nativePlayer);
     }
 #endif
+    // 语言切换后 QML 里的 qsTr() 需要重新求值
+    QObject::connect(controller.i18n(), &cpap::TranslationManager::languageChanged,
+                     &engine, &QQmlEngine::retranslate);
+
     engine.load(QUrl(QStringLiteral("qrc:/qml/Main.qml")));
     if (engine.rootObjects().isEmpty()) return 1;
 

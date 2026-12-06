@@ -232,8 +232,13 @@ qt_add_executable(cpap_app
     app/app_controller.h
     app/settings_store.cpp
     app/settings_store.h
-    app/ui_metrics.cpp
-    app/ui_metrics.h
+    app/persistence_manager.cpp
+    app/persistence_manager.h
+    app/ui_properties.cpp
+    app/ui_properties.h
+    app/ui_property.h
+    app/translation_manager.cpp
+    app/translation_manager.h
     remote/http_input_server.cpp
     remote/http_input_server.h
     remote/remote_control.cpp
@@ -314,6 +319,7 @@ qt_add_resources(cpap_app "qml"
     PREFIX "/"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/ui"
     FILES
+        ui/i18n/zh_CN.json
         ui/qml/Main.qml
         ui/qml/theme/MpcTheme.js
         ui/qml/components/ToolbarCatalog.js

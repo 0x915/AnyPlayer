@@ -515,6 +515,8 @@ void HttpInputServer::handleRequest(QTcpSocket* socket, const HttpRequest& reque
         reply = handleAction(body, &status);
     } else if (method == "POST" && path == QLatin1String("/v1/scale")) {
         reply = handleScale(body, &status);
+    } else if (method == "POST" && path == QLatin1String("/v1/language")) {
+        reply = handleLanguage(body, &status);
     } else if (method == "POST" && path == QLatin1String("/v1/open")) {
         reply = handleOpen(body, &status);
     } else if (method == "POST" && path.startsWith(QLatin1String("/v1/actions/"))) {
@@ -689,6 +691,8 @@ QJsonObject HttpInputServer::handleState() const {
         ui.insert(QStringLiteral("sidePanelVisible"), controller_->sidePanelVisible());
         ui.insert(QStringLiteral("leftPanelVisible"), controller_->leftPanelVisible());
         ui.insert(QStringLiteral("uiScaleOverride"), controller_->uiScaleOverride());
+        ui.insert(QStringLiteral("language"),
+                  controller_->i18n() ? controller_->i18n()->language() : QString());
         ui.insert(QStringLiteral("uiMode"), controller_->uiMode());
         ui.insert(QStringLiteral("embeddedUi"), controller_->embeddedUi());
         ui.insert(QStringLiteral("remoteControlled"), controller_->remoteControlled());
@@ -786,6 +790,29 @@ QJsonObject HttpInputServer::handleScale(const QJsonObject& body, int* status) c
     QJsonObject reply = resultJson();
     reply.insert(QStringLiteral("ok"), true);
     reply.insert(QStringLiteral("uiScaleOverride"), controller_->uiScaleOverride());
+    *status = 200;
+    return reply;
+}
+
+QJsonObject HttpInputServer::handleLanguage(const QJsonObject& body, int* status) const {
+    if (!controller_ || !controller_->i18n()) {
+        *status = 503;
+        QJsonObject reply;
+        reply.insert(QStringLiteral("ok"), false);
+        reply.insert(QStringLiteral("error"),
+                     errorObject(QStringLiteral("no_controller"),
+                                 QStringLiteral("控制器未就绪")));
+        return reply;
+    }
+    const QString language = body.value(QStringLiteral("language")).toString();
+    if (!language.isEmpty())
+        controller_->i18n()->setLanguage(language);
+
+    QJsonObject reply = resultJson();
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("language"), controller_->i18n()->language());
+    reply.insert(QStringLiteral("available"),
+                 QJsonArray::fromStringList(controller_->i18n()->availableLanguages()));
     *status = 200;
     return reply;
 }

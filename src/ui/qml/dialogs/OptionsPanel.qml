@@ -595,16 +595,78 @@ Item {
 
                                         OptRow {
                                             label: qsTr("界面语言")
-                                            Text {
-                                                text: qsTr("简体中文（跟随系统）")
-                                                color: Mpc.text
+                                            ComboBox {
+                                                id: languageCombo
+                                                Layout.preferredWidth: 300
+                                                implicitHeight: app.hasTouch ? 38 : 28
                                                 font.pixelSize: Mpc.fontPx
+                                                model: app.i18n.availableLanguages
+                                                textRole: ""
+
+                                                function syncIndex() {
+                                                    const list = app.i18n.availableLanguages
+                                                    const idx = list.indexOf(app.i18n.language)
+                                                    currentIndex = idx < 0 ? 0 : idx
+                                                }
+                                                Component.onCompleted: syncIndex()
+                                                Connections {
+                                                    target: app.i18n
+                                                    function onLanguageChanged() { languageCombo.syncIndex() }
+                                                }
+                                                displayText: app.i18n.displayName(currentText)
+                                                onActivated: app.i18n.language = app.i18n.availableLanguages[index]
+
+                                                palette.window: "#1A1A1A"
+                                                palette.text: Mpc.text
+                                                palette.buttonText: Mpc.text
+                                                palette.button: "#1A1A1A"
+                                                palette.mid: Mpc.border
+                                                palette.highlight: Mpc.highlight
+                                                palette.highlightedText: Mpc.highlightText
+                                                background: Rectangle {
+                                                    color: "#1A1A1A"
+                                                    radius: 4
+                                                    border.width: 1
+                                                    border.color: languageCombo.activeFocus ? Mpc.accent : Mpc.border
+                                                }
+                                                contentItem: Text {
+                                                    leftPadding: 8
+                                                    text: languageCombo.displayText
+                                                    color: Mpc.text
+                                                    font: languageCombo.font
+                                                    verticalAlignment: Text.AlignVCenter
+                                                    elide: Text.ElideRight
+                                                }
+                                                delegate: ItemDelegate {
+                                                    width: languageCombo.width
+                                                    highlighted: languageCombo.highlightedIndex === index
+                                                    contentItem: Text {
+                                                        leftPadding: 8
+                                                        text: app.i18n.displayName(modelData)
+                                                        color: highlighted ? Mpc.highlightText : Mpc.text
+                                                        font.pixelSize: Mpc.fontPx
+                                                        verticalAlignment: Text.AlignVCenter
+                                                    }
+                                                    background: Rectangle {
+                                                        color: highlighted ? Mpc.highlight : "transparent"
+                                                    }
+                                                }
+                                                popup.popupType: Popup.Item
+                                                popup.background: Rectangle {
+                                                    implicitWidth: languageCombo.width
+                                                    color: Mpc.menuBg
+                                                    radius: 4
+                                                    border.width: 1
+                                                    border.color: Mpc.border
+                                                }
                                             }
                                         }
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("多语言界面计划在后续版本接入 Qt Linguist。")
+                                            text: qsTr("切换后立即生效并保存。新增语言：在程序目录 translations/ 下放 "
+                                                       + "<语言代码>.json（{\"原文\": \"译文\"}）即可出现在这个列表里；"
+                                                       + "界面文案本身用 qsTr()，切换语言后由 Qt 的 QTranslator 重译。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
