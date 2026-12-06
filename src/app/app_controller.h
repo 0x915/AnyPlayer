@@ -148,6 +148,20 @@ public slots:
     Q_INVOKABLE void setResizeAspectLock(QObject* windowObject, bool enabled, double aspect,
                                          int extraWidth, int extraHeight);
 
+    // ---- 文件管理器（唯一主窗口内的「文件」标签页） ----
+    /// 常用位置：home / desktop / downloads / videos / music / pictures（不存在则不返回）
+    Q_INVOKABLE QVariantMap standardLocations() const;
+    /// 本地磁盘根（Windows：C:\ 等；其他平台：/）
+    Q_INVOKABLE QStringList localRoots() const;
+    Q_INVOKABLE bool pathIsDir(const QString& path) const;
+    Q_INVOKABLE bool pathExists(const QString& path) const;
+    Q_INVOKABLE QString parentPath(const QString& path) const;
+    /// 本地路径 → file: URL（文件夹列表模型要 URL）
+    Q_INVOKABLE QUrl pathToUrl(const QString& path) const;
+    /// 把 smb://host/share/path 规范成当前平台可用的路径
+    /// （Windows → \\host\share\path；其他平台原样返回，由后续后端处理）。
+    Q_INVOKABLE QString normalizeSharePath(const QString& path) const;
+
 signals:
     void screenChanged();
     void fullscreenChanged();
@@ -159,6 +173,9 @@ signals:
     void deviceProfileChanged();
     void toastChanged();
     void confirmRequested();
+    /// 「返回」（Esc / 手柄 B / 返回键）且没有其他消费者时触发：
+    /// 单窗口下由 UI 决定把设置/文件视图切回播放器。
+    void backRequested();
     void focusMoveRequested(int direction);
     void openFileRequested();
     void openUrlRequested();

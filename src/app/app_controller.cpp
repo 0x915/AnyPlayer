@@ -10,9 +10,13 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDebug>
+#include <QDir>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QScreen>
+#include <QStandardPaths>
+#include <QStorageInfo>
 #include <QStyleHints>
 #include <QTimer>
 #include <QWindow>
@@ -587,6 +591,66 @@ void AppController::setResizeAspectLock(QObject* windowObject, bool enabled, dou
                                 extraWidth, extraHeight);
 }
 
+QVariantMap AppController::standardLocations() const {
+    QVariantMap out;
+    const auto add = [&out](const QString& key, QStandardPaths::StandardLocation loc) {
+        const QStringList dirs = QStandardPaths::standardLocations(loc);
+        if (!dirs.isEmpty() && QDir(dirs.first()).exists())
+            out.insert(key, dirs.first());
+    };
+    add(QStringLiteral("home"), QStandardPaths::HomeLocation);
+    add(QStringLiteral("desktop"), QStandardPaths::DesktopLocation);
+    add(QStringLiteral("downloads"), QStandardPaths::DownloadLocation);
+    add(QStringLiteral("videos"), QStandardPaths::MoviesLocation);
+    add(QStringLiteral("music"), QStandardPaths::MusicLocation);
+    add(QStringLiteral("pictures"), QStandardPaths::PicturesLocation);
+    return out;
+}
+
+QStringList AppController::localRoots() const {
+    QStringList roots;
+    const auto infos = QStorageInfo::mountedVolumes();
+    for (const QStorageInfo& info : infos) {
+        if (!info.isValid() || !info.isReady())
+            continue;
+        const QString root = info.rootPath();
+        if (root.isEmpty() || roots.contains(root))
+            continue;
+        roots.append(root);
+    }
+    std::sort(roots.begin(), roots.end());
+    return roots;
+}
+
+bool AppController::pathIsDir(const QString& path) const {
+    return !path.isEmpty() && QFileInfo(path).isDir();
+}
+
+bool AppController::pathExists(const QString& path) const {
+    return !path.isEmpty() && QFileInfo::exists(path);
+}
+
+QString AppController::parentPath(const QString& path) const {
+    QDir dir(path);
+    if (!dir.exists())
+        dir = QDir(QFileInfo(path).absolutePath());
+    if (dir.cdUp())
+        return dir.absolutePath();
+    return dir.absolutePath();
+}
+
+QString AppController::normalizeSharePath(const QString& path) const {
+    // Windows 的 SMB 由系统重定向器处理：\\host\share 直接可读，
+    // 因此把 URL 形式的 smb://host/share 转成 UNC。
+    return cpap::normalizeNetworkPath(path);
+}
+
+QUrl AppController::pathToUrl(const QString& path) const {
+    if (path.isEmpty())
+        return {};
+    return QUrl::fromLocalFile(QDir::fromNativeSeparators(path));
+}
+
 bool AppController::triggerActionByName(const QString& action, QPointF scenePos) {
     pointerPos_ = scenePos;
     emit pointerPosChanged();
@@ -636,10 +700,14 @@ void AppController::back() {
     }
     if (router_ && router_->contexts().contains(ContextId::TextInput)) {
         router_->contexts().pop(ContextId::TextInput);
+        return;
     }
     if (fullscreen_) {
         exitFullscreen();
+        return;
     }
+    // 其余情况交给 UI：单窗口里「返回」= 从设置/文件视图回到播放器
+    emit backRequested();
 }
 
 void AppController::handleAction(ActionId action) {

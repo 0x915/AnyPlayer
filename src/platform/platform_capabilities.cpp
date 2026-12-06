@@ -162,6 +162,20 @@ void setWindowResizeAspect(QWindow* window, bool enabled, double aspect, int ext
 }
 
 
+QString normalizeNetworkPath(const QString& path) {
+#if defined(Q_OS_WIN)
+    // smb://host/share/dir → \\host\share\dir
+    if (!path.startsWith(QStringLiteral("smb://"), Qt::CaseInsensitive))
+        return path;
+    QString rest = path.mid(6);
+    while (rest.endsWith(QLatin1Char('/')))
+        rest.chop(1);
+    rest.replace(QLatin1Char('/'), QLatin1Char('\\'));
+    return QStringLiteral("\\\\") + rest;
+#else
+    return path;
+#endif
+}
 bool supportsNativeHdrWindow() {
 #if defined(Q_OS_WIN)
     return true;

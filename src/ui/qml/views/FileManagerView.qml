@@ -1,0 +1,460 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Qt.labs.folderlistmodel
+import "../theme/MpcTheme.js" as Mpc
+import "../components"
+
+// 文件管理器（主窗口内的「文件」标签页，不再是独立窗口）。
+//
+// 三种入口：
+//   · 常用位置 / 磁盘根：本地浏览（FolderListModel）
+//   · 手动输入路径：本地目录，或 Windows 的 UNC（\\server\share，SMB1/2/3 由系统处理）
+//   · 网络位置：保存的共享；smb:// 在 Windows 上自动转 UNC，其它协议需要后续后端
+Item {
+    id: view
+
+    /// 当前目录（文件系统本地路径）
+    property string currentPath: ""
+    /// 双击/回车选中媒体文件时抛出，由 Main 决定怎么播
+    signal fileActivated(string path)
+
+    property int sharesRevision: 0
+    readonly property var places: app.standardLocations()
+    readonly property var shareList: {
+        sharesRevision
+        try {
+            const list = JSON.parse(app.settings.get("files/shares", "[]"))
+            return Array.isArray(list) ? list : []
+        } catch (e) {
+            return []
+        }
+    }
+
+    function saveShares(list) {
+        app.settings.set("files/shares", JSON.stringify(list))
+        sharesRevision++
+    }
+
+    function navigate(path) {
+        if (!path || path.length === 0)
+            return
+        const wanted = app.normalizeSharePath(path)
+        if (!app.pathIsDir(wanted)) {
+            if (app.pathExists(wanted))
+                view.fileActivated(wanted)   // 选的是文件：直接播放
+            else
+                app.showToast(qsTr("无法访问：") + wanted)
+            return
+        }
+        view.currentPath = wanted
+    }
+
+    function goUp() {
+        if (view.currentPath.length > 0)
+            navigate(app.parentPath(view.currentPath))
+    }
+
+    function openShare(share) {
+        if (!share || !share.path)
+            return
+        const target = app.normalizeSharePath(share.path)
+        if (target === share.path && /^[a-z][a-z0-9+.-]*:\/\//i.test(share.path)) {
+            app.showToast(qsTr("该协议需要网络后端支持（见 doc/20）"))
+            return
+        }
+        navigate(target)
+    }
+
+    Component.onCompleted: {
+        if (places.home)
+            view.currentPath = places.home
+        else if (app.localRoots().length > 0)
+            view.currentPath = app.localRoots()[0]
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // ---------- 路径栏 ----------
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 40
+            color: Mpc.face
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 6
+
+                MpcButton {
+                    text: qsTr("上级")
+                    enabled: view.currentPath.length > 0
+                    onClicked: view.goUp()
+                }
+                MpcButton {
+                    text: qsTr("主目录")
+                    enabled: view.places.home !== undefined
+                    onClicked: view.navigate(view.places.home)
+                }
+
+                MpcTextField {
+                    id: pathField
+                    Layout.fillWidth: true
+                    text: view.currentPath
+                    placeholderText: qsTr("输入路径，或 \\\\服务器\\共享")
+                    onAccepted: view.navigate(text)
+                    Connections {
+                        target: view
+                        function onCurrentPathChanged() {
+                            if (!pathField.activeFocus)
+                                pathField.text = view.currentPath
+                        }
+                    }
+                }
+
+                MpcButton {
+                    text: qsTr("转到")
+                    onClicked: view.navigate(pathField.text)
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+            // ---------- 左侧：位置 ----------
+            Rectangle {
+                Layout.preferredWidth: 220
+                Layout.fillHeight: true
+                color: Mpc.panel
+
+                Flickable {
+                    anchors.fill: parent
+                    anchors.margins: 6
+                    contentHeight: placeColumn.height
+                    clip: true
+
+                    Column {
+                        id: placeColumn
+                        width: parent.width
+                        spacing: 2
+
+                        Text {
+                            text: qsTr("常用位置")
+                            color: Mpc.textDim
+                            font.pixelSize: Mpc.fontSmallPx
+                            leftPadding: 6
+                            topPadding: 4
+                        }
+
+                        Repeater {
+                            model: [
+                                { key: "home", label: qsTr("主目录") },
+                                { key: "desktop", label: qsTr("桌面") },
+                                { key: "downloads", label: qsTr("下载") },
+                                { key: "videos", label: qsTr("视频") },
+                                { key: "music", label: qsTr("音乐") },
+                                { key: "pictures", label: qsTr("图片") }
+                            ]
+                            delegate: Rectangle {
+                                required property var modelData
+                                readonly property string target:
+                                    view.places[modelData.key] !== undefined
+                                    ? view.places[modelData.key] : ""
+                                width: placeColumn.width
+                                height: 26
+                                radius: 3
+                                color: placeHover.containsMouse ? Mpc.faceHover : "transparent"
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.label
+                                    color: Mpc.text
+                                    font.pixelSize: Mpc.fontPx
+                                }
+                                MouseArea {
+                                    id: placeHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: view.navigate(target)
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: qsTr("磁盘")
+                            color: Mpc.textDim
+                            font.pixelSize: Mpc.fontSmallPx
+                            leftPadding: 6
+                            topPadding: 8
+                        }
+
+                        Repeater {
+                            model: app.localRoots()
+                            delegate: Rectangle {
+                                required property string modelData
+                                width: placeColumn.width
+                                height: 26
+                                radius: 3
+                                color: rootHover.containsMouse ? Mpc.faceHover : "transparent"
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: parent.width - 16
+                                    text: modelData
+                                    color: Mpc.text
+                                    font.pixelSize: Mpc.fontPx
+                                    elide: Text.ElideMiddle
+                                }
+                                MouseArea {
+                                    id: rootHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: view.navigate(modelData)
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: qsTr("网络位置")
+                            color: Mpc.textDim
+                            font.pixelSize: Mpc.fontSmallPx
+                            leftPadding: 6
+                            topPadding: 8
+                        }
+
+                        Repeater {
+                            model: view.shareList
+                            delegate: Rectangle {
+                                required property var modelData
+                                required property int index
+                                width: placeColumn.width
+                                height: 26
+                                radius: 3
+                                color: shareHover.containsMouse ? Mpc.faceHover : "transparent"
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.leftMargin: 8
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: 8
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: modelData.name || modelData.path
+                                    color: Mpc.text
+                                    font.pixelSize: Mpc.fontPx
+                                    elide: Text.ElideRight
+                                }
+                                MouseArea {
+                                    id: shareHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: function (mouse) {
+                                        if (mouse.button === Qt.RightButton) {
+                                            const list = view.shareList.slice()
+                                            list.splice(index, 1)
+                                            view.saveShares(list)
+                                        } else {
+                                            view.openShare(modelData)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            width: placeColumn.width
+                            height: 26
+                            radius: 3
+                            color: addHover.containsMouse ? Mpc.faceHover : "transparent"
+                            Text {
+                                anchors.left: parent.left
+                                anchors.leftMargin: 8
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: qsTr("+ 添加网络位置…")
+                                color: Mpc.accent
+                                font.pixelSize: Mpc.fontPx
+                            }
+                            MouseArea {
+                                id: addHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                onClicked: shareDialog.open()
+                            }
+                        }
+
+                        Text {
+                            width: parent.width
+                            wrapMode: Text.WordWrap
+                            topPadding: 8
+                            leftPadding: 6
+                            rightPadding: 6
+                            text: qsTr("Windows 可直接填 \\\\服务器\\共享（SMB1/2/3 走系统，凭据用系统登录）；smb:// 会自动转成 UNC。SFTP / FTP 需要后续网络后端（doc/20）。")
+                            color: Mpc.textDisabled
+                            font.pixelSize: Mpc.fontSmallPx
+                        }
+                    }
+                }
+            }
+
+            // ---------- 右侧：目录内容 ----------
+            ListView {
+                id: fileList
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                ScrollBar.vertical: ScrollBar {}
+
+                model: FolderListModel {
+                    folder: view.currentPath.length > 0 ? app.pathToUrl(view.currentPath) : ""
+                    showDirsFirst: true
+                    showHidden: false
+                    showDotAndDotDot: false
+                    nameFilters: ["*"]
+                }
+
+                delegate: Rectangle {
+                    required property string fileName
+                    required property string filePath
+                    required property bool fileIsDir
+                    // Windows 上以「.」开头的名字不算系统隐藏属性，这里额外过滤掉
+                    readonly property bool dotHidden: fileName.startsWith(".")
+                    width: fileList.width
+                    height: dotHidden ? 0 : 26
+                    visible: !dotHidden
+                    color: entryHover.containsMouse ? Mpc.faceHover
+                                                    : (index % 2 === 0 ? "transparent" : "#0DFFFFFF")
+
+                    Row {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+
+                        Text {
+                            width: 16
+                            text: fileIsDir ? "▣" : "▸"
+                            color: fileIsDir ? Mpc.accent : Mpc.textDim
+                            font.pixelSize: 12
+                        }
+                        Text {
+                            text: fileName
+                            color: Mpc.text
+                            font.pixelSize: Mpc.fontPx
+                            elide: Text.ElideRight
+                            width: fileList.width - 120
+                        }
+                    }
+
+                    MouseArea {
+                        id: entryHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        // 目录：单击进入；文件：单击即播放（触屏友好，桌面上也符合「选中即预览」直觉）
+                        onClicked: {
+                            if (fileIsDir)
+                                view.navigate(filePath)
+                            else
+                                view.fileActivated(filePath)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 添加网络位置：窗口内的 Popup（不创建子窗口）
+    Popup {
+        id: shareDialog
+        anchors.centerIn: parent
+        width: 460
+        height: 200
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+
+        background: Rectangle {
+            color: Mpc.face
+            border.width: 1
+            border.color: Mpc.border
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 14
+            spacing: 10
+
+            Text {
+                text: qsTr("添加网络位置")
+                color: Mpc.text
+                font.pixelSize: Mpc.fontPx + 1
+                font.bold: true
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    text: qsTr("名称")
+                    color: Mpc.textDim
+                    font.pixelSize: Mpc.fontPx
+                    width: 36
+                }
+                MpcTextField {
+                    id: shareName
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("例如：家里的 NAS")
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    text: qsTr("路径")
+                    color: Mpc.textDim
+                    font.pixelSize: Mpc.fontPx
+                    width: 36
+                }
+                MpcTextField {
+                    id: sharePath
+                    Layout.fillWidth: true
+                    placeholderText: "\\\\server\\share   或   smb://server/share"
+                }
+            }
+
+            Item { Layout.fillHeight: true }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: 8
+                MpcButton {
+                    text: qsTr("取消")
+                    onClicked: shareDialog.close()
+                }
+                MpcButton {
+                    text: qsTr("添加")
+                    enabled: sharePath.text.length > 0
+                    onClicked: {
+                        const list = view.shareList.slice()
+                        list.push({
+                            name: shareName.text.length > 0 ? shareName.text : sharePath.text,
+                            path: sharePath.text
+                        })
+                        view.saveShares(list)
+                        shareName.text = ""
+                        sharePath.text = ""
+                        shareDialog.close()
+                    }
+                }
+            }
+        }
+    }
+}

@@ -24,6 +24,11 @@ void applyNativeWindowFrame(QWindow* window);
 void setWindowResizeAspect(QWindow* window, bool enabled, double aspect, int extraWidth,
                            int extraHeight);
 
+/// 把网络共享 URL 规范成当前平台可用的路径。
+/// Windows：smb://host/share/x → \\host\share\x（SMB 由系统重定向器处理，SMB1/2/3 都可用）；
+/// 其他平台原样返回（由后续网络后端处理）。
+QString normalizeNetworkPath(const QString& path);
+
 /// 是否支持原生 HDR 视频窗口（Windows D3D11 + --wid）。
 bool supportsNativeHdrWindow();
 

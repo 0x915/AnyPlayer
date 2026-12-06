@@ -344,6 +344,7 @@ qt_add_resources(cpap_app "qml"
         ui/qml/components/options/OptSlider.qml
         ui/qml/dialogs/OptionsPanel.qml
         ui/qml/dialogs/OptionsDialog.qml
+        ui/qml/views/FileManagerView.qml
 )
 
 qt_add_resources(cpap_app "icons"

@@ -9,7 +9,7 @@ Menu {
     implicitWidth: 240
     padding: 4
     font.pixelSize: Mpc.fontPx
-    popupType: (app.windowChromeAvailable && !app.embeddedUi) ? Popup.Window : Popup.Item
+    popupType: Popup.Item
 
     background: Rectangle {
         implicitWidth: 240

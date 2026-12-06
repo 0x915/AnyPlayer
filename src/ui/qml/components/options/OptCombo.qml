@@ -95,7 +95,7 @@ ComboBox {
         }
     }
 
-    popup.popupType: (app.windowChromeAvailable && !app.embeddedUi) ? Popup.Window : Popup.Item
+    popup.popupType: Popup.Item
     popup.background: Rectangle {
         implicitWidth: root.width
         color: Mpc.menuBg
