@@ -513,6 +513,8 @@ void HttpInputServer::handleRequest(QTcpSocket* socket, const HttpRequest& reque
         reply = handleHeartbeat(body, &status);
     } else if (method == "POST" && path == QLatin1String("/v1/action")) {
         reply = handleAction(body, &status);
+    } else if (method == "POST" && path == QLatin1String("/v1/scale")) {
+        reply = handleScale(body, &status);
     } else if (method == "POST" && path == QLatin1String("/v1/open")) {
         reply = handleOpen(body, &status);
     } else if (method == "POST" && path.startsWith(QLatin1String("/v1/actions/"))) {
@@ -685,6 +687,8 @@ QJsonObject HttpInputServer::handleState() const {
         ui.insert(QStringLiteral("contextMenuOpen"), controller_->contextMenuOpen());
         ui.insert(QStringLiteral("dialogOpen"), controller_->dialogOpen());
         ui.insert(QStringLiteral("sidePanelVisible"), controller_->sidePanelVisible());
+        ui.insert(QStringLiteral("leftPanelVisible"), controller_->leftPanelVisible());
+        ui.insert(QStringLiteral("uiScaleOverride"), controller_->uiScaleOverride());
         ui.insert(QStringLiteral("uiMode"), controller_->uiMode());
         ui.insert(QStringLiteral("embeddedUi"), controller_->embeddedUi());
         ui.insert(QStringLiteral("remoteControlled"), controller_->remoteControlled());
@@ -762,6 +766,27 @@ QJsonObject HttpInputServer::handleOpen(const QJsonObject& body, int* status) co
 
     reply.insert(QStringLiteral("ok"), true);
     reply.insert(QStringLiteral("url"), url.toString());
+    return reply;
+}
+
+QJsonObject HttpInputServer::handleScale(const QJsonObject& body, int* status) const {
+    autoLockForInput(body);
+    if (!controller_) {
+        *status = 503;
+        QJsonObject reply;
+        reply.insert(QStringLiteral("ok"), false);
+        reply.insert(QStringLiteral("error"),
+                     errorObject(QStringLiteral("no_controller"),
+                                 QStringLiteral("控制器未就绪")));
+        return reply;
+    }
+    const double scale = body.value(QStringLiteral("scale")).toDouble(0.0);
+    controller_->setUiScaleOverride(scale);
+
+    QJsonObject reply = resultJson();
+    reply.insert(QStringLiteral("ok"), true);
+    reply.insert(QStringLiteral("uiScaleOverride"), controller_->uiScaleOverride());
+    *status = 200;
     return reply;
 }
 

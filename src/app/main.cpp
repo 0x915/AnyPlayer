@@ -59,6 +59,26 @@ int main(int argc, char** argv) {
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
         Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
+    // 调试/验证用：--ui-scale=1.75 覆盖系统缩放（在 QGuiApplication 构造前设 QT_SCALE_FACTOR，
+    // 整个界面按该倍率渲染，devicePixelRatio 也随之改变）。
+    // 也可以在运行时用 POST /v1/scale 修改“生效的缩放值”来验证尺寸持久化换算。
+    for (int i = 1; i < argc; ++i) {
+        QString arg = QString::fromLocal8Bit(argv[i]);
+        QString value;
+        if (arg == QLatin1String("--ui-scale") && i + 1 < argc)
+            value = QString::fromLocal8Bit(argv[++i]);
+        else if (arg.startsWith(QLatin1String("--ui-scale=")))
+            value = arg.mid(11);
+        if (value.isEmpty())
+            continue;
+        bool ok = false;
+        const double scale = value.toDouble(&ok);
+        if (ok && scale > 0.1 && scale < 8.0) {
+            qputenv("QT_SCALE_FACTOR", value.toLatin1());
+            qInfo("[cpap] UI 缩放覆盖为 %s（QT_SCALE_FACTOR）", qPrintable(value));
+        }
+    }
+
     QGuiApplication app(argc, argv);
 
     bool remoteInputEnabled = false;

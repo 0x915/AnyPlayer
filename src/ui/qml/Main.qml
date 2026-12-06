@@ -88,7 +88,11 @@ ApplicationWindow {
     // 所有「尺寸」都以 **100% 缩放时的像素（= 物理像素）** 存盘：存 = 逻辑值 × DPR，
     // 取 = 存值 ÷ 当前 DPR。这样改系统缩放后，窗口/侧板栏占屏幕的比例保持不变
     // （缩放从 100% 提到 150%，逻辑尺寸会相应变小，而物理尺寸不变）。
+    // 生效值 = app.uiScaleOverride（调试用，可用 POST /v1/scale 在运行时改）> 系统 DPR。
     readonly property real uiScale: {
+        const override = app.uiScaleOverride
+        if (override > 0)
+            return override
         const dpr = window.screen ? window.screen.devicePixelRatio : 0
         return dpr > 0 ? dpr : 1
     }
@@ -152,8 +156,8 @@ ApplicationWindow {
     /// 悬浮模式的宽度：不超过期望宽度，且始终给画面留出 160
     readonly property int sidecarOverlayWidth:
         Math.max(160, Math.min(window.dockWidth, window.width - 160))
-    /// 悬浮模式的上边界：让开自绘标题栏，窗口按钮不被遮住
-    readonly property int sidecarOverlayTop:
+    /// 侧板栏上边界：标题栏归主窗体所有、横跨整窗，两侧板栏都在它下面
+    readonly property int sidecarTop:
         (app.windowChromeAvailable && !app.fullscreen) ? window.chromeTop : 0
 
     /// 当前窗口宽度里有多少是「为侧板栏额外撑出来」的
@@ -475,45 +479,13 @@ ApplicationWindow {
     // 三段式：左侧板栏（预留） | 播放器内容（标题栏 + 视图） | 右侧板栏
     // 中间这一列才是"播放窗口组件"，两个侧板栏是主窗体的一部分（Android 尤其重要：
     // 没有系统窗口，只有一个屏幕区域，所有内容必须在同一个窗口里排布）。
-    RowLayout {
-        id: shellRow
+    // ---------- 主窗体结构 ----------
+    // 标题栏与窗口边框归主窗体所有，横跨整窗；三段式内容区在它下面。
+    // 播放窗口组件退化为「视频输出 + 底部控制条」，不再自带标题栏。
+    ColumnLayout {
+        id: rootColumn
         anchors.fill: parent
         spacing: 0
-
-        // 左侧板栏（预留）：宽度为 0 时完全不占位、不绘制。
-        // 打开时从画面里让出宽度（窗口尺寸不变），中缝在它的右边缘。
-        SidePanel {
-            id: leftDock
-            Layout.preferredWidth: window.leftDockSpan
-            Layout.fillHeight: true
-            visible: window.leftDockVisible
-            title: qsTr("预留")
-            seamResizable: window.leftDockVisible
-            seamOnRight: true
-            seamMinWidth: 160
-            seamMaxWidth: 480
-            onCloseRequested: app.leftPanelVisible = false
-
-            onSeamWidthChanged: function (w) { window.leftDockWidth = w }
-            onSeamWidthCommitted: function (w) { window.savePanelWidth("ui/leftPanelWidth", w) }
-
-            Text {
-                anchors.centerIn: parent
-                width: parent.width - 24
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                text: qsTr("左侧板栏预留\n（媒体库 / 文件夹树）")
-                color: Mpc.textDim
-                font.pixelSize: Mpc.fontSmallPx
-            }
-        }
-
-        ColumnLayout {
-            id: playerColumn
-            Layout.fillHeight: true
-            Layout.preferredWidth: window.playerContentWidth
-            Layout.fillWidth: window.sidecarWidth === 0
-            spacing: 0
 
         // 自绘标题栏（无系统窗口外壳）
         Rectangle {
@@ -649,6 +621,48 @@ ApplicationWindow {
                 capturesPointer: false
             }
         }
+
+        // 内容区：左侧板栏 | 播放组件（视频 + 控制条） | 右侧板栏
+        RowLayout {
+            id: shellRow
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+
+        // 左侧板栏（预留）：宽度为 0 时完全不占位、不绘制。
+        // 打开时从画面里让出宽度（窗口尺寸不变），中缝在它的右边缘。
+        SidePanel {
+            id: leftDock
+            Layout.preferredWidth: window.leftDockSpan
+            Layout.fillHeight: true
+            visible: window.leftDockVisible
+            title: qsTr("预留")
+            seamResizable: window.leftDockVisible
+            seamOnRight: true
+            seamMinWidth: 160
+            seamMaxWidth: 480
+            onCloseRequested: app.leftPanelVisible = false
+
+            onSeamWidthChanged: function (w) { window.leftDockWidth = w }
+            onSeamWidthCommitted: function (w) { window.savePanelWidth("ui/leftPanelWidth", w) }
+
+            Text {
+                anchors.centerIn: parent
+                width: parent.width - 24
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: qsTr("左侧板栏预留\n（媒体库 / 文件夹树）")
+                color: Mpc.textDim
+                font.pixelSize: Mpc.fontSmallPx
+            }
+        }
+
+        ColumnLayout {
+            id: playerColumn
+            Layout.fillHeight: true
+            Layout.preferredWidth: window.playerContentWidth
+            Layout.fillWidth: window.sidecarWidth === 0
+            spacing: 0
 
         RowLayout {
             id: playerArea
@@ -818,7 +832,7 @@ ApplicationWindow {
                 }
             }
         }
-        }
+        }   // playerColumn（视频输出 + 底部控制条；标题栏已归主窗体）
 
         // 侧板栏占位：分屏模式占据内容区右侧宽度（动态窗口下由窗口外扩补偿）；
         // 悬浮模式为 0，面板浮在画面上、不挤压画面。
@@ -827,6 +841,7 @@ ApplicationWindow {
             Layout.fillHeight: true
         }
     }   // shellRow
+    }   // rootColumn
 
     // ---------- 侧板栏（单实例） ----------
     // 分屏：贴在播放器内容区右侧。动态窗口下这块宽度由窗口外扩补偿，画面尺寸与位置不变；
@@ -836,11 +851,10 @@ ApplicationWindow {
         id: sidePanel
         x: window.sidecarWidth > 0 ? (window.width - window.sidecarWidth)
                                     : (window.width - window.sidecarOverlayWidth)
-        // 悬浮时从标题栏下方开始，保证标题栏（含窗口按钮、视图标签）始终可用
-        y: window.sidePanelOverlay ? window.sidecarOverlayTop : 0
+        // 标题栏由主窗体持有，面板从标题栏下方开始
+        y: window.sidecarTop
         width: window.sidecarWidth > 0 ? window.sidecarWidth : window.sidecarOverlayWidth
-        height: window.sidePanelOverlay ? (window.height - window.sidecarOverlayTop)
-                                        : window.height
+        height: window.height - window.sidecarTop
         visible: window.sidecarVisible
         z: window.sidePanelOverlay ? 900 : 5
         title: window.dockTabIndex === 0 ? qsTr("播放列表")

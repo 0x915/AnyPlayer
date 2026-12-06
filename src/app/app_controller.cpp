@@ -156,6 +156,13 @@ void AppController::setLeftPanelVisible(bool visible) {
     emit leftPanelVisibleChanged();
 }
 
+void AppController::setUiScaleOverride(double scale) {
+    const double value = (scale > 0.1 && scale < 8.0) ? scale : 0.0;
+    if (qFuzzyCompare(1.0 + uiScaleOverride_, 1.0 + value)) return;
+    uiScaleOverride_ = value;
+    emit uiScaleOverrideChanged();
+}
+
 bool AppController::nativeVideo() const {
     // 原生管线把画面渲染进 Qt 场景纹理，没有平台原生视频窗口。
     return false;

@@ -61,6 +61,8 @@ private:
     QJsonObject handleState() const;
     void autoLockForInput(const QJsonObject& body) const;
     QJsonObject handleAction(const QJsonObject& body, int* status) const;
+    /// POST /v1/scale {"scale": 1.75}：模拟「UI 缩放值」变化（0 = 跟随系统 DPR）。
+    QJsonObject handleScale(const QJsonObject& body, int* status) const;
     /// 直接打开媒体（等价于界面里"打开文件"选中之后的那一步）。
     QJsonObject handleOpen(const QJsonObject& body, int* status) const;
     QJsonObject handleKey(const QJsonObject& body, int* status) const;

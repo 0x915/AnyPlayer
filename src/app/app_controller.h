@@ -36,6 +36,9 @@ class AppController : public QObject {
     Q_PROPERTY(bool reduceMotion READ reduceMotion CONSTANT)
     Q_PROPERTY(bool sidePanelVisible READ sidePanelVisible WRITE setSidePanelVisible NOTIFY sidePanelVisibleChanged)
     Q_PROPERTY(bool leftPanelVisible READ leftPanelVisible WRITE setLeftPanelVisible NOTIFY leftPanelVisibleChanged)
+    /// 调试用：覆盖「生效的 UI 缩放值」（0 = 跟随系统 DPR）。用于验证尺寸持久化与缩放相关设计。
+    Q_PROPERTY(double uiScaleOverride READ uiScaleOverride WRITE setUiScaleOverride
+               NOTIFY uiScaleOverrideChanged)
     Q_PROPERTY(int autohideMs READ autohideMs WRITE setAutohideMs NOTIFY autohideMsChanged)
     Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
     /// 远程控制锁生效时，窗口标题显示“远程控制中”。
@@ -74,6 +77,8 @@ public:
     void setSidePanelVisible(bool visible);
     bool leftPanelVisible() const;
     void setLeftPanelVisible(bool visible);
+    double uiScaleOverride() const { return uiScaleOverride_; }
+    void setUiScaleOverride(double scale);
     int autohideMs() const;
     void setAutohideMs(int ms);
     QPointF pointerPos() const { return pointerPos_; }
@@ -193,6 +198,7 @@ signals:
     void pointerPosChanged();
     void sidePanelVisibleChanged();
     void leftPanelVisibleChanged();
+    void uiScaleOverrideChanged();
     void uiModeChanged();
     void remoteControlledChanged();
 
@@ -215,6 +221,8 @@ private:
     bool lastMuted_ = false;
     QPointF pointerPos_;
     bool remoteControlled_ = false;
+    /// 0 = 跟随系统 DPR；>0 时覆盖（调试/验证用）
+    double uiScaleOverride_ = 0.0;
     QHash<QObject*, QObject*> cursorModels_;
     QString screen_ = QStringLiteral("home");
     bool fullscreen_ = false;
