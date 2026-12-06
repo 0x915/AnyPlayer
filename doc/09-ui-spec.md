@@ -54,9 +54,9 @@
 | 双击标题 | 最大化 / 还原 |
 | 边缘缩放 | 四边 + 四角手柄（边条 6dp、角块 12dp，互不重叠），`DragHandler` + `scenePosition` 自算几何；悬停 `HoverHandler` 显示缩放光标；窗口最外 6dp 不由输入路由消费 |
 | 最大化 | 按当前屏幕**工作区**（排除任务栏），不使用 `showMaximized` |
-| 窗口边框 | 客户区最外圈叠 **2 个物理像素**的实线（`UiMetrics::strokes(2)`，随缩放变粗）；平台层 `applyNativeWindowFrame()` 只设 DWM 深色边框，圆角由 `setWindowRounding()` 单独控制 |
-| 窗口圆角 | `ui/windowCorners` = `round`（默认）/ `square`，可在设置里切换。圆角交给 **DWM 合成器裁剪**：圆角外侧是真正的透明（能透出桌面），不是用背景色填出来的；QML 边框同步用 8 逻辑像素半径（与 DWM 的 DPI 缩放一致） |
-| 侧板栏分割线 | 面板与画面之间 2 个物理像素（`strokes(2)`），比普通描边更明显 |
+| 窗口边框 | 客户区最外圈叠 **2 个物理像素**的实线（`app.ui.stroke(2)`，随缩放变粗）；平台层 `applyNativeWindowFrame()` 只设 DWM 深色边框，形状由 `applyWindowShape()` 决定 |
+| 窗口圆角 | 全 UI **统一一个半径**（`app.ui.radius`，默认 8dp，设置里可调）。主窗体用窗口区域（`QRegion`）裁出圆角：圆角外侧是**真正被系统裁掉**的透明区域（能透出桌面），不是背景色填充；`app.ui.rounded` 关闭时半径为 0，主窗体与所有组件一起变直角 |
+| 侧板栏分割线 | 面板与画面之间 2 个物理像素（`app.ui.stroke(2)`），比普通描边更明显 |
 
 - 全屏时标题栏隐藏；
 - 最大化后禁用缩放手柄。
@@ -105,9 +105,9 @@
   **尺寸一律以「100% 缩放时的像素（= 物理像素）」存盘**：存 = 逻辑值 × 生效缩放，
   取 = 存值 ÷ 生效缩放，因此改系统缩放后窗口与侧板栏占屏幕的比例不变
   （100% → 150% 时逻辑尺寸相应变小，物理尺寸不变）。
-  这套换算封装在 `UiMetrics`（`app.metrics`）里，**对外不暴露存盘的原始值**：
-  QML 只调 `length()` / `setLength()` 拿逻辑像素，线条用 `strokes(物理像素@100%)`。
-  老配置（`ui/sizeUnit` 缺失）在首次启动时由 `migrateLegacyLengths()` 按当前 DPR 换算一次。
+  这套换算封装在模板化的 UI 数值属性里（`app.ui.*`，见 §1.5），**对外不暴露存盘的原始值**：
+  QML 只跟逻辑像素打交道，线条用 `app.ui.stroke(物理像素@100%)`。
+  老配置（`ui/sizeUnit` 缺失）在首次启动时一次性换算并迁移到新键。
 
 ### 窗口尺寸模式（显式定义）
 
@@ -167,10 +167,12 @@
 | `UiValue<T>`（别名 `IntScale`/`FloatScale`/`Vec2Scale`/`Vec3Scale`…） | QML 可见包装（`value` + `valueChanged` + `present`） |
 
 - 绑定关系：`PersistenceManager` 一个实例绑定一个配置文件（`settings.ini`），属性都挂在它上面；
-  关闭缩放 = 构造时传空 `ScaleFactorPtr`，读写都走原值。
+  关闭缩放 = 构造时传空 `ScaleFactorPtr`，读写都走原值（圆角半径、圆角开关就这样用）。
 - **即改即写**：任何 `value` 赋值立刻 `QSettings::sync()` 落盘，不等退出（窗口拖动结束、
   侧板栏中缝松手、面板开关都会立即写一次）。
-- 当前属性：`sidePanelWidth` / `leftPanelWidth`（int）、`windowPosition`（Vec2）、`windowSize`（Vec2）。
+- 当前属性：`sidePanelWidth` / `leftPanelWidth`（int）、`windowPosition`（Vec2）、`windowSize`（Vec2）、
+  `cornerRadius`（int，不缩放）与 `rounded`（bool）；`app.ui.radius` 是「全 UI 统一圆角」的取值
+  （直角模式返回 0，所有 `radius:` 都用它）。
 - 老配置（注册表、分散的 `ui/windowX/Y/Width/Height`）首次启动时自动迁移到 ini 与 Vec2 属性。
 
 ### 1.6 多语言
@@ -483,7 +485,7 @@ fontPx       = 12
 toolSize     = 34
 ```
 
-- 圆角 4–8dp；无重阴影；
+- 圆角统一取 `app.ui.radius`（0–24dp 可调，默认 8dp；直角模式下为 0）；无重阴影；
 - 图标采用单色 SVG，行高 26dp；
 - 选中态蓝底白字，焦点框 1px accent。
 

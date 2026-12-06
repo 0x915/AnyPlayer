@@ -15,7 +15,7 @@ TextField {
 
     background: Rectangle {
         color: "#161616"
-        radius: 4
+        radius: app.ui.radius
         border.width: 1
         border.color: root.activeFocus ? Mpc.accent : "#3A3A3A"
     }

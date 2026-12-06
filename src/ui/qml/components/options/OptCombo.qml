@@ -49,7 +49,7 @@ ComboBox {
 
     background: Rectangle {
         color: "#1A1A1A"
-        radius: 4
+        radius: app.ui.radius
         border.width: 1
         border.color: root.activeFocus ? Mpc.accent : Mpc.border
     }
@@ -99,7 +99,7 @@ ComboBox {
     popup.background: Rectangle {
         implicitWidth: root.width
         color: Mpc.menuBg
-        radius: 4
+        radius: app.ui.radius
         border.width: 1
         border.color: Mpc.border
     }

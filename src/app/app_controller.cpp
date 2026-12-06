@@ -177,9 +177,9 @@ double AppController::uiScaleOverride() const {
     return ui_ ? ui_->scaleOverride() : 0.0;
 }
 
-void AppController::applyWindowCorners(QObject* windowObject, bool rounded) {
-    // 平台差异留在 src/platform：Windows 用 DWM 圆角，圆角外侧由合成器真正裁掉（不是不透明填充）。
-    cpap::setWindowRounding(qobject_cast<QWindow*>(windowObject), rounded);
+void AppController::applyWindowShape(QObject* windowObject, bool rounded, int radiusLogical) {
+    // 平台差异留在 src/platform：用窗口区域裁剪出圆角，外侧真正透明。
+    cpap::applyWindowShape(qobject_cast<QWindow*>(windowObject), rounded, radiusLogical);
 }
 
 bool AppController::nativeVideo() const {

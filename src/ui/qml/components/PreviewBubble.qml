@@ -24,7 +24,7 @@ Rectangle {
     width: thumbWidth
     height: Math.round(thumbHeight)
     // 直角矩形框（不用圆角，与 MPC-HC 的预览窗一致）
-    radius: 0
+    radius: app.ui.radius
     color: "#E6000000"
     clip: true
 
@@ -95,7 +95,7 @@ Rectangle {
     Rectangle {
         anchors.fill: parent
         color: "transparent"
-        radius: 0
+        radius: app.ui.radius
         border.width: 1
         border.color: "#B4B4B4"
         z: 100

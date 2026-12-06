@@ -33,7 +33,7 @@ Button {
     }
 
     background: Rectangle {
-        radius: 4
+        radius: app.ui.radius
         color: {
             if (!root.enabled) return "transparent"
             if (root.down) return Mpc.facePressed
@@ -49,7 +49,7 @@ Button {
         anchors.margins: 2
         visible: root.visualFocus && app.focusVisible
         color: "transparent"
-        radius: 3
+        radius: app.ui.radius
         border.width: 1
         border.color: Mpc.accent
     }

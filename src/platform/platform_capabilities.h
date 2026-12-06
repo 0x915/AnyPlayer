@@ -18,9 +18,10 @@ bool hasDesktopWindowChrome();
 /// 与系统对话框的边框一致；其他平台为空实现。
 void applyNativeWindowFrame(QWindow* window);
 
-/// 设置窗口圆角偏好：rounded=true 时由 DWM 把窗口裁成圆角（圆角外侧是真正的透明，
-/// 而不是不透明填充）；false 则方角。其他平台为空实现。
-void setWindowRounding(QWindow* window, bool rounded);
+/// 设置窗口形状：rounded=true 时用窗口区域（QRegion）把窗口裁成圆角，
+/// 圆角外侧是真正被系统裁掉的透明区域（不是不透明填充）；false 则方角。
+/// radiusLogical 是逻辑像素半径（全 UI 统一）。其他平台为空实现。
+void applyWindowShape(QWindow* window, bool rounded, int radiusLogical);
 
 /// 调整窗口大小时锁定画面宽高比（Windows：WM_SIZING 钩子；其他平台为空实现）。
 /// extraWidth / extraHeight 是客户区里「不属于画面」的尺寸

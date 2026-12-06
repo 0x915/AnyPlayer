@@ -28,6 +28,11 @@ class UiProperties : public QObject {
     Q_PROPERTY(cpap::ui::UiValueBase* leftPanelWidth READ leftPanelWidth CONSTANT)
     Q_PROPERTY(cpap::ui::UiValueBase* windowPosition READ windowPosition CONSTANT)
     Q_PROPERTY(cpap::ui::UiValueBase* windowSize READ windowSize CONSTANT)
+    Q_PROPERTY(cpap::ui::UiValueBase* cornerRadius READ cornerRadius CONSTANT)
+    /// 全 UI 统一的圆角半径（逻辑像素，不随缩放变化；圆角/直角切换时统一变 0）
+    Q_PROPERTY(int radius READ radius NOTIFY radiusChanged)
+    /// 主窗体是否圆角；为 false 时 radius 返回 0，所有用它的组件一并变直角
+    Q_PROPERTY(bool rounded READ rounded WRITE setRounded NOTIFY roundedChanged)
 
 public:
     explicit UiProperties(SettingsStore* store, QObject* parent = nullptr);
@@ -38,6 +43,12 @@ public:
     UiValueBase* leftPanelWidth() const { return leftPanelWidth_.get(); }
     UiValueBase* windowPosition() const { return windowPosition_.get(); }
     UiValueBase* windowSize() const { return windowSize_.get(); }
+    UiValueBase* cornerRadius() const { return cornerRadius_.get(); }
+
+    /// 全 UI 统一圆角：圆角模式返回设定半径，直角模式返回 0
+    int radius() const { return rounded_ ? cornerRadius_->typed() : 0; }
+    bool rounded() const { return rounded_; }
+    void setRounded(bool value);
 
     /// 线条宽度：physicalAt100 为 100% 缩放下的物理像素数，返回当前逻辑宽度
     Q_INVOKABLE qreal stroke(int physicalAt100) const;
@@ -55,6 +66,8 @@ public:
 
 signals:
     void scaleChanged();
+    void radiusChanged();
+    void roundedChanged();
 
 private:
     void refreshScale();
@@ -66,6 +79,10 @@ private:
     std::unique_ptr<UiValue<int>> leftPanelWidth_;
     std::unique_ptr<UiValue<QPoint>> windowPosition_;
     std::unique_ptr<UiValue<QSize>> windowSize_;
+    /// 圆角半径：不随缩放变化（8dp 就是 8dp），所以传空缩放指针
+    std::unique_ptr<UiValue<int>> cornerRadius_;
+    std::unique_ptr<UiValue<bool>> roundedSetting_;
+    bool rounded_ = true;
     QPointer<QWindow> window_;
     QMetaObject::Connection screenConnection_;
     qreal scaleOverride_ = 0.0;

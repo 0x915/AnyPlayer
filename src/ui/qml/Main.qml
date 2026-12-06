@@ -138,15 +138,18 @@ ApplicationWindow {
     readonly property int resizeMargin: 6
     /// 主窗体边框：2 个物理像素（按缩放取整，高 DPI 下跟着变粗）
     readonly property real windowBorderWidth: app.ui.stroke(2)
-    /// 窗口圆角：默认圆角，可切换直角。半径 8 逻辑像素与 DWM 的圆角一致
-    /// （DWM 按 DPI 缩放，我们这边同样按逻辑像素，两者始终吻合）。
-    readonly property bool windowRounded: {
-        settingsRevision
-        return app.settings.get("ui/windowCorners", "round") !== "square"
-    }
-    readonly property real windowRadius: windowRounded ? 8 : 0
+    /// 全 UI 统一圆角：直角模式下所有组件一起变直角（app.ui.radius 直接返回 0）
+    readonly property int windowRadius: app.ui.radius
+    readonly property bool windowRounded: app.ui.rounded
 
-    onWindowRoundedChanged: app.applyWindowCorners(window, window.windowRounded)
+    onWindowRadiusChanged: window.applyWindowShape()
+    onWindowRoundedChanged: window.applyWindowShape()
+
+    /// 按当前尺寸/半径把窗口裁成圆角（外侧真正透明）；全屏/最大化时为直角
+    function applyWindowShape() {
+        const rounded = window.windowRounded && !app.fullscreen && !window.maximized
+        app.applyWindowShape(window, rounded, rounded ? window.windowRadius : 0)
+    }
 
     // ---------- 窗口尺寸模式（显式定义） ----------
     // dynamic：App 有权主动改变主窗体尺寸（桌面窗口化、未最大化）——系统不会单方面固定它。
@@ -208,13 +211,20 @@ ApplicationWindow {
     Connections {
         target: app
         function onSidePanelVisibleChanged() { window.syncSidecarWindowWidth() }
-        function onFullscreenChanged() { window.syncSidecarWindowWidth() }
+        function onFullscreenChanged() {
+            // 全屏时窗口形状变直角
+            window.applyWindowShape()
+            window.syncSidecarWindowWidth()
+        }
     }
 
     // 面板呈现方式或窗口尺寸模式变化时，窗口宽度要跟着重算
     onSidePanelModeChanged: window.syncSidecarWindowWidth()
     onWindowSizeModeChanged: window.syncSidecarWindowWidth()
-    onMaximizedChanged: window.syncSidecarWindowWidth()
+    onMaximizedChanged: {
+        window.syncSidecarWindowWidth()
+        window.applyWindowShape()
+    }
 
     function toggleMaximize() {
         if (window.maximized) {
@@ -363,8 +373,16 @@ ApplicationWindow {
             window.lastSettledWindowSize = Qt.size(window.width, window.height)
         }
     }
-    onWidthChanged: aspectSettleTimer.restart()
-    onHeightChanged: aspectSettleTimer.restart()
+    onWidthChanged: {
+        aspectSettleTimer.restart()
+        if (window.windowRounded)
+            window.applyWindowShape()
+    }
+    onHeightChanged: {
+        aspectSettleTimer.restart()
+        if (window.windowRounded)
+            window.applyWindowShape()
+    }
 
     function correctAspectRatio() {
         if (!window.keepAspectOnResize || window.videoAspect <= 0)
@@ -567,7 +585,7 @@ ApplicationWindow {
                     visible: app.remoteControlled
                     Layout.preferredWidth: titleRemote.implicitWidth + 12
                     Layout.preferredHeight: 18
-                    radius: 9
+                    radius: app.ui.radius
                     color: "#33FF6B6B"
                     Text {
                         id: titleRemote
@@ -594,7 +612,7 @@ ApplicationWindow {
                             required property var modelData
                             height: 26
                             width: viewTabText.implicitWidth + 20
-                            radius: 3
+                            radius: app.ui.radius
                             color: window.currentView === modelData.id
                                    ? Mpc.accent
                                    : (tabHover.containsMouse ? Mpc.faceHover : "transparent")
@@ -1315,7 +1333,7 @@ ApplicationWindow {
         header: null
         background: Rectangle {
             color: Mpc.menuBg
-            radius: 8
+            radius: app.ui.radius
             border.width: 1
             border.color: Mpc.border
         }
@@ -1372,7 +1390,7 @@ ApplicationWindow {
         header: null
         background: Rectangle {
             color: Mpc.menuBg
-            radius: 8
+            radius: app.ui.radius
             border.width: 1
             border.color: Mpc.border
         }
@@ -1422,7 +1440,7 @@ ApplicationWindow {
         anchors.bottomMargin: 84
         width: toastText.implicitWidth + 28
         height: toastText.implicitHeight + 16
-        radius: 6
+        radius: app.ui.radius
         color: "#E6202020"
         border.width: 1
         border.color: Mpc.border
@@ -1457,7 +1475,7 @@ ApplicationWindow {
         z: 100001
         width: 74
         height: 20
-        radius: 4
+        radius: app.ui.radius
         color: "#CC7A1F1F"
         enabled: false
         Text {
@@ -1472,7 +1490,7 @@ ApplicationWindow {
     Component.onCompleted: {
         app.ui.attach(window)               // 绑定窗口：跟随屏幕 DPR
         window.migrateSizeUnits()           // 老配置的逻辑像素 → 100% 缩放标度（一次性）
-        app.applyWindowCorners(window, window.windowRounded)
+        window.applyWindowShape()
         if (app.windowChromeAvailable)
             window.restoreWindowGeometry()
         else

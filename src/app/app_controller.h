@@ -88,8 +88,8 @@ public:
     TranslationManager* i18n() const { return i18n_; }
     double uiScaleOverride() const;
     void setUiScaleOverride(double scale);
-    /// 应用窗口圆角偏好（Windows 交给 DWM 裁剪，圆角外侧真正透明；其它平台空实现）
-    Q_INVOKABLE void applyWindowCorners(QObject* windowObject, bool rounded);
+    /// 应用窗口形状（圆角/直角；半径是全 UI 统一的那个逻辑像素值）
+    Q_INVOKABLE void applyWindowShape(QObject* windowObject, bool rounded, int radiusLogical);
     int autohideMs() const;
     void setAutohideMs(int ms);
     QPointF pointerPos() const { return pointerPos_; }

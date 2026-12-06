@@ -22,7 +22,7 @@ Item {
         visible: root.dev === "mouse"
         width: 12
         height: 12
-        radius: 6
+        radius: app.ui.radius
         x: root.cx - width / 2
         y: root.cy - height / 2
         color: Mpc.accent
@@ -34,7 +34,7 @@ Item {
         visible: root.dev !== "mouse"
         width: 28
         height: 28
-        radius: 14
+        radius: app.ui.radius
         x: root.cx - width / 2
         y: root.cy - height / 2
         color: "transparent"
@@ -74,7 +74,7 @@ Item {
         id: ripple
         width: 28
         height: 28
-        radius: 14
+        radius: app.ui.radius
         x: root.cx - width / 2
         y: root.cy - height / 2
         color: "transparent"
@@ -119,7 +119,7 @@ Item {
         y: root.cy + 10
         width: remoteLabel.implicitWidth + 10
         height: 18
-        radius: 3
+        radius: app.ui.radius
         color: "#CC1F3A5F"
         Text {
             id: remoteLabel

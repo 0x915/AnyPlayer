@@ -47,7 +47,7 @@ CheckBox {
         y: (root.height - height) / 2
         width: 15
         height: 15
-        radius: 3
+        radius: app.ui.radius
         color: root.checked ? Mpc.accent : "#1A1A1A"
         border.width: 1
         border.color: root.activeFocus ? Mpc.accent : "#4A4A4A"

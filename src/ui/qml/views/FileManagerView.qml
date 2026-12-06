@@ -304,7 +304,7 @@ Item {
                                     ? view.places[modelData.key] : ""
                                 width: placeColumn.width
                                 height: 26
-                                radius: 3
+                                radius: app.ui.radius
                                 color: placeHover.containsMouse ? Mpc.faceHover : "transparent"
                                 Text {
                                     anchors.left: parent.left
@@ -337,7 +337,7 @@ Item {
                                 required property string modelData
                                 width: placeColumn.width
                                 height: 26
-                                radius: 3
+                                radius: app.ui.radius
                                 color: rootHover.containsMouse ? Mpc.faceHover : "transparent"
                                 Text {
                                     anchors.left: parent.left
@@ -373,7 +373,7 @@ Item {
                                 required property int index
                                 width: placeColumn.width
                                 height: 26
-                                radius: 3
+                                radius: app.ui.radius
                                 color: shareHover.containsMouse ? Mpc.faceHover : "transparent"
                                 Text {
                                     anchors.left: parent.left
@@ -407,7 +407,7 @@ Item {
                         Rectangle {
                             width: placeColumn.width
                             height: 26
-                            radius: 3
+                            radius: app.ui.radius
                             color: addHover.containsMouse ? Mpc.faceHover : "transparent"
                             Text {
                                 anchors.left: parent.left

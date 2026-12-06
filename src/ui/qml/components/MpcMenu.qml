@@ -14,7 +14,7 @@ Menu {
     background: Rectangle {
         implicitWidth: 240
         color: Mpc.menuBg
-        radius: 6
+        radius: app.ui.radius
         border.width: 1
         border.color: Mpc.border
     }

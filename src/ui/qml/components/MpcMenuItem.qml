@@ -40,7 +40,7 @@ MenuItem {
     }
 
     background: Rectangle {
-        radius: 4
+        radius: app.ui.radius
         color: control.highlighted ? Mpc.highlight : "transparent"
     }
 }

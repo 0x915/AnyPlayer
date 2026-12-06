@@ -25,6 +25,22 @@ UiProperties::UiProperties(SettingsStore* store, QObject* parent)
                                                         QPoint(0, 0), factor_);
     windowSize_ = std::make_unique<UiValue<QSize>>(storage_, QStringLiteral("ui/windowSize"),
                                                    QSize(1200, 720), factor_);
+    // 圆角半径与「圆角/直角」开关都不随缩放变化 → 传空缩放指针（关闭缩放）
+    cornerRadius_ = std::make_unique<UiValue<int>>(storage_, QStringLiteral("ui/cornerRadius"),
+                                                   8, nullptr);
+    roundedSetting_ = std::make_unique<UiValue<bool>>(storage_, QStringLiteral("ui/windowRounded"),
+                                                      true, nullptr);
+    rounded_ = roundedSetting_->typed();
+    connect(cornerRadius_.get(), &UiValueBase::valueChanged, this, &UiProperties::radiusChanged);
+}
+
+void UiProperties::setRounded(bool value) {
+    roundedSetting_->setTyped(value);   // 即改即写
+    if (rounded_ == value)
+        return;
+    rounded_ = value;
+    emit roundedChanged();
+    emit radiusChanged();
 }
 
 qreal UiProperties::scale() const {

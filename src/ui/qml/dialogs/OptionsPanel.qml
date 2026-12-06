@@ -149,8 +149,6 @@ Item {
         property bool keepAspectOnResize: false
         // 侧板栏呈现方式：docked（分屏）/ overlay（悬浮，失焦自动隐藏）
         property string sidePanelMode: "docked"
-        // 窗口圆角：round（圆角，由合成器裁剪，外侧真透明）/ square（直角）
-        property string windowCorners: "round"
 
         // 工具栏
         property string toolbarLayout: ""
@@ -227,7 +225,6 @@ Item {
         draft.titleBarFileName = app.settings.get("ui/titleBarFileName", true)
         draft.keepAspectOnResize = app.settings.get("ui/keepAspectOnResize", false)
         draft.sidePanelMode = app.settings.get("ui/sidePanelMode", "docked")
-        draft.windowCorners = app.settings.get("ui/windowCorners", "round")
 
         draft.toolbarLayout = app.settings.get("ui/toolbar/layout", Toolbar.defaultLayout)
 
@@ -294,7 +291,6 @@ Item {
         app.settings.set("ui/titleBarFileName", draft.titleBarFileName)
         app.settings.set("ui/keepAspectOnResize", draft.keepAspectOnResize)
         app.settings.set("ui/sidePanelMode", draft.sidePanelMode)
-        app.settings.set("ui/windowCorners", draft.windowCorners)
 
         app.settings.set("ui/toolbar/layout",
                           draft.toolbarLayout.length > 0 ? draft.toolbarLayout : Toolbar.defaultLayout)
@@ -397,7 +393,7 @@ Item {
                 Layout.fillHeight: true
                 visible: !panel.narrow || !panel.showPageOnly
                 color: "#171717"
-                radius: 6
+                radius: app.ui.radius
                 border.width: 1
                 border.color: Mpc.border
 
@@ -417,7 +413,7 @@ Item {
                 Layout.fillHeight: true
                 visible: !panel.narrow || panel.showPageOnly
                 color: "#1B1B1B"
-                radius: 6
+                radius: app.ui.radius
                 border.width: 1
                 border.color: Mpc.border
 
@@ -549,20 +545,37 @@ Item {
                                         }
 
                                         OptRow {
-                                            label: qsTr("窗口圆角")
-                                            OptCombo {
-                                                draft: panel.draftRef
-                                                key: "windowCorners"
-                                                values: ["round", "square"]
-                                                labels: [qsTr("圆角（外侧透明）"), qsTr("直角")]
-                                                Layout.preferredWidth: 300
+                                            label: qsTr("圆角")
+                                            RowLayout {
+                                                spacing: 10
+
+                                                MpcCheckBox {
+                                                    text: qsTr("启用圆角（全 UI 统一）")
+                                                    checked: app.ui.rounded
+                                                    onToggled: app.ui.rounded = checked
+                                                }
+                                                Slider {
+                                                    Layout.preferredWidth: 160
+                                                    from: 0
+                                                    to: 24
+                                                    stepSize: 1
+                                                    enabled: app.ui.rounded
+                                                    value: app.ui.cornerRadius.value
+                                                    onMoved: app.ui.cornerRadius.value = Math.round(value)
+                                                }
+                                                Text {
+                                                    text: app.ui.cornerRadius.value + " px"
+                                                    color: app.ui.rounded ? Mpc.text : Mpc.textDisabled
+                                                    font.pixelSize: Mpc.fontPx
+                                                }
                                             }
                                         }
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("圆角由系统合成器裁剪，圆角外侧是真正的透明（能透出桌面），"
-                                                       + "不是用背景色填出来的；边框 2 个物理像素会随缩放变粗。")
+                                            text: qsTr("一个半径管全 UI：主窗体、侧板栏、按钮、菜单、输入框都用它；"
+                                                       + "主窗体为直角时所有组件的圆角一起变成直角。"
+                                                       + "主窗体圆角由窗口区域裁出来，圆角外侧是真正透明的（能透出桌面）。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
@@ -625,7 +638,7 @@ Item {
                                                 palette.highlightedText: Mpc.highlightText
                                                 background: Rectangle {
                                                     color: "#1A1A1A"
-                                                    radius: 4
+                                                    radius: app.ui.radius
                                                     border.width: 1
                                                     border.color: languageCombo.activeFocus ? Mpc.accent : Mpc.border
                                                 }
@@ -655,7 +668,7 @@ Item {
                                                 popup.background: Rectangle {
                                                     implicitWidth: languageCombo.width
                                                     color: Mpc.menuBg
-                                                    radius: 4
+                                                    radius: app.ui.radius
                                                     border.width: 1
                                                     border.color: Mpc.border
                                                 }
@@ -837,7 +850,7 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
                                         color: "#171717"
-                                        radius: 4
+                                        radius: app.ui.radius
                                         border.width: 1
                                         border.color: Mpc.border
 
@@ -857,7 +870,7 @@ Item {
 
                                                 width: availableList.width
                                                 height: app.hasTouch ? 36 : 28
-                                                radius: 3
+                                                radius: app.ui.radius
                                                 color: ListView.isCurrentItem ? Mpc.highlight
                                                                               : (availableHover.hovered ? "#262626" : "transparent")
 
@@ -923,7 +936,7 @@ Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
                                         color: "#171717"
-                                        radius: 4
+                                        radius: app.ui.radius
                                         border.width: 1
                                         border.color: Mpc.border
 
@@ -943,7 +956,7 @@ Item {
 
                                                 width: currentList.width
                                                 height: app.hasTouch ? 36 : 28
-                                                radius: 3
+                                                radius: app.ui.radius
                                                 color: ListView.isCurrentItem ? Mpc.highlight
                                                                               : (currentHover.hovered ? "#262626" : "transparent")
 
@@ -1076,7 +1089,7 @@ Item {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
                                     color: "#171717"
-                                    radius: 4
+                                    radius: app.ui.radius
                                     border.width: 1
                                     border.color: Mpc.border
 
@@ -1092,7 +1105,7 @@ Item {
 
                                             width: ListView.view.width
                                             height: 26
-                                            radius: 3
+                                            radius: app.ui.radius
                                             color: index % 2 === 0 ? "#1D1D1D" : "transparent"
 
                                             Text {

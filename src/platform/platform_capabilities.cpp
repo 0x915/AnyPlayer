@@ -29,6 +29,7 @@
 
 #include <QDir>
 #include <QWindow>
+#include <QRegion>
 
 #if defined(Q_OS_ANDROID)
 #include "android_file_picker.h"
@@ -137,18 +138,58 @@ void applyNativeWindowFrame(QWindow* window) {
 #endif
 }
 
-void setWindowRounding(QWindow* window, bool rounded) {
+namespace {
+
 #if defined(Q_OS_WIN)
-    if (!window) return;
-    const HWND hwnd = reinterpret_cast<HWND>(window->winId());
-    if (!hwnd) return;
-    // DWMWCP_ROUND = 2 / DWMWCP_DONOTROUND = 1
-    // 圆角由合成器裁剪：圆角外侧是真正的透明（桌面透出来），不是不透明填充。
-    const int corner = rounded ? 2 : 1;
-    DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
+/// 圆角矩形区域（原生像素）。用逐行矩形拼出来，系统据此裁剪窗口：
+/// 圆角外侧是真的没有像素，而不是用背景色填出来的。
+QRegion roundedRegion(int width, int height, int radius) {
+    const int r = qMin(radius, qMin(width, height) / 2);
+    if (r <= 0)
+        return QRegion(0, 0, width, height);
+
+    QRegion region(0, r, width, height - 2 * r);
+    for (int y = 0; y < r; ++y) {
+        const qreal dy = r - y - 0.5;
+        const int inset = r - int(std::lround(std::sqrt(qreal(r) * r - dy * dy)));
+        region += QRect(inset, y, width - 2 * inset, 1);
+        region += QRect(inset, height - 1 - y, width - 2 * inset, 1);
+    }
+    return region;
+}
+#endif
+
+} // namespace
+
+void applyWindowShape(QWindow* window, bool rounded, int radiusLogical) {
+#if defined(Q_OS_WIN)
+    if (!window)
+        return;
+
+    // 形状由我们自己按 QRegion 裁：DWM 的圆角对无边框窗口不生效，而且会和
+    // 我们的圆角叠加，所以统一关掉。
+    if (const HWND hwnd = reinterpret_cast<HWND>(window->winId())) {
+        const int corner = 1;   // DWMWCP_DONOTROUND
+        DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner,
+                              sizeof(corner));
+    }
+
+    if (!rounded || radiusLogical <= 0) {
+        window->setMask(QRegion());
+        return;
+    }
+
+    const qreal dpr = window->devicePixelRatio();
+    const int w = qRound(window->width() * dpr);
+    const int h = qRound(window->height() * dpr);
+    const int r = qRound(radiusLogical * dpr);
+    if (w <= 0 || h <= 0)
+        return;
+    window->setMask(roundedRegion(w, h, r));
 #else
     (void)window;
     (void)rounded;
+    (void)radiusLogical;
 #endif
 }
 

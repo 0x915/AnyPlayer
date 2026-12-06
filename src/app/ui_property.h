@@ -99,6 +99,23 @@ struct ScaleCodec<RelativeFraction> {
 // 数值属性（纯 C++ 内核）
 // ---------------------------------------------------------------------------
 
+/// QVariant → T：QSettings 从 INI 读回来的布尔是字符串 "true"/"false"，
+/// 直接 toBool() 会把 "false" 当成真值，这里显式处理。
+template <typename T>
+inline T variantTo(const QVariant& value) {
+    return value.value<T>();
+}
+
+template <>
+inline bool variantTo<bool>(const QVariant& value) {
+    if (value.metaType().id() == QMetaType::QString) {
+        const QString text = value.toString().trimmed().toLower();
+        return text == QLatin1String("true") || text == QLatin1String("1")
+               || text == QLatin1String("yes");
+    }
+    return value.toBool();
+}
+
 /// T 为值类型，Codec 决定正逆处理算法（特殊数据模式给独立 Codec）。
 /// scale 为空 → 关闭缩放：读原值、写原值。
 template <typename T, typename Codec = ScaleCodec<T>>
@@ -113,7 +130,7 @@ public:
         const QVariant stored = storage_.raw(key_);
         if (!stored.isValid())
             return fallback_;
-        return Codec::fromStored(stored.value<T>(), scaleValue());
+        return Codec::fromStored(variantTo<T>(stored), scaleValue());
     }
 
     /// 写入：反算回 1x 缩放后立即落盘
@@ -200,7 +217,9 @@ public:
 
 protected:
     QVariant readVariant() const override { return QVariant::fromValue(property_.value()); }
-    void writeVariant(const QVariant& value) override { property_.setValue(value.value<T>()); }
+    void writeVariant(const QVariant& value) override {
+        property_.setValue(variantTo<T>(value));
+    }
     bool presentImpl() const override { return property_.isPresent(); }
 
 private:

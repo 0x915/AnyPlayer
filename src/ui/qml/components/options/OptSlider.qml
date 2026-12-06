@@ -33,13 +33,13 @@ Slider {
         y: root.topPadding + root.availableHeight / 2 - height / 2
         width: root.availableWidth
         height: 4
-        radius: 2
+        radius: app.ui.radius
         color: "#3A3A3A"
 
         Rectangle {
             width: root.visualPosition * parent.width
             height: parent.height
-            radius: 2
+            radius: app.ui.radius
             color: root.enabled ? Mpc.accent : Mpc.textDisabled
         }
     }
@@ -49,7 +49,7 @@ Slider {
         y: root.topPadding + root.availableHeight / 2 - height / 2
         width: 12
         height: 12
-        radius: 6
+        radius: app.ui.radius
         color: root.pressed ? Mpc.accent : "#E8E8E8"
         border.width: (root.visualFocus && app.focusVisible) ? 2 : 0
         border.color: Mpc.accent

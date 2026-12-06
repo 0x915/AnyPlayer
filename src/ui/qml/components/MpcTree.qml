@@ -98,7 +98,7 @@ ListView {
 
         width: root.width
         height: app.hasTouch ? 38 : 28
-        radius: 4
+        radius: app.ui.radius
         color: {
             if (!modelData.group && modelData.page === root.currentPage) return Mpc.highlight
             if (hover.hovered) return "#262626"

@@ -212,13 +212,13 @@ Item {
         anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter
         height: 4
-        radius: 2
+        radius: app.ui.radius
         color: "#3A3A3A"
 
         Rectangle {
             width: root.shownFraction * parent.width
             height: parent.height
-            radius: 2
+            radius: app.ui.radius
             color: Mpc.accent
         }
 

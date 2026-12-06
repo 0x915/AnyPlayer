@@ -30,7 +30,7 @@ Rectangle {
 
     width: 720
     height: 520
-    radius: isFloating ? 8 : 0
+    radius: isFloating ? app.ui.radius : 0
     color: Mpc.face
     border.width: isFloating ? 1 : 0
     border.color: "#4A4A4A"
@@ -169,7 +169,7 @@ Rectangle {
             color: "transparent"
             border.width: 2
             border.color: "#5A5A5A"
-            radius: 2
+            radius: app.ui.radius
         }
     }
 }

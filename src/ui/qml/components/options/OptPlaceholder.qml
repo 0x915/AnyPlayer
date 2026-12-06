@@ -11,7 +11,7 @@ Rectangle {
 
     width: parent ? parent.width : 0
     implicitHeight: layout.implicitHeight + 20
-    radius: 4
+    radius: app.ui.radius
     color: "#181818"
     border.width: 1
     border.color: "#3D3D3D"
@@ -30,7 +30,7 @@ Rectangle {
             Rectangle {
                 width: 58
                 height: 18
-                radius: 3
+                radius: app.ui.radius
                 color: "#4A3A10"
                 border.width: 1
                 border.color: "#8A6D1F"

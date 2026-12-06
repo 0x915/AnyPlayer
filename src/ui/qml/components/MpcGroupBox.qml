@@ -11,7 +11,7 @@ Rectangle {
     color: "transparent"
     border.width: 1
     border.color: Mpc.border
-    radius: 4
+    radius: app.ui.radius
     implicitHeight: inner.implicitHeight + 30
 
     Rectangle {
