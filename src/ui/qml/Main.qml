@@ -80,6 +80,9 @@ ApplicationWindow {
     }
     readonly property bool windowResizable:
         app.windowChromeAvailable && !window.maximized && !app.fullscreen
+    /// 无边框缩放手柄的厚度；视频输入作用域要让开同样的宽度，
+    /// 否则边缘按下会被输入路由吞掉，手柄永远收不到事件。
+    readonly property int resizeMargin: 6
 
     // ---------- 窗口尺寸模式（显式定义） ----------
     // dynamic：App 有权主动改变主窗体尺寸（桌面窗口化、未最大化）——系统不会单方面固定它。
@@ -262,23 +265,120 @@ ApplicationWindow {
     onSidecarWidthChanged: syncResizeAspectLock()
     onVideoChromeHeightChanged: syncResizeAspectLock()
 
-    // 平台无关的兜底：横向缩放后把高度校正到画面比例（Windows 上还有 WM_SIZING
-    // 钩子负责纵向/角拖动；这里算出来的值相同，因此不会互相打架）。
+    // 平台无关的兜底：尺寸稳定后把「画面区」拉回视频宽高比。
+    // 拖动过程中 Windows 上的 WM_SIZING 钩子会实时修正；这里负责两件事：
+    //   1) 修正原生缩放循环最后写回的尺寸（QML 在拖动期间设的高度会被它覆盖）；
+    //   2) 在没有该钩子的平台（Android / Linux）上同样成立。
+    // 按「哪个方向变了」决定跟谁：
+    //   只有高度变了（上下边拖动）→ 宽度跟随高度；
+    //   其余（左右边/角/程序性改变）→ 高度跟随宽度。
     property bool aspectCorrecting: false
+    /// 上一次「稳定下来」的窗口尺寸，用来判断本次是哪个方向的变化
+    property size lastSettledWindowSize: Qt.size(0, 0)
+
+    Timer {
+        id: aspectSettleTimer
+        interval: 140
+        repeat: false
+        onTriggered: {
+            window.correctAspectRatio()
+            window.lastSettledWindowSize = Qt.size(window.width, window.height)
+        }
+    }
+    onWidthChanged: aspectSettleTimer.restart()
+    onHeightChanged: aspectSettleTimer.restart()
+
     function correctAspectRatio() {
         if (!window.keepAspectOnResize || window.videoAspect <= 0)
             return
         if (window.maximized || app.fullscreen || window.phoneLayout || window.aspectCorrecting)
             return
-        const videoW = Math.max(1, window.width - window.sidecarWidth)
-        const wantH = Math.round(videoW / window.videoAspect) + window.videoChromeHeight
-        if (Math.abs(wantH - window.height) <= 1)
+        const ref = window.lastSettledWindowSize
+        const widthChanged = ref.width > 0 && Math.abs(window.width - ref.width) > 1
+        const heightChanged = ref.height > 0 && Math.abs(window.height - ref.height) > 1
+        if (!widthChanged && !heightChanged)
             return
+
+        const contentW = Math.max(1, window.width - window.sidecarWidth - window.leftDockWidth)
+        const contentH = Math.max(1, window.height - window.videoChromeHeight)
         window.aspectCorrecting = true
-        window.height = wantH
+        if (heightChanged && !widthChanged) {
+            // 纵向变化：宽度跟随高度（右边伸展，左边与顶边不动）
+            window.width = Math.max(window.minimumWidth,
+                                    Math.round(contentH * window.videoAspect)
+                                    + window.sidecarWidth + window.leftDockWidth)
+        } else {
+            // 横向变化：高度跟随宽度（顶边不动）
+            window.height = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
+        }
         window.aspectCorrecting = false
     }
-    onWidthChanged: correctAspectRatio()
+
+    // ---------- 无边框窗口缩放（自己算几何） ----------
+    // 无边框 + WS_POPUP 的窗口在 Windows 上没有缩放边框，Qt 的 startSystemResize()
+    // 进不了系统缩放循环（等于拖不动）；直接用指针位移改窗口几何，各平台一致，
+    // 也让「保持画面比例」不依赖 WM_SIZING 这类平台钩子。
+    property int resizeEdges: 0
+    property bool resizing: false
+    property point resizePressScene: Qt.point(0, 0)
+    property rect resizeStartRect: Qt.rect(0, 0, 0, 0)
+
+    function beginResize(edges, scenePos) {
+        if (!window.windowResizable)
+            return
+        window.resizeEdges = edges
+        window.resizePressScene = Qt.point(scenePos.x, scenePos.y)
+        window.resizeStartRect = Qt.rect(window.x, window.y, window.width, window.height)
+        window.resizing = true
+    }
+
+    function updateResize(scenePos) {
+        if (!window.resizing)
+            return
+        const edges = window.resizeEdges
+        const s = window.resizeStartRect
+        const dx = scenePos.x - window.resizePressScene.x
+        const dy = scenePos.y - window.resizePressScene.y
+
+        var x = s.x
+        var y = s.y
+        var w = s.width
+        var h = s.height
+        if (edges & Qt.LeftEdge) { w = s.width - dx; x = s.x + dx }
+        if (edges & Qt.RightEdge) { w = s.width + dx }
+        if (edges & Qt.TopEdge) { h = s.height - dy; y = s.y + dy }
+        if (edges & Qt.BottomEdge) { h = s.height + dy }
+        w = Math.max(window.minimumWidth, w)
+        h = Math.max(window.minimumHeight, h)
+
+        // 保持画面比例：横边/角拖动由宽度定高度，纯上下边拖动由高度定宽度
+        if (window.keepAspectOnResize && window.videoAspect > 0) {
+            const horizontal = (edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
+            if (horizontal) {
+                const contentW = Math.max(1, w - window.sidecarWidth - window.leftDockWidth)
+                h = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
+            } else {
+                const contentH = Math.max(1, h - window.videoChromeHeight)
+                w = Math.max(window.minimumWidth,
+                             Math.round(contentH * window.videoAspect)
+                             + window.sidecarWidth + window.leftDockWidth)
+            }
+            // 拖左边/上边时保持对侧固定
+            if (edges & Qt.LeftEdge) x = s.x + s.width - w
+            if (edges & Qt.TopEdge) y = s.y + s.height - h
+        }
+
+        window.aspectCorrecting = true
+        window.x = Math.round(x)
+        window.y = Math.round(y)
+        window.width = Math.round(w)
+        window.height = Math.round(h)
+        window.aspectCorrecting = false
+    }
+
+    function endResize() {
+        window.resizing = false
+    }
 
     // ---------- 视图切换（单窗口内的「标签页」） ----------
     // 播放器 / 设置 / 文件 三个视图共用一个主窗口：不再创建任何子窗口。
@@ -345,7 +445,7 @@ ApplicationWindow {
 
                 property point pressPos
 
-                onPressed: pressPos = Qt.point(mouse.x, mouse.y)
+                onPressed: function (mouse) { pressPos = Qt.point(mouse.x, mouse.y) }
                 onPositionChanged: {
                     if (!pressed || window.maximized) return
                     if (Math.abs(mouse.x - pressPos.x) > 4
@@ -489,7 +589,10 @@ ApplicationWindow {
 
                 // 视频区域：组件级输入作用域（默认不向父级冒泡）
                 InputScope {
+                    // 让开窗口边缘的缩放手柄：输入路由会先吞掉作用域内的按下，
+                    // 不留出这条边，无边框窗口的边缘就完全拖不动。
                     anchors.fill: parent
+                    anchors.margins: window.windowResizable ? window.resizeMargin : 0
                     scopeId: "video"
                     capturesPointer: app.player.hasMedia
                                      && !app.contextMenuOpen
@@ -935,93 +1038,62 @@ ApplicationWindow {
     }
 
     // ---------- 无边框缩放手柄 ----------
-    MouseArea {
-        z: 10
-        anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: 5
-        cursorShape: Qt.SizeHorCursor
-        visible: window.windowResizable
-        enabled: window.windowResizable
-        onPressed: window.startSystemResize(Qt.LeftEdge)
+    // frameless + WS_POPUP 的窗口没有系统缩放边框，Qt 的 startSystemResize() 进不了
+    // 系统缩放循环（等于拖不动），所以自己按指针位移改窗口几何，各平台一致。
+    // 用 DragHandler 而不是 MouseArea：需要窗口坐标（scenePosition）；MouseArea 的
+    // 老式事件只有手柄内坐标，手柄随窗口边缘移动时会漂移，越拖越离谱。
+    // 边与角完全不重叠：边条让开两端 c，角块独占 2c×2c，避免抢同一块按下区域
+    readonly property var resizeHandles: {
+        const m = window.resizeMargin      // 边条厚度
+        const c = window.resizeMargin * 2  // 角块尺寸
+        return [
+            { edges: Qt.LeftEdge,   x: 0,   y: c,   w: m,   h: -2 * c },
+            { edges: Qt.RightEdge,  x: -m,  y: c,   w: m,   h: -2 * c },
+            { edges: Qt.TopEdge,    x: c,   y: 0,   w: -2 * c, h: m },
+            { edges: Qt.BottomEdge, x: c,   y: -m,  w: -2 * c, h: m },
+            { edges: Qt.LeftEdge  | Qt.TopEdge,    x: 0,  y: 0,  w: c, h: c },
+            { edges: Qt.RightEdge | Qt.TopEdge,    x: -c, y: 0,  w: c, h: c },
+            { edges: Qt.LeftEdge  | Qt.BottomEdge, x: 0,  y: -c, w: c, h: c },
+            { edges: Qt.RightEdge | Qt.BottomEdge, x: -c, y: -c, w: c, h: c }
+        ]
     }
-    MouseArea {
-        z: 10
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: 5
-        cursorShape: Qt.SizeHorCursor
-        visible: window.windowResizable
-        enabled: window.windowResizable
-        onPressed: window.startSystemResize(Qt.RightEdge)
-    }
-    MouseArea {
-        z: 10
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        height: 5
-        cursorShape: Qt.SizeVerCursor
-        visible: window.windowResizable
-        enabled: window.windowResizable
-        onPressed: window.startSystemResize(Qt.TopEdge)
-    }
-    MouseArea {
-        z: 10
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: 5
-        cursorShape: Qt.SizeVerCursor
-        visible: window.windowResizable
-        enabled: window.windowResizable
-        onPressed: window.startSystemResize(Qt.BottomEdge)
-    }
-    MouseArea {
-        z: 11
-        anchors.left: parent.left
-        anchors.top: parent.top
-        width: 10
-        height: 10
-        cursorShape: Qt.SizeFDiagCursor
-        visible: window.windowResizable
-        enabled: window.windowResizable
-        onPressed: window.startSystemResize(Qt.LeftEdge | Qt.TopEdge)
-    }
-    MouseArea {
-        z: 11
-        anchors.right: parent.right
-        anchors.top: parent.top
-        width: 10
-        height: 10
-        cursorShape: Qt.SizeBDiagCursor
-        visible: window.windowResizable
-        enabled: window.windowResizable
-        onPressed: window.startSystemResize(Qt.RightEdge | Qt.TopEdge)
-    }
-    MouseArea {
-        z: 11
-        anchors.left: parent.left
-        anchors.bottom: parent.bottom
-        width: 10
-        height: 10
-        cursorShape: Qt.SizeBDiagCursor
-        visible: window.windowResizable
-        enabled: window.windowResizable
-        onPressed: window.startSystemResize(Qt.LeftEdge | Qt.BottomEdge)
-    }
-    MouseArea {
-        z: 11
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        width: 10
-        height: 10
-        cursorShape: Qt.SizeFDiagCursor
-        visible: window.windowResizable
-        enabled: window.windowResizable
-        onPressed: window.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
+
+    Repeater {
+        model: window.resizeHandles
+
+        delegate: Item {
+            required property var modelData
+            required property int index
+
+            z: 11
+            visible: window.windowResizable
+            width: modelData.w > 0 ? modelData.w : window.width + modelData.w
+            height: modelData.h > 0 ? modelData.h : window.height + modelData.h
+            x: modelData.x >= 0 ? modelData.x : window.width + modelData.x
+            y: modelData.y >= 0 ? modelData.y : window.height + modelData.y
+
+            DragHandler {
+                target: null
+                cursorShape: {
+                    const horizontal = (modelData.edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
+                    const vertical = (modelData.edges & (Qt.TopEdge | Qt.BottomEdge)) !== 0
+                    if (horizontal && vertical)
+                        return (modelData.edges & Qt.LeftEdge) ? Qt.SizeFDiagCursor
+                                                                : Qt.SizeBDiagCursor
+                    return horizontal ? Qt.SizeHorCursor : Qt.SizeVerCursor
+                }
+                onActiveChanged: {
+                    if (active)
+                        window.beginResize(modelData.edges, centroid.scenePosition)
+                    else
+                        window.endResize()
+                }
+                onCentroidChanged: {
+                    if (active)
+                        window.updateResize(centroid.scenePosition)
+                }
+            }
+        }
     }
 
     // ---------- 窗口边框 ----------
@@ -1294,6 +1366,7 @@ ApplicationWindow {
         if (app.fullscreen)
             hideTimer.restart()
         window.syncResizeAspectLock()
+        window.lastSettledWindowSize = Qt.size(window.width, window.height)
     }
 }
 

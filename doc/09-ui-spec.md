@@ -103,6 +103,21 @@
 2. **侧板栏「外扩而不压缩画面」**只有 `dynamic` + 分屏才可能。
    `fixed` 下窗口改不了，展开侧板栏必然让播放窗口组件变小。
 
+#### 无边框窗口的缩放实现
+
+`Qt.FramelessWindowHint` 的窗口没有 `WS_THICKFRAME`，Windows 不会进入系统缩放循环，
+`QWindow::startSystemResize()` 实际拖不动。因此缩放完全在 QML 里自算几何：
+
+- 8 个手柄（左右边、上下边、4 角，边条让开两端 2×`resizeMargin`，与角块不重叠），
+  用 `DragHandler` 取 `centroid.scenePosition` 作为窗口坐标 —— 不用 `MouseArea` 的
+  `mouse.x/y`：那是手柄内坐标，手柄随窗口边缘移动时会漂移，越拖越离谱。
+- 拖动时就地算 `x/y/width/height`，并遵守最小尺寸；开启等比时按方向定另一维
+  （横边/角由宽度定高度，纯上下边由高度定宽度，拖左/上边时保持对侧固定）。
+- 视频区域的 `InputScope` 向内让出 `resizeMargin`，否则边缘按下会被输入路由吞掉，
+  手柄永远收不到事件。
+- 另有一个 140ms 的防抖兜底：尺寸稳定后再校正一次比例，覆盖「原生缩放循环最后写回
+  尺寸」和「平台没有 WM_SIZING 钩子」的情况（Windows 仍有该钩子作实时快路径）。
+
 ### 侧板栏呈现方式（`ui/sidePanelMode`）
 
 | 值 | 呈现 | 动态模式 | 固定模式 |
