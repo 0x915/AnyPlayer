@@ -40,6 +40,7 @@
 | [09](09-ui-spec.md) §2 | 图标工具栏 | `MpcControlBar.qml` + `icons/*.svg` | ✅ |
 | [09](09-ui-spec.md) §3 | 右键菜单 | `MpcContextMenu.qml` | ✅ |
 | [09](09-ui-spec.md) §5 | 侧面板容器 | `SidePanel.qml`（播放列表 / 信息 / 字幕标签页） | ✅ |
+| [09](09-ui-spec.md) §1.4 | 窗口尺寸模式（动态/固定）+ 侧板栏分屏/悬浮 | `Main.qml`（`windowSizeMode`/`sidePanelMode`）、`OptionsPanel.qml` | ✅ |
 | [09](09-ui-spec.md) §6 | 选项窗口（MPC-HC 树形结构） | `OptionsPanel.qml`、`OptionsDialog.qml` | ✅（部分页面占位） |
 | [09](09-ui-spec.md) §1.3 | 内嵌 UI 模式（浮动面板 + 侧板栏） | `AppController::uiMode`、`FloatingPanel.qml`、`Main.qml` | ✅ |
 | [09](09-ui-spec.md) §2.2 | 可调工具栏布局 | `ToolbarCatalog.js`、`MpcControlBar.qml`、`OptionsPanel.qml` | ✅ |

@@ -20,6 +20,15 @@ Item {
     // 供子控件绑定草稿对象（避免与子控件属性同名造成自引用）
     readonly property var draftRef: draft
 
+    // 与 Main.qml 的窗口尺寸模式保持一致：只有动态窗口（桌面窗口化且未最大化）
+    // 才允许 App 自行改变窗口大小，进而才能「画面跟随窗口比例」「侧板栏外扩」。
+    // 由 Main.qml 传入真实模式；未传入时按平台条件兜底估计。
+    property string windowSizeMode: ""
+    readonly property bool dynamicWindow:
+        windowSizeMode.length > 0
+        ? windowSizeMode === "dynamic"
+        : (app.windowChromeAvailable && !app.fullscreen && !app.embeddedUi)
+
     signal closeRequested()
     signal applied()
 
@@ -138,6 +147,8 @@ Item {
         property bool rememberWindowSize: true
         property bool titleBarFileName: true
         property bool keepAspectOnResize: false
+        // 侧板栏呈现方式：docked（分屏）/ overlay（悬浮，失焦自动隐藏）
+        property string sidePanelMode: "docked"
 
         // 工具栏
         property string toolbarLayout: ""
@@ -213,6 +224,7 @@ Item {
         draft.rememberWindowSize = app.settings.get("ui/rememberWindowSize", true)
         draft.titleBarFileName = app.settings.get("ui/titleBarFileName", true)
         draft.keepAspectOnResize = app.settings.get("ui/keepAspectOnResize", false)
+        draft.sidePanelMode = app.settings.get("ui/sidePanelMode", "docked")
 
         draft.toolbarLayout = app.settings.get("ui/toolbar/layout", Toolbar.defaultLayout)
 
@@ -274,9 +286,11 @@ Item {
 
     function applyDraft() {
         app.settings.set("playback/rememberPosition", draft.rememberPosition)
+        app.settings.set("ui/rememberWindowPos", draft.rememberWindowPos)
         app.settings.set("ui/rememberWindowSize", draft.rememberWindowSize)
         app.settings.set("ui/titleBarFileName", draft.titleBarFileName)
         app.settings.set("ui/keepAspectOnResize", draft.keepAspectOnResize)
+        app.settings.set("ui/sidePanelMode", draft.sidePanelMode)
 
         app.settings.set("ui/toolbar/layout",
                           draft.toolbarLayout.length > 0 ? draft.toolbarLayout : Toolbar.defaultLayout)
@@ -477,6 +491,28 @@ Item {
                                         width: parent.width
                                         title: qsTr("窗口")
 
+                                        // 显式呈现当前窗口尺寸模式：决定哪些能力可用
+                                        OptRow {
+                                            label: qsTr("尺寸模式")
+                                            Text {
+                                                text: panel.dynamicWindow
+                                                      ? qsTr("动态（App 可自行改变窗口大小）")
+                                                      : qsTr("固定（由系统界面合成器决定）")
+                                                color: panel.dynamicWindow ? Mpc.text : Mpc.textDim
+                                                font.pixelSize: Mpc.fontPx
+                                            }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("窗口化且未最大化时为动态模式；最大化、全屏、Android 窗口/分屏/全屏"
+                                                       + "时由系统固定，App 无权增减窗口尺寸。画面跟随窗口比例、侧板栏外扩"
+                                                       + "只在动态模式下可用，固定模式只能让画面在区域内适配（留黑边）"
+                                                       + "或让侧板栏挤占画面。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+
                                         OptCheck {
                                             text: qsTr("记住窗口位置")
                                             draft: panel.draftRef
@@ -493,9 +529,40 @@ Item {
                                             key: "titleBarFileName"
                                         }
                                         OptCheck {
-                                            text: qsTr("调整窗口大小时保持画面比例")
+                                            text: qsTr("调整窗口大小时保持画面比例（仅动态模式）")
                                             draft: panel.draftRef
                                             key: "keepAspectOnResize"
+                                            // 固定窗口尺寸下 App 无权改窗口大小，该选项无从生效
+                                            readOnly: !panel.dynamicWindow
+                                        }
+                                        Text {
+                                            visible: !panel.dynamicWindow
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("当前为固定窗口尺寸模式，该选项不生效。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+
+                                        OptRow {
+                                            label: qsTr("侧板栏显示")
+                                            OptCombo {
+                                                draft: panel.draftRef
+                                                key: "sidePanelMode"
+                                                values: ["docked", "overlay"]
+                                                labels: [qsTr("分屏（占据窗口内空间）"),
+                                                         qsTr("悬浮（浮在画面上，失焦自动隐藏）")]
+                                                Layout.preferredWidth: 300
+                                            }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("分屏：动态模式下窗口向右变宽，画面尺寸不变；"
+                                                       + "固定模式下窗口改不了，面板只能挤占画面。"
+                                                       + "悬浮：面板浮在画面之上，点面板以外的地方即收起。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
                                         }
                                     }
 
