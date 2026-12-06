@@ -314,12 +314,29 @@ qt_add_resources(cpap_app "appicon"
         app/assets/app.png
 )
 
+# 翻译目录：translations/<locale>.json（Crowdin 的同步目录）。
+# 内置一份 zh_CN 作为兜底，同时构建后把整个目录拷到可执行文件旁，
+# 这样 Crowdin 下载的新语言无需重新打包也能被运行时发现。
+qt_add_resources(cpap_app "i18n"
+    PREFIX "/"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/../translations"
+    FILES
+        ../translations/zh_CN.json
+)
+
+add_custom_command(TARGET cpap_app POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:cpap_app>/translations"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/../translations"
+            "$<TARGET_FILE_DIR:cpap_app>/translations"
+    COMMENT "同步 translations/ 到输出目录"
+)
+
 # QML 资源（BASE 使别名保持 qml/... 前缀）
 qt_add_resources(cpap_app "qml"
     PREFIX "/"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/ui"
     FILES
-        ui/i18n/zh_CN.json
         ui/qml/Main.qml
         ui/qml/theme/MpcTheme.js
         ui/qml/components/ToolbarCatalog.js

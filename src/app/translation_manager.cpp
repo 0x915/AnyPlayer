@@ -55,7 +55,7 @@ QString TranslationManager::catalogPath(const QString& code) const {
                              + QStringLiteral("/translations/") + code + QStringLiteral(".json");
     if (QFileInfo::exists(external))
         return external;
-    const QString builtin = QStringLiteral(":/i18n/") + code + QStringLiteral(".json");
+    const QString builtin = QStringLiteral(":/translations/") + code + QStringLiteral(".json");
     if (QFileInfo::exists(builtin))
         return builtin;
     return {};

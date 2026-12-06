@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: LGPL-2.1-or-later
+#
+# Crowdin 配置：源语言是简体中文（源码里直接写中文），
+# 翻译源文件是 translations/zh_CN.json（键＝原文，值＝译文；zh_CN 下两者相同）。
+# 其它语言由 Crowdin 下发成 translations/<locale>.json，运行时按语言代码加载。
+#
+# 凭据不落库：通过环境变量提供
+#   set CROWDIN_PROJECT_ID=...
+#   set CROWDIN_PERSONAL_TOKEN=...
+#
+# 常用命令（需要 crowdin CLI：npm i -g @crowdin/cli）
+#   crowdin upload sources
+#   crowdin download translations
+#   crowdin upload translations       # 反向上传已有译文
+#
+project_id_env: CROWDIN_PROJECT_ID
+api_token_env: CROWDIN_PERSONAL_TOKEN
+base_path: .
+preserve_hierarchy: false
+
+files:
+  - source: /translations/zh_CN.json
+    translation: /translations/%locale_with_underscore%.json
+    # 键就是原文，值是该语言的译文；zh_CN 为恒等目录
+    languages_mapping:
+      locale_with_underscore:
+        zh-CN: zh_CN
+        zh-TW: zh_TW
+        en: en
+        ja: ja
+        ko: ko
+        de: de
+        fr: fr
+        es-ES: es_ES
+        pt-BR: pt_BR
+        ru: ru
