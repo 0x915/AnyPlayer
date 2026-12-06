@@ -146,6 +146,16 @@ void AppController::setSidePanelVisible(bool visible) {
     emit sidePanelVisibleChanged();
 }
 
+bool AppController::leftPanelVisible() const {
+    return settings_->get(QStringLiteral("ui/leftPanel"), false).toBool();
+}
+
+void AppController::setLeftPanelVisible(bool visible) {
+    if (leftPanelVisible() == visible) return;
+    settings_->set(QStringLiteral("ui/leftPanel"), visible);
+    emit leftPanelVisibleChanged();
+}
+
 bool AppController::nativeVideo() const {
     // 原生管线把画面渲染进 Qt 场景纹理，没有平台原生视频窗口。
     return false;

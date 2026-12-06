@@ -359,6 +359,7 @@ qt_add_resources(cpap_app "icons"
         ui/icons/next.svg
         ui/icons/pause.svg
         ui/icons/play.svg
+        ui/icons/panel-left.svg
         ui/icons/playlist.svg
         ui/icons/prev.svg
         ui/icons/rewind.svg

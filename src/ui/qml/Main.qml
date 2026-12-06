@@ -28,8 +28,9 @@ ApplicationWindow {
     // 内嵌 UI 模式（Android 默认）：子窗口全部嵌入主窗口，变成浮动面板 + 侧板栏。
     readonly property bool embedded: app.embeddedUi
     property int dockTabIndex: 0
-    // 用户期望的侧板栏宽度
-    property int dockWidth: 320
+    // 用户期望的侧板栏宽度（持久化：ui/sidePanelWidth / ui/leftPanelWidth）
+    property int dockWidth: window.settingInt("ui/sidePanelWidth", 320)
+    property int leftDockWidth: window.settingInt("ui/leftPanelWidth", 240)
     // 实际生效的宽度：靠屏幕右侧放不下时会压缩，绝不靠移动窗口来腾地方
     property int sidecarEffectiveWidth: 320
 
@@ -77,6 +78,14 @@ ApplicationWindow {
     function settingBool(key, fallback) {
         settingsRevision
         return app.settings.get(key, fallback)
+    }
+    function settingInt(key, fallback) {
+        settingsRevision
+        return app.settings.get(key, fallback)
+    }
+    /// 侧板栏宽度写回设置（拖动中缝松手时调用）
+    function savePanelWidth(key, value) {
+        app.settings.set(key, value)
     }
     readonly property bool windowResizable:
         app.windowChromeAvailable && !window.maximized && !app.fullscreen
@@ -245,10 +254,11 @@ ApplicationWindow {
                                         : 0
     /// 播放器内容区（标题栏 + 画面 + 进度条 + 工具栏）的宽度
     readonly property int playerContentWidth:
-        Math.max(160, window.width - sidecarWidth - leftDockWidth)
-    /// 左侧板栏（预留，默认关闭）
-    property bool leftDockVisible: false
-    readonly property int leftDockWidth: leftDockVisible ? window.dockWidth : 0
+        Math.max(160, window.width - sidecarWidth - leftDockSpan)
+    /// 左侧板栏（预留，默认关闭；开关状态与宽度都持久化在设置里）
+    readonly property bool leftDockVisible: app.leftPanelVisible && !window.phoneLayout
+                                            && !app.fullscreen
+    readonly property int leftDockSpan: leftDockVisible ? window.leftDockWidth : 0
 
     // 调整窗口大小时锁定画面宽高比（设置 → 界面 → 窗口）
     // 只在动态窗口模式下成立：固定窗口模式下尺寸不由 App 决定，只能做画面内留黑边适配。
@@ -305,14 +315,14 @@ ApplicationWindow {
         if (!widthChanged && !heightChanged)
             return
 
-        const contentW = Math.max(1, window.width - window.sidecarWidth - window.leftDockWidth)
+        const contentW = Math.max(1, window.width - window.sidecarWidth - window.leftDockSpan)
         const contentH = Math.max(1, window.height - window.videoChromeHeight)
         window.aspectCorrecting = true
         if (heightChanged && !widthChanged) {
             // 纵向变化：宽度跟随高度（右边伸展，左边与顶边不动）
             window.width = Math.max(window.minimumWidth,
                                     Math.round(contentH * window.videoAspect)
-                                    + window.sidecarWidth + window.leftDockWidth)
+                                    + window.sidecarWidth + window.leftDockSpan)
         } else {
             // 横向变化：高度跟随宽度（顶边不动）
             window.height = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
@@ -338,6 +348,14 @@ ApplicationWindow {
         window.resizing = true
     }
 
+    /// 调整主窗体大小（拖的是主窗体的边/角，与侧板栏无关：侧板栏只是主窗体内部的
+    /// 三段式布局，主窗体怎么变，内部按比例重排）。
+    /// 保持画面比例的算法对齐 MPC-HC 的 CMainFrame::OnSizing：
+    ///   · 拖左右边：由宽度定高度；
+    ///   · 拖上下边：由高度定宽度；
+    ///   · 拖角：按宽度定高度；
+    ///   · 被拖动边的对侧永远不动（拖左/上边时改为回推 x/y）。
+    /// 「画面」= 客户区减掉侧板栏宽度与标题栏/进度条/工具栏高度，取整用 round。
     function updateResize(scenePos) {
         if (!window.resizing)
             return
@@ -357,19 +375,26 @@ ApplicationWindow {
         w = Math.max(window.minimumWidth, w)
         h = Math.max(window.minimumHeight, h)
 
-        // 保持画面比例：横边/角拖动由宽度定高度，纯上下边拖动由高度定宽度
         if (window.keepAspectOnResize && window.videoAspect > 0) {
+            const extraW = window.sidecarWidth + window.leftDockSpan
+            const extraH = window.videoChromeHeight
             const horizontal = (edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
             if (horizontal) {
-                const contentW = Math.max(1, w - window.sidecarWidth - window.leftDockWidth)
-                h = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
+                const videoW = Math.max(1, w - extraW)
+                h = Math.round(videoW / window.videoAspect + 0.5) + extraH
+                if (h < window.minimumHeight) {
+                    h = window.minimumHeight
+                    w = Math.round((h - extraH) * window.videoAspect + 0.5) + extraW
+                }
             } else {
-                const contentH = Math.max(1, h - window.videoChromeHeight)
-                w = Math.max(window.minimumWidth,
-                             Math.round(contentH * window.videoAspect)
-                             + window.sidecarWidth + window.leftDockWidth)
+                const videoH = Math.max(1, h - extraH)
+                w = Math.round(videoH * window.videoAspect + 0.5) + extraW
+                if (w < window.minimumWidth) {
+                    w = window.minimumWidth
+                    h = Math.round((w - extraW) / window.videoAspect + 0.5) + extraH
+                }
             }
-            // 拖左边/上边时保持对侧固定
+            // 被拖动边的对侧固定
             if (edges & Qt.LeftEdge) x = s.x + s.width - w
             if (edges & Qt.TopEdge) y = s.y + s.height - h
         }
@@ -419,14 +444,32 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
-        // 左侧板栏：当前预留（不启用），宽度为 0 时完全不占位、不绘制。
+        // 左侧板栏（预留）：宽度为 0 时完全不占位、不绘制。
+        // 打开时从画面里让出宽度（窗口尺寸不变），中缝在它的右边缘。
         SidePanel {
             id: leftDock
-            Layout.preferredWidth: window.leftDockVisible ? window.dockWidth : 0
+            Layout.preferredWidth: window.leftDockSpan
             Layout.fillHeight: true
             visible: window.leftDockVisible
             title: qsTr("预留")
-            onCloseRequested: window.leftDockVisible = false
+            seamResizable: window.leftDockVisible
+            seamOnRight: true
+            seamMinWidth: 160
+            seamMaxWidth: 480
+            onCloseRequested: app.leftPanelVisible = false
+
+            onSeamWidthChanged: function (w) { window.leftDockWidth = w }
+            onSeamWidthCommitted: function (w) { window.savePanelWidth("ui/leftPanelWidth", w) }
+
+            Text {
+                anchors.centerIn: parent
+                width: parent.width - 24
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.WordWrap
+                text: qsTr("左侧板栏预留\n（媒体库 / 文件夹树）")
+                color: Mpc.textDim
+                font.pixelSize: Mpc.fontSmallPx
+            }
         }
 
         ColumnLayout {
@@ -768,41 +811,17 @@ ApplicationWindow {
              : window.dockTabIndex === 1 ? qsTr("媒体信息") : qsTr("字幕")
         onCloseRequested: app.sidePanelVisible = false
 
-
-        // 左边缘拖动调整宽度：
-        // 动态窗口 + 分屏时窗口同步变宽，播放器内容区尺寸不变；
-        // 其余模式只改面板自身宽度（画面按剩余空间适配）。
-        MouseArea {
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 6
-            cursorShape: Qt.SizeHorCursor
-            z: 3
-
-            property real startW: 0
-            property real startWindowW: 0
-            property real pressX: 0
-
-            onPressed: {
-                startW = sidePanel.width
-                startWindowW = window.width
-                pressX = mouse.x
-            }
-            onPositionChanged: {
-                if (!pressed) return
-                const want = Math.max(220, Math.min(560, startW - (mouse.x - pressX)))
-                window.dockWidth = want
-                if (window.sidecarExpanded) {
-                    window.sidecarEffectiveWidth = want
-                    window.width = startWindowW + (want - startW)
-                    window.sidecarExpandExtra = want
-                } else {
-                    window.sidecarEffectiveWidth = want
-                    window.syncResizeAspectLock()
-                }
-            }
+        // 中缝（面板左边缘）拖动调宽：被移动的是中缝本身和它内侧的画面，
+        // 窗口外边缘不动 —— 即窗口尺寸不变，画面与面板重新分配空间。
+        seamResizable: window.sidecarWidth > 0 || window.sidePanelOverlay
+        seamOnRight: false
+        seamMinWidth: 200
+        seamMaxWidth: Math.max(220, Math.min(560, window.width - window.leftDockSpan - 160))
+        onSeamWidthChanged: function (w) {
+            window.dockWidth = w
+            window.sidecarEffectiveWidth = w
         }
+        onSeamWidthCommitted: function (w) { window.savePanelWidth("ui/sidePanelWidth", w) }
 
         ColumnLayout {
             anchors.fill: parent

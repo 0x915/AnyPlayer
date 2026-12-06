@@ -35,6 +35,7 @@ class AppController : public QObject {
     Q_PROPERTY(QString toast READ toast NOTIFY toastChanged)
     Q_PROPERTY(bool reduceMotion READ reduceMotion CONSTANT)
     Q_PROPERTY(bool sidePanelVisible READ sidePanelVisible WRITE setSidePanelVisible NOTIFY sidePanelVisibleChanged)
+    Q_PROPERTY(bool leftPanelVisible READ leftPanelVisible WRITE setLeftPanelVisible NOTIFY leftPanelVisibleChanged)
     Q_PROPERTY(int autohideMs READ autohideMs WRITE setAutohideMs NOTIFY autohideMsChanged)
     Q_PROPERTY(QPointF pointerPos READ pointerPos NOTIFY pointerPosChanged)
     /// 远程控制锁生效时，窗口标题显示“远程控制中”。
@@ -71,6 +72,8 @@ public:
     bool reduceMotion() const;
     bool sidePanelVisible() const;
     void setSidePanelVisible(bool visible);
+    bool leftPanelVisible() const;
+    void setLeftPanelVisible(bool visible);
     int autohideMs() const;
     void setAutohideMs(int ms);
     QPointF pointerPos() const { return pointerPos_; }
@@ -189,6 +192,7 @@ signals:
     void autohideMsChanged();
     void pointerPosChanged();
     void sidePanelVisibleChanged();
+    void leftPanelVisibleChanged();
     void uiModeChanged();
     void remoteControlledChanged();
 

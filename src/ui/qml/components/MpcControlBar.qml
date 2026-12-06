@@ -58,6 +58,7 @@ Rectangle {
         case "stop": app.player.stop(); break
         case "mute": app.player.setMuted(!app.player.muted); break
         case "panel": app.sidePanelVisible = !app.sidePanelVisible; break
+        case "panelLeft": app.leftPanelVisible = !app.leftPanelVisible; break
         case "fullscreen": app.toggleFullscreen(); break
         case "settings": app.requestOptions(); break
         }
@@ -128,6 +129,7 @@ Rectangle {
                           : (cfg ? cfg.icon : "")
             toolTip: cfg ? cfg.label : ""
             active: !!cfg && ((cfg.id === "playlist" && app.sidePanelVisible)
+                              || (cfg.id === "panelLeft" && app.leftPanelVisible)
                               || (cfg.id === "fullscreen" && app.fullscreen))
             onClicked: root.run(button.cfg)
         }

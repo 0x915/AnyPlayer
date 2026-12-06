@@ -2,6 +2,7 @@
 
 // 工具栏按钮目录（MPC-HC 风格的可调工具栏）
 var items = [
+    { id: "panelLeft",  label: "左侧板栏",            icon: "qrc:/icons/panel-left.svg", kind: "icon", action: "panelLeft",    core: true },
     { id: "open",       label: "打开文件",           icon: "qrc:/icons/folder.svg",     kind: "icon", action: "open",         core: true },
     { id: "rewind",     label: "后退 30 秒",          icon: "qrc:/icons/rewind.svg",     kind: "icon", action: "seekLargeBack", compactHidden: true },
     { id: "prev",       label: "后退 5 秒",           icon: "qrc:/icons/prev.svg",       kind: "icon", action: "seekSmallBack", compactHidden: true },
@@ -13,14 +14,14 @@ var items = [
     { id: "mute",       label: "静音",                icon: "qrc:/icons/volume.svg",     kind: "icon", action: "mute",         core: true },
     { id: "volume",     label: "音量滑块",            kind: "volume", compactHidden: true },
     { id: "percent",    label: "音量百分比",          kind: "percent", compactHidden: true },
-    { id: "playlist",   label: "播放列表面板",         icon: "qrc:/icons/playlist.svg",   kind: "icon", action: "panel",        core: true },
+    { id: "playlist",   label: "右侧板栏",            icon: "qrc:/icons/playlist.svg",   kind: "icon", action: "panel",        core: true },
     { id: "fullscreen", label: "全屏",                icon: "qrc:/icons/fullscreen.svg", kind: "icon", action: "fullscreen",   core: true },
     { id: "settings",   label: "选项",                icon: "qrc:/icons/settings.svg",   kind: "icon", action: "settings",     core: true },
     { id: "spacer",     label: "弹性空白",            kind: "spacer" },
     { id: "sep",        label: "分隔符",              kind: "separator" }
 ];
 
-var defaultLayout = "open,rewind,prev,play,stop,next,forward,time,spacer,mute,volume,percent,sep,playlist,fullscreen,settings";
+var defaultLayout = "panelLeft,open,rewind,prev,play,stop,next,forward,time,spacer,mute,volume,percent,sep,fullscreen,settings,playlist";
 
 function byId(id) {
     for (var i = 0; i < items.length; ++i) {
@@ -29,8 +30,17 @@ function byId(id) {
     return null;
 }
 
+/// 左右侧板栏按钮固定在工具栏两端：左侧板栏在最左，右侧板栏在最右。
+/// 保存过的旧布局也按这个规则归一化（其它按钮的相对顺序保持不变）。
+function withEdgeButtons(text) {
+    const parts = text.split(",").map(function (s) { return s.trim(); })
+                      .filter(function (id) { return id && id !== "panelLeft" && id !== "playlist"; });
+    return ["panelLeft"].concat(parts, ["playlist"]).join(",");
+}
+
 function ids(str) {
-    const text = (str && str.length > 0) ? str : defaultLayout;
+    var text = (str && str.length > 0) ? str : defaultLayout;
+    if (str && str.length > 0) text = withEdgeButtons(text);
     const out = [];
     const seen = {};
     const parts = text.split(",");
