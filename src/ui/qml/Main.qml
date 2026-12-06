@@ -28,7 +28,10 @@ ApplicationWindow {
     // 内嵌 UI 模式（Android 默认）：子窗口全部嵌入主窗口，变成浮动面板 + 侧板栏。
     readonly property bool embedded: app.embeddedUi
     property int dockTabIndex: 0
+    // 用户期望的侧板栏宽度
     property int dockWidth: 320
+    // 实际生效的宽度：靠屏幕右侧放不下时会压缩，绝不靠移动窗口来腾地方
+    property int sidecarEffectiveWidth: 320
 
     // 响应式布局：手机（短边 < 520）无侧板栏/浮动窗口；
     // 平板（无桌面外壳且 >= 520）使用右侧停靠设置面板；
@@ -78,23 +81,37 @@ ApplicationWindow {
     readonly property bool windowResizable:
         app.windowChromeAvailable && !window.maximized && !app.fullscreen
 
+    /// 以「内容区宽度」为准重算窗口宽度：面板宽度额外加在窗口右侧，x 保持不变。
+    /// 靠屏幕右侧放不下时压缩面板，而不是把窗口往左挪（否则播放内容会在屏幕上跳）。
+    function applyContentWidth(contentW) {
+        var panelW = 0
+        if (window.sidecarVisible && app.windowChromeAvailable && !window.phoneLayout
+                && !app.embeddedUi) {
+            panelW = window.dockWidth
+            const wa = app.workArea(window)
+            if (wa.width > 0) {
+                const room = (wa.x + wa.width) - (window.x + Math.max(window.minimumWidth, contentW))
+                // 面板最多占满右侧剩余空间（不低于 160，再窄就没可读性了）
+                panelW = Math.max(160, Math.min(panelW, room))
+            }
+            window.sidecarEffectiveWidth = panelW
+        }
+        window.width = Math.max(window.minimumWidth, contentW) + panelW
+    }
+
     /// 侧板栏开关时同步窗口宽度：面板是「外侧多出来」的一块，
-    /// 内容区尺寸不变，因此标题栏/画面/进度条完全不重排。
+    /// 内容区尺寸不变，因此标题栏/画面/进度条完全不重排，窗口位置也不变。
     function applySidecarWindowWidth(open) {
         if (!app.windowChromeAvailable || window.maximized || app.fullscreen
                 || window.phoneLayout || app.embeddedUi)
             return
-        const want = open ? window.width + window.dockWidth
-                          : Math.max(window.minimumWidth, window.width - window.dockWidth)
-        if (want === window.width) return
-        // 变宽后超出工作区就往左挪一点，别把窗口推到屏幕外
-        const wa = app.workArea(window)
-        if (wa.width > 0) {
-            const right = window.x + want
-            if (right > wa.x + wa.width)
-                window.x = Math.max(wa.x, wa.x + wa.width - want)
+
+        if (open) {
+            // 此刻窗口宽度就是内容区宽度，补上右侧面板
+            window.applyContentWidth(window.width)
+        } else {
+            window.width = Math.max(window.minimumWidth, window.width - window.sidecarEffectiveWidth)
         }
-        window.width = want
     }
 
     Connections {
@@ -110,11 +127,13 @@ ApplicationWindow {
             if (window.normalGeometry.width > 0) {
                 window.x = window.normalGeometry.x
                 window.y = window.normalGeometry.y
-                window.width = window.normalGeometry.width
                 window.height = window.normalGeometry.height
+                window.applyContentWidth(window.normalGeometry.width)
             }
         } else {
-            window.normalGeometry = Qt.rect(window.x, window.y, window.width, window.height)
+            // 只记内容区宽度：还原时再按当前面板状态补上
+            window.normalGeometry = Qt.rect(window.x, window.y,
+                                            window.width - window.sidecarWidth, window.height)
             const wa = app.workArea(window)
             if (wa.width > 0) {
                 window.maximized = true
@@ -128,7 +147,7 @@ ApplicationWindow {
 
     function restoreWindowGeometry() {
         const wa = app.workArea(window)
-        var w = app.settings.get("ui/windowWidth", 1200)
+        var w = app.settings.get("ui/windowWidth", 1200)   // 内容区宽度（不含侧板栏）
         var h = app.settings.get("ui/windowHeight", 720)
         if (wa.width > 0) {
             w = Math.min(w, wa.width)
@@ -148,12 +167,14 @@ ApplicationWindow {
             window.x = wa.x + Math.max(0, (wa.width - window.width) / 2)
             window.y = wa.y + Math.max(0, (wa.height - window.height) / 2)
         }
+        // 面板可见时把面板宽度补到窗口右侧（内容区大小与位置都保持不变）
+        window.applyContentWidth(window.width)
     }
 
     function saveWindowGeometry() {
         if (window.maximized || app.fullscreen) return
         if (app.settings.get("ui/rememberWindowSize", true)) {
-            app.settings.set("ui/windowWidth", window.width)
+            app.settings.set("ui/windowWidth", window.width - window.sidecarWidth)
             app.settings.set("ui/windowHeight", window.height)
         }
         if (app.settings.get("ui/rememberWindowPos", true)) {
@@ -170,7 +191,7 @@ ApplicationWindow {
     // 标题栏右上角的窗口按钮）位置完全不变。开关面板时窗口宽度按面板宽度增减。
     readonly property bool sidecarVisible: app.sidePanelVisible && !app.fullscreen
                                            && !window.phoneLayout && !app.embeddedUi
-    readonly property int sidecarWidth: sidecarVisible ? window.dockWidth : 0
+    readonly property int sidecarWidth: sidecarVisible ? window.sidecarEffectiveWidth : 0
     /// 播放器内容区（标题栏 + 画面 + 进度条 + 工具栏）的宽度
     readonly property int playerContentWidth:
         Math.max(160, window.width - sidecarWidth - leftDockWidth)
@@ -568,7 +589,7 @@ ApplicationWindow {
         // 右侧面板：播放列表 / 媒体信息 / 字幕（内嵌模式下的可调宽侧板栏）
         SidePanel {
             id: sidePanel
-            Layout.preferredWidth: window.sidecarVisible ? window.dockWidth : 0
+            Layout.preferredWidth: window.sidecarWidth
             Layout.fillHeight: true
             visible: window.sidecarVisible
             title: window.dockTabIndex === 0 ? qsTr("播放列表")
@@ -590,15 +611,15 @@ ApplicationWindow {
                 property real pressX: 0
 
                 onPressed: {
-                    startW = window.dockWidth
+                    startW = window.sidecarEffectiveWidth
                     startWindowW = window.width
                     pressX = mouse.x
                 }
                 onPositionChanged: {
                     if (!pressed) return
                     const want = Math.max(220, Math.min(560, startW - (mouse.x - pressX)))
-                    const delta = want - window.dockWidth
                     window.dockWidth = want
+                    window.sidecarEffectiveWidth = want
                     if (window.sidecarVisible && !window.maximized)
                         window.width = startWindowW + (want - startW)
                 }
