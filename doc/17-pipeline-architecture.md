@@ -314,6 +314,18 @@ FFmpeg 解码 → 重采样（swresample，仅非直通） → IAudioSink → �
    比较 → 画面一直"还没到时间"，表现为跳转后彻底冻住。
    （`NativePlayer::clockRebase_` + seek 分支丢帧）
 
+### 9.2 帧预览的第二路解码（`FrameGrabber`）
+
+进度条缩略图**不共用主播放的解码器/GPU**：`pipeline/ffmpeg/frame_grabber.*` 自带
+demuxer + 软解 + swscale，跑在 `PreviewThumbnailer` 的工作线程里，因此悬停取帧不会
+抢主播放的解码带宽、也不会碰渲染线程的 D3D11 设备。三条实现约束：
+
+1. **HDR 在取帧时色调映射**（PQ/HLG → 线性 → BT.2020→BT.709 → Reinhard → sRGB）。
+   预览气泡是 UI 层内容（QML `Image`），由 Qt 合成到 HDR 交换链；不做映射会发灰发白。
+2. **懒打开 + 空闲释放**：4K HEVC 的参考帧缓冲可达数百 MB，所以只在真的悬停时建解码器，
+   空闲 20s 释放；另有 350ms 取帧时间预算，超预算先给手上那一帧。
+3. **只保留最新请求**：快速划过进度条时合并请求，不排队。
+
 ## 10. 构建与依赖
 
 | 依赖 | 用途 | 许可 | 形态 |

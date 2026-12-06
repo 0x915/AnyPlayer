@@ -83,6 +83,9 @@ public:
     void setPreviewBackend(bool available,
                            std::function<void(const QString&)> openFile,
                            std::function<void(qint64, bool)> requestFrame);
+    /// 只切换「预览当前是否可用」，不动已注入的后端回调。
+    /// 缩略图在某个文件上打不开时置 false，换片成功后能再置回 true。
+    void setPreviewAvailable(bool available);
     /// 后端交回一帧缩略图；positionMs 是该帧在片中的**真实**时间戳
     /// （关键帧 seek 会落在关键帧上，与光标请求位置可能不同）。
     void deliverPreviewFrame(const QImage& image, qint64 positionMs = -1);

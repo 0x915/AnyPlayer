@@ -117,9 +117,12 @@ void PlayerService::emitFromStatus(const PlayerStatus&, bool force) {
 void PlayerService::open(const QUrl& url) {
     if (!backend_) return;
 
-    // 新文件：重新尝试缩略图能力，并清掉上一部的缩略图时间
+    // 新文件：重新尝试缩略图能力，并清掉上一部的缩略图（否则会短暂显示旧片的帧）
     previewFailures_ = 0;
     previewFrameMs_ = -1;
+    previewFrame_ = QImage();
+    ++previewRevision_;
+    emit previewFrameChanged();
     previewPath_ = url.isLocalFile() ? url.toLocalFile() : QString();
     if (previewOpen_ && !previewPath_.isEmpty())
         previewOpen_(previewPath_);
@@ -251,6 +254,12 @@ void PlayerService::setPreviewBackend(bool available,
     }
     if (supported && !previewPath_.isEmpty())
         previewOpen_(previewPath_);
+}
+
+void PlayerService::setPreviewAvailable(bool available) {
+    if (previewSupported_ == available) return;
+    previewSupported_ = available;
+    emit previewSupportedChanged();
 }
 
 void PlayerService::deliverPreviewFrame(const QImage& image, qint64 positionMs) {

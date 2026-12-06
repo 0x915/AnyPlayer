@@ -557,11 +557,10 @@ ApplicationWindow {
         }
     }
 
-    // ---------- 进度条帧预览（载体与内容解耦） ----------
-    // Windows/Linux：独立「置顶 + 穿透 + 不接受焦点」窗口 → 可浮在原生视频画面之上；
-    // Android/内嵌 UI：无多窗口概念，退回场景内 Item，视觉结果一致。
-    // WindowTransparentForInput 是硬性要求：否则它会抢 hover/点击，
-    // Windows 会补发坐标被映射成 (0,0) 的合成鼠标事件（曾把进度条拽回开头）。
+    // ---------- 进度条帧预览 ----------
+    // 视频已经是场景图纹理（NativePipeline），浮层直接叠在场景里即可：
+    // 不再需要「置顶 + 穿透」的独立窗口——那种窗口在无边框自绘窗口上既难对齐，
+    // 又会引入合成鼠标事件（曾把进度条拽回开头）。
     readonly property real previewThumbHeight:
         Math.min(200, Math.max(96, Math.round(Math.min(window.width, window.height) * 0.28)))
     readonly property int previewLabelMs: seekBar.requestMs
@@ -572,60 +571,34 @@ ApplicationWindow {
                                            + ((previewChapterInfo
                                                && previewChapterInfo.title.length > 0)
                                               ? ("  " + previewChapterInfo.title) : "")
-    readonly property bool previewFloating: app.windowChromeAvailable
     readonly property bool previewVisible: seekBar.previewActive && window.visible
+    /// 气泡与进度条之间的间距
+    readonly property int previewGap: 10
 
-    Window {
-        id: previewWindow
-
-        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
-               | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
-               | Qt.NoDropShadowWindowHint
-        color: "transparent"
-        visible: window.previewFloating && window.previewVisible
-
-        width: bubbleFloating.width
-        height: bubbleFloating.height
-
-        readonly property int gap: 10
-        readonly property real cursorScreenX: window.x + seekBar.previewCursorSceneX
-        readonly property real barTopScreenY: window.y + seekBar.previewBarTopSceneY
-
-        // 优先放在光标右上方；越界就翻到左/下方，并夹在主窗口内
-        x: {
-            const right = cursorScreenX + 16
-            const left = cursorScreenX - width - 16
-            const lo = window.x + 4
-            const hi = window.x + window.width - width - 4
-            const want = (right + width <= window.x + window.width - 4) ? right : left
-            return Math.round(Math.max(lo, Math.min(hi, want)))
-        }
-        y: {
-            const above = barTopScreenY - height - gap
-            const lo = window.y + 4
-            const hi = window.y + window.height - height - 4
-            return Math.round(Math.max(lo, Math.min(hi, above)))
-        }
-
-        PreviewBubble {
-            id: bubbleFloating
-            thumbHeight: window.previewThumbHeight
-            labelText: window.previewLabel
-        }
-    }
-
-    // 内嵌 UI（Android）载体：场景内叠加，内容与上面完全相同
     PreviewBubble {
-        id: bubbleInline
+        id: previewBubble
         z: 45
-        visible: !window.previewFloating && window.previewVisible
+        visible: window.previewVisible
         thumbHeight: window.previewThumbHeight
         labelText: window.previewLabel
-        x: Math.round(Math.max(4,
-                 Math.min(window.width - width - 4, seekBar.previewCursorSceneX + 16)))
-        y: Math.round(Math.max(4,
-                 Math.min(window.height - height - 4,
-                          seekBar.previewBarTopSceneY - height - 10)))
+
+        // 优先放在光标右上方；右边放不下就翻到左上方
+        x: {
+            const gap = 16
+            const right = seekBar.previewCursorSceneX + gap
+            const left = seekBar.previewCursorSceneX - width - gap
+            const lo = 4
+            const hi = window.width - width - 4
+            const want = (right + width <= window.width - 4) ? right : left
+            return Math.round(Math.max(lo, Math.min(hi, want)))
+        }
+        // 贴着进度条上沿（即压在画面下缘，与 MPC-HC 一致），越界则往下夹
+        y: {
+            const above = seekBar.previewBarTopSceneY - height - window.previewGap
+            const lo = window.chromeTop + 4
+            const hi = window.height - height - 4
+            return Math.round(Math.max(lo, Math.min(hi, above)))
+        }
     }
 
     // ---------- 无边框缩放手柄 ----------

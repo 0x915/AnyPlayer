@@ -44,11 +44,25 @@ Item {
     /// 光标在本组件内的 x（供顶层气泡定位）。
     readonly property real previewCursorX:
         track.x + (dragging ? dragFraction : hoverFraction) * track.width
-    /// 光标/进度条在“场景坐标”下的位置——供独立顶层预览窗换算屏幕坐标。
-    readonly property real previewCursorSceneX:
-        root.mapToItem(null, previewCursorX, height / 2).x
-    readonly property real previewBarTopSceneY:
-        root.mapToItem(null, 0, 0).y
+    /// 场景坐标：逐级累加父项坐标。
+    /// 不用 `mapToItem(null, …)`/`Window.window.contentItem`：本项目里前者返回 (0,0)
+    /// 相对自身的错误结果，后者在 ApplicationWindow 内取不到（绑定为 null）。
+    /// 没有 transform/旋转时累加 x/y 就是窗口内容坐标，且始终有效。
+    function sceneOffset() {
+        let x = 0
+        let y = 0
+        let it = root
+        while (it) {
+            x += it.x
+            y += it.y
+            it = it.parent
+        }
+        return Qt.point(x, y)
+    }
+    readonly property point sceneOrigin: sceneOffset()
+    /// 光标/进度条在「场景坐标」下的位置——供预览气泡换算窗口/屏幕坐标。
+    readonly property real previewCursorSceneX: sceneOrigin.x + previewCursorX
+    readonly property real previewBarTopSceneY: sceneOrigin.y
     readonly property var previewChapter: chapterAt(previewMs)
     /// 按时间找所在章节（缩略图显示的是真实帧时间，章节应该跟帧走）。
     function chapterAt(ms) {

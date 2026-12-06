@@ -13,6 +13,7 @@
 
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
 #include "backend/native/native_player.h"
+#include "backend/native/preview_thumbnailer.h"
 #include "backend/native/video_texture_item.h"
 #if defined(Q_OS_WIN)
 #include "backend/native/d3d11_video_item.h"
@@ -202,6 +203,24 @@ int main(int argc, char** argv) {
         // 依赖不完整（未构建 NativePipeline）时退化为空后端：界面照常可用，只是不出画面。
         playerService->setBackend(std::make_unique<cpap::NullPlayer>(), QStringLiteral("null"));
     }
+
+#if defined(CPAP_WITH_NATIVE_PIPELINE)
+    // 进度条缩略图：独立的第二路软解线程（不占用主播放的解码/GPU 资源）。
+    auto* thumbnailer = new cpap::backend::PreviewThumbnailer(&app);
+    QObject::connect(thumbnailer, &cpap::backend::PreviewThumbnailer::frameReady, playerService,
+                     [playerService](const QImage& image, qint64 positionMs) {
+                         playerService->deliverPreviewFrame(image, positionMs);
+                     });
+    QObject::connect(thumbnailer, &cpap::backend::PreviewThumbnailer::availabilityChanged,
+                     playerService, [playerService](bool available) {
+                         playerService->setPreviewAvailable(available);
+                     });
+    playerService->setPreviewBackend(
+        true, [thumbnailer](const QString& path) { thumbnailer->openFile(path); },
+        [thumbnailer](qint64 positionMs, bool exact) {
+            thumbnailer->requestFrame(positionMs, exact);
+        });
+#endif
     cpap::InputRouter inputRouter;
     cpap::AppController controller(playerService, &inputRouter);
 

@@ -67,6 +67,8 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
         pipeline/ffmpeg/ffmpeg_audio_decoder.h
         pipeline/ffmpeg/ffmpeg_subtitle_decoder.cpp
         pipeline/ffmpeg/ffmpeg_subtitle_decoder.h
+        pipeline/ffmpeg/frame_grabber.cpp
+        pipeline/ffmpeg/frame_grabber.h
         pipeline/ffmpeg/hw_preference.h
     )
     target_include_directories(cpap_pipeline_ffmpeg
@@ -164,6 +166,8 @@ if (CPAP_PIPELINE_ENABLED)
     add_library(cpap_backend_native STATIC
         backend/native/native_player.cpp
         backend/native/native_player.h
+        backend/native/preview_thumbnailer.cpp
+        backend/native/preview_thumbnailer.h
         backend/native/video_texture_item.cpp
         backend/native/video_texture_item.h
     )

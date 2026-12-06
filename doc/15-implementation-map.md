@@ -43,7 +43,8 @@
 | [09](09-ui-spec.md) §6 | 选项窗口（MPC-HC 树形结构） | `OptionsPanel.qml`、`OptionsDialog.qml` | ✅（部分页面占位） |
 | [09](09-ui-spec.md) §1.3 | 内嵌 UI 模式（浮动面板 + 侧板栏） | `AppController::uiMode`、`FloatingPanel.qml`、`Main.qml` | ✅ |
 | [09](09-ui-spec.md) §2.2 | 可调工具栏布局 | `ToolbarCatalog.js`、`MpcControlBar.qml`、`OptionsPanel.qml` | ✅ |
-| [09](09-ui-spec.md) §2.3 | 章节刻度 / 拖动时间与章节预览 | `player_status.h`、`PlayerService::chapters`、`MpcSeekBar.qml` | ✅（位图缩略图未实现） |
+| [09](09-ui-spec.md) §2.3 | 章节刻度 / 进度条帧预览 | `player_status.h`、`PlayerService::chapters`、`MpcSeekBar.qml`、`PreviewBubble.qml` | ✅ |
+| [09](09-ui-spec.md) §2.3 | 帧预览的第二路解码（含 HDR 色调映射） | `backend/native/preview_thumbnailer.*`、`pipeline/ffmpeg/frame_grabber.*` | ✅ |
 | [09](09-ui-spec.md) §6 | 渲染 API / 硬件解码开关 | `main.cpp`、`NativePlayer`、`OptionsPanel` | ✅（重启生效） |
 | [09](09-ui-spec.md) §6 | 画面修复 / 伽马调整 | `AppController::applyVideoSettings`、`OptionsPanel` | ✅（libplacebo；RCA 无对应项） |
 | [09](09-ui-spec.md) §9 | 动作目录 | `AppController::actionCatalog()` | ✅ |
@@ -108,7 +109,7 @@
 | [17](17-pipeline-architecture.md) §7 IAudioSink | `audio_sink.h` | ✅ 契约；WASAPI/AAudio/PipeWire 待 S4/S5 |
 | [17](17-pipeline-architecture.md) §6.2 RenderSettings | `render_settings.h` | ✅ 契约；与 `video/*` 设置一一对应 |
 | [17](17-pipeline-architecture.md) §3 依赖规则 | `src/CMakeLists.txt` 中 `cpap_pipeline_contract`（INTERFACE） | ✅ 头文件目标已挂到 `cpap_player` |
-| [17](17-pipeline-architecture.md) §11 S0 | `VideoSurface.qml` 按 caps 选择 + 预览浮层穿透窗 | ✅ |
+| [17](17-pipeline-architecture.md) §11 S0 | `VideoSurface.qml` 按 caps 选择 | ✅ |
 | [17](17-pipeline-architecture.md) §6.3 单设备共享 | `tests/qt_vk_share_test.cpp` | ✅ Qt 场景图跑在我们的 VkDevice 上（像素断言通过） |
 | [17](17-pipeline-architecture.md) §11 S2 | `src/backend/native/native_player.cpp`、`video_texture_item.cpp`、`VideoSurfaceTexture.qml` | ✅ `--backend native` 可在既有界面播放（回读呈现，零拷贝待接入） |
 | [17](17-pipeline-architecture.md) §6.4 GPU 零拷贝 | `d3d11_context.cpp`、`gpu_video_texture.*`、`d3d11_video_item.*`、`NativePlayer::renderFrameNow` | ✅ Windows 默认：libplacebo 直接渲染进 Qt 的 D3D11 纹理，视频像素不进 CPU（`CPAP_FORCE_READBACK=1` 可回退） |
