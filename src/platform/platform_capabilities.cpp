@@ -29,6 +29,80 @@
 
 #include <QWindow>
 
+#if defined(Q_OS_WIN)
+#include <QAbstractNativeEventFilter>
+#include <QCoreApplication>
+#include <QPointer>
+
+#include <algorithm>
+#include <cmath>
+#endif
+
+#if defined(Q_OS_WIN)
+namespace {
+
+/// 调整窗口大小时保持画面宽高比：拦 WM_SIZING，把外框 RECT 修正到
+/// 「客户区 - 非画面部分」正好等于画面宽高比。
+struct WindowAspectFilter : QAbstractNativeEventFilter {
+    QPointer<QWindow> window;
+    HWND hwnd = nullptr;
+    bool enabled = false;
+    double aspect = 16.0 / 9.0;
+    int extraWidth = 0;    ///< 侧板栏宽度（客户区里不属于画面的部分）
+    int extraHeight = 0;   ///< 标题栏 + 进度条 + 工具栏
+
+    bool nativeEventFilter(const QByteArray& type, void* message, qintptr*) override
+    {
+        if (!enabled || type != "windows_generic_MSG" || !hwnd || !window)
+            return false;
+        MSG* msg = static_cast<MSG*>(message);
+        if (!msg || msg->message != WM_SIZING || msg->hwnd != hwnd)
+            return false;
+        auto* rc = reinterpret_cast<RECT*>(msg->lParam);
+        if (!rc)
+            return false;
+
+        // 边框/阴影尺寸（外框 - 客户区），随窗口缩放保持不变。
+        const int frameW = std::max(0, window->frameGeometry().width() - window->width());
+        const int frameH = std::max(0, window->frameGeometry().height() - window->height());
+
+        const int outerW = rc->right - rc->left;
+        const int outerH = rc->bottom - rc->top;
+        const int videoW = std::max(1, outerW - frameW - extraWidth);
+        const int videoH = std::max(1, outerH - frameH - extraHeight);
+
+        const UINT edge = UINT(msg->wParam);
+        const bool horizontalDrag = (edge == WMSZ_LEFT || edge == WMSZ_RIGHT);
+
+        if (horizontalDrag) {
+            // 横向拖动：高度跟着宽度走
+            const int wantVideoH = std::max(1, int(std::lround(videoW / aspect)));
+            const int wantOuterH = wantVideoH + extraHeight + frameH;
+            if (edge == WMSZ_LEFT)
+                rc->bottom = rc->top + wantOuterH;   // 顶边固定
+            else
+                rc->bottom = rc->top + wantOuterH;
+        } else if (edge == WMSZ_TOP || edge == WMSZ_BOTTOM) {
+            // 纵向拖动：宽度跟着高度走（左边固定，向右伸展）
+            const int wantVideoW = std::max(1, int(std::lround(videoH * aspect)));
+            const int wantOuterW = wantVideoW + extraWidth + frameW;
+            rc->right = rc->left + wantOuterW;
+        } else {
+            // 角拖动：按宽度算高度，保持被拖动的那个角不动
+            const int wantVideoH = std::max(1, int(std::lround(videoW / aspect)));
+            const int wantOuterH = wantVideoH + extraHeight + frameH;
+            const bool topEdge = (edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT);
+            if (topEdge)
+                rc->top = rc->bottom - wantOuterH;
+            else
+                rc->bottom = rc->top + wantOuterH;
+        }
+        return false;   // 让 Qt 继续处理（我们只改了 RECT）
+    }
+};
+
+} // namespace
+#endif
 namespace cpap {
 
 bool hasDesktopWindowChrome() {
@@ -59,6 +133,34 @@ void applyNativeWindowFrame(QWindow* window) {
     (void)window;
 #endif
 }
+
+void setWindowResizeAspect(QWindow* window, bool enabled, double aspect, int extraWidth,
+                           int extraHeight)
+{
+#if defined(Q_OS_WIN)
+    // WM_SIZING 钩子：在系统真正改变窗口大小之前，把 RECT 修正成「画面保持宽高比」。
+    // 用原生事件过滤器（在 Qt 自己的处理之前收到消息），就地修改 RECT 即可。
+    static WindowAspectFilter filter;
+    static bool installed = false;
+    if (!installed) {
+        QCoreApplication::instance()->installNativeEventFilter(&filter);
+        installed = true;
+    }
+    filter.window = window;
+    filter.hwnd = window ? reinterpret_cast<HWND>(window->winId()) : nullptr;
+    filter.enabled = enabled && window && aspect > 0.01;
+    filter.aspect = aspect > 0.01 ? aspect : 16.0 / 9.0;
+    filter.extraWidth = extraWidth;
+    filter.extraHeight = extraHeight;
+#else
+    (void)window;
+    (void)enabled;
+    (void)aspect;
+    (void)extraWidth;
+    (void)extraHeight;
+#endif
+}
+
 
 bool supportsNativeHdrWindow() {
 #if defined(Q_OS_WIN)

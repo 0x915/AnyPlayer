@@ -580,6 +580,13 @@ void AppController::updateVideoSurfaceSize(int width, int height) {
     if (player_) player_->setSurfaceSize(width, height);
 }
 
+void AppController::setResizeAspectLock(QObject* windowObject, bool enabled, double aspect,
+                                        int extraWidth, int extraHeight) {
+    // 平台差异留在 src/platform：这里只做类型转换。
+    cpap::setWindowResizeAspect(qobject_cast<QWindow*>(windowObject), enabled, aspect,
+                                extraWidth, extraHeight);
+}
+
 bool AppController::triggerActionByName(const QString& action, QPointF scenePos) {
     pointerPos_ = scenePos;
     emit pointerPosChanged();

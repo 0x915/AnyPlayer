@@ -18,6 +18,12 @@ bool hasDesktopWindowChrome();
 /// 与系统对话框的边框一致；其他平台为空实现。
 void applyNativeWindowFrame(QWindow* window);
 
+/// 调整窗口大小时锁定画面宽高比（Windows：WM_SIZING 钩子；其他平台为空实现）。
+/// extraWidth / extraHeight 是客户区里「不属于画面」的尺寸
+/// （侧板栏宽度、标题栏 + 进度条 + 工具栏高度），用来反推画面区域。
+void setWindowResizeAspect(QWindow* window, bool enabled, double aspect, int extraWidth,
+                           int extraHeight);
+
 /// 是否支持原生 HDR 视频窗口（Windows D3D11 + --wid）。
 bool supportsNativeHdrWindow();
 

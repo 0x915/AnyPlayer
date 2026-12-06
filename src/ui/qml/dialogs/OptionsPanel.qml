@@ -137,6 +137,7 @@ Item {
         property bool rememberWindowPos: true
         property bool rememberWindowSize: true
         property bool titleBarFileName: true
+        property bool keepAspectOnResize: false
 
         // 工具栏
         property string toolbarLayout: ""
@@ -211,6 +212,7 @@ Item {
         draft.rememberWindowPos = app.settings.get("ui/rememberWindowPos", true)
         draft.rememberWindowSize = app.settings.get("ui/rememberWindowSize", true)
         draft.titleBarFileName = app.settings.get("ui/titleBarFileName", true)
+        draft.keepAspectOnResize = app.settings.get("ui/keepAspectOnResize", false)
 
         draft.toolbarLayout = app.settings.get("ui/toolbar/layout", Toolbar.defaultLayout)
 
@@ -274,6 +276,7 @@ Item {
         app.settings.set("playback/rememberPosition", draft.rememberPosition)
         app.settings.set("ui/rememberWindowSize", draft.rememberWindowSize)
         app.settings.set("ui/titleBarFileName", draft.titleBarFileName)
+        app.settings.set("ui/keepAspectOnResize", draft.keepAspectOnResize)
 
         app.settings.set("ui/toolbar/layout",
                           draft.toolbarLayout.length > 0 ? draft.toolbarLayout : Toolbar.defaultLayout)
@@ -488,6 +491,11 @@ Item {
                                             text: qsTr("在标题栏显示文件名")
                                             draft: panel.draftRef
                                             key: "titleBarFileName"
+                                        }
+                                        OptCheck {
+                                            text: qsTr("调整窗口大小时保持画面比例")
+                                            draft: panel.draftRef
+                                            key: "keepAspectOnResize"
                                         }
                                     }
 

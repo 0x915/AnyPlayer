@@ -143,6 +143,11 @@ public slots:
     /// 当前窗口所在屏幕的工作区（逻辑像素，已排除任务栏）
     Q_INVOKABLE QRect workArea(QObject* windowObject) const;
 
+    /// 调整窗口大小时锁定画面宽高比（设置 → 界面 → 窗口）。
+    /// extraWidth/extraHeight 是客户区里不属于画面的尺寸（侧板栏、标题栏+底栏）。
+    Q_INVOKABLE void setResizeAspectLock(QObject* windowObject, bool enabled, double aspect,
+                                         int extraWidth, int extraHeight);
+
 signals:
     void screenChanged();
     void fullscreenChanged();

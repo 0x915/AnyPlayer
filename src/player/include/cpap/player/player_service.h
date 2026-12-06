@@ -35,6 +35,11 @@ class PlayerService : public QObject, public IStatusSink {
     Q_PROPERTY(QString outputHdr READ outputHdr NOTIFY statusChanged)
     Q_PROPERTY(QString sourceHdr READ sourceHdr NOTIFY statusChanged)
     Q_PROPERTY(QString videoInfo READ videoInfo NOTIFY statusChanged)
+    /// 源视频尺寸（未知为 0）。窗口等比缩放与预览信息要用。
+    Q_PROPERTY(int videoWidth READ videoWidth NOTIFY statusChanged)
+    Q_PROPERTY(int videoHeight READ videoHeight NOTIFY statusChanged)
+    /// 源视频帧率（未知为 0）。预览信息栏显示当前秒内帧位置/全局帧号要用。
+    Q_PROPERTY(double videoFps READ videoFps NOTIFY statusChanged)
     Q_PROPERTY(QString audioInfo READ audioInfo NOTIFY statusChanged)
     Q_PROPERTY(QVariantList chapters READ chapters NOTIFY chaptersChanged)
     Q_PROPERTY(bool previewSupported READ previewSupported NOTIFY previewSupportedChanged)
@@ -74,6 +79,9 @@ public:
     QString outputHdr() const;
     QString sourceHdr() const;
     QString videoInfo() const;
+    int videoWidth() const { return status_.media.width; }
+    int videoHeight() const { return status_.media.height; }
+    double videoFps() const { return status_.media.fps; }
     QString audioInfo() const;
     QVariantList chapters() const;
     QString errorText() const;

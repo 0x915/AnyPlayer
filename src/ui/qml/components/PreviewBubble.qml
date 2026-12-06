@@ -8,6 +8,8 @@ Rectangle {
 
     /// 底部叠加的时间/章节文字
     property string labelText: ""
+    /// 右下角的帧信息（帧率 / 当前秒内帧位 / 全局帧号）
+    property string infoText: ""
     property real thumbHeight: 160
     /// 预览帧的实际宽高比（由 Image 回填）。固定 16:9 会让 4:3 / 2.35:1 的片子
     /// 在气泡左右留出黑边——气泡宽度必须跟着画面走。
@@ -66,14 +68,26 @@ Rectangle {
         color: "#99000000"
 
         Text {
-            anchors.fill: parent
+            id: labelLeft
+            anchors.left: parent.left
             anchors.leftMargin: 5
-            anchors.rightMargin: 5
-            verticalAlignment: Text.AlignVCenter
+            anchors.right: infoRight.left
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
             text: bubble.labelText
             color: Mpc.text
             font.pixelSize: 11
             elide: Text.ElideRight
+        }
+
+        Text {
+            id: infoRight
+            anchors.right: parent.right
+            anchors.rightMargin: 5
+            anchors.verticalCenter: parent.verticalCenter
+            text: bubble.infoText
+            color: Mpc.textDim
+            font.pixelSize: 11
         }
     }
 

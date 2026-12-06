@@ -58,17 +58,17 @@ function timeMs(ms) {
                  : pad2(m) + ":" + pad2(s) + "." + pad3(milli)
 }
 
-// 帧模式的时间：0:02:16/3（斜线后是“这一秒里的第几帧”，按取样帧率计）
-function timeFrame(ms, fps) {
+
+
+// 固定 HH:MM:SS.MS（小时位始终存在）——预览气泡左下角用
+function timeHms(ms) {
     if (!isFinite(ms) || ms < 0) ms = 0
-    var rate = Math.max(1, Math.round(fps || 1))
     var total = Math.floor(ms / 1000)
+    var milli = Math.floor(ms) % 1000
     var h = Math.floor(total / 3600)
     var m = Math.floor((total % 3600) / 60)
     var s = total % 60
     var pad2 = function (v) { return (v < 10 ? "0" : "") + v }
-    var base = h > 0 ? h + ":" + pad2(m) + ":" + pad2(s) : pad2(m) + ":" + pad2(s)
-    var frame = Math.round((ms % 1000) * rate / 1000)
-    if (frame >= rate) frame = rate - 1
-    return base + "/" + pad2(frame)
+    var pad3 = function (v) { return (v < 10 ? "00" : (v < 100 ? "0" : "")) + v }
+    return pad2(h) + ":" + pad2(m) + ":" + pad2(s) + "." + pad3(milli)
 }
