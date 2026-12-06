@@ -61,6 +61,14 @@ ApplicationWindow {
         settingsRevision
         return app.settings.get("ui/previewStepFps", 10)
     }
+    /// 预览气泡的相对大小（0.5~1.5 倍，设置 → 播放 → 进度条帧预览）
+    readonly property real previewScale: {
+        settingsRevision
+        // 注意：不能用 `get(key, 1.0)`——QML 会把字面量 1.0 传成 int，SettingsStore
+        // 按 fallback 类型转换就会走 toInt()，把 "1.5" 读成 0。用字符串再 parseFloat。
+        const v = parseFloat(app.settings.get("ui/previewScale", "1.0"))
+        return Math.max(0.5, Math.min(1.5, isNaN(v) ? 1.0 : v))
+    }
 
     function settingBool(key, fallback) {
         settingsRevision
@@ -538,6 +546,7 @@ ApplicationWindow {
                 previewStepMs: window.previewStepMs
                 previewStepPx: window.previewStepPx
                 previewStepFps: window.previewStepFps
+                previewPixelHeight: window.previewPixelHeight
             }
 
             // 进度条输入槽（滑块自身处理；未来可在这里绑定滚轮/右键）
@@ -561,8 +570,15 @@ ApplicationWindow {
     // 视频已经是场景图纹理（NativePipeline），浮层直接叠在场景里即可：
     // 不再需要「置顶 + 穿透」的独立窗口——那种窗口在无边框自绘窗口上既难对齐，
     // 又会引入合成鼠标事件（曾把进度条拽回开头）。
-    readonly property real previewThumbHeight:
-        Math.min(200, Math.max(96, Math.round(Math.min(window.width, window.height) * 0.28)))
+    readonly property real previewThumbHeight: {
+        const base = Math.min(200, Math.max(96, Math.round(Math.min(window.width, window.height) * 0.28)))
+        return Math.round(base * window.previewScale)
+    }
+    /// 交给缩略图解码器的目标高度（物理像素）：与气泡实际像素高度一致，
+    /// 否则 Qt 会把小图放大 → 预览发虚。
+    readonly property int previewPixelHeight:
+        Math.max(32, Math.round(previewThumbHeight
+                                * (window.screen ? window.screen.devicePixelRatio : 1)))
     readonly property int previewLabelMs: seekBar.requestMs
     readonly property var previewChapterInfo: seekBar.chapterAt(previewLabelMs)
     readonly property string previewLabel: (seekBar.previewMode === "frame"
@@ -580,6 +596,7 @@ ApplicationWindow {
         z: 45
         visible: window.previewVisible
         thumbHeight: window.previewThumbHeight
+        pixelHeight: window.previewPixelHeight
         labelText: window.previewLabel
 
         // 优先放在光标右上方；右边放不下就翻到左上方

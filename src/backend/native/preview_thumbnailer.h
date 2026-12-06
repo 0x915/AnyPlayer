@@ -38,7 +38,7 @@ public slots:
     /// 换片：重建第二路解码器（在不同线程里做，不阻塞 UI）。
     void openFile(const QString& path);
     /// 请求 positionMs 处的缩略图；exact=false 时允许返回最近的关键帧。
-    void requestFrame(qint64 positionMs, bool exact);
+    void requestFrame(qint64 positionMs, bool exact, int pixelHeight);
     /// 停止工作线程（应用退出时调用）。
     void shutdown();
 
@@ -59,6 +59,7 @@ private:
     struct Request {
         qint64 positionMs = -1;
         bool exact = true;
+        int pixelHeight = 240;   ///< 目标高度（物理像素），与预览气泡一致
     };
 
     std::unique_ptr<pipeline::FrameGrabber> grabber_;   ///< 仅工作线程访问

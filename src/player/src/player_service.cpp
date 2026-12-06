@@ -243,7 +243,7 @@ void PlayerService::setVideoOption(const QString& name, const QString& value) {
 
 void PlayerService::setPreviewBackend(bool available,
                                       std::function<void(const QString&)> openFile,
-                                      std::function<void(qint64, bool)> requestFrame) {
+                                      std::function<void(qint64, bool, int)> requestFrame) {
     previewOpen_ = std::move(openFile);
     previewRequest_ = std::move(requestFrame);
 
@@ -281,7 +281,7 @@ void PlayerService::requestPreviewAt(int positionMs, int maxHeight, bool exact) 
 
     // 优先用第二路解码取「指定时刻」的帧（悬停与拖动都可用）
     if (previewSupported_ && previewRequest_) {
-        previewRequest_(positionMs, exact);
+        previewRequest_(positionMs, exact, pendingPreviewHeight_);
         return;
     }
 

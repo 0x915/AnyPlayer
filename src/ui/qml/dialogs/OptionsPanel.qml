@@ -149,6 +149,7 @@ Item {
         // 播放 · 进度条帧预览采样网格
         property string previewMode: "time"   // time | pixel | frame
         property int previewStepMs: 500
+    property real previewScale: 1.0   // 预览气泡的相对大小（0.5~1.5 倍）
         property int previewStepPx: 10
         property int previewStepFps: 10
 
@@ -218,6 +219,7 @@ Item {
         draft.volumeStep = app.settings.get("playback/volumeStep", 5)
         draft.previewMode = app.settings.get("ui/previewMode", "time")
         draft.previewStepMs = app.settings.get("ui/previewStepMs", 500)
+        draft.previewScale = parseFloat(app.settings.get("ui/previewScale", "1.0"))
         draft.previewStepPx = app.settings.get("ui/previewStepPx", 10)
         draft.previewStepFps = app.settings.get("ui/previewStepFps", 10)
 
@@ -281,6 +283,7 @@ Item {
         app.settings.set("playback/volumeStep", draft.volumeStep)
         app.settings.set("ui/previewMode", draft.previewMode)
         app.settings.set("ui/previewStepMs", draft.previewStepMs)
+        app.settings.set("ui/previewScale", draft.previewScale)
         app.settings.set("ui/previewStepPx", draft.previewStepPx)
         app.settings.set("ui/previewStepFps", draft.previewStepFps)
 
@@ -1172,6 +1175,24 @@ Item {
                                     MpcGroupBox {
                                         width: parent.width
                                         title: qsTr("进度条帧预览")
+
+                                        OptRow {
+                                            label: qsTr("预览大小")
+                                            OptSlider {
+                                                Layout.fillWidth: true
+                                                draft: panel.draftRef
+                                                key: "previewScale"
+                                                from: 0.5
+                                                to: 1.5
+                                                stepSize: 0.1
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 52
+                                                text: Math.round(draft.previewScale * 100) + " %"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
 
                                         OptRow {
                                             label: qsTr("采样方式")

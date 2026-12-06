@@ -12,6 +12,8 @@ Rectangle {
     /// 预览帧的实际宽高比（由 Image 回填）。固定 16:9 会让 4:3 / 2.35:1 的片子
     /// 在气泡左右留出黑边——气泡宽度必须跟着画面走。
     property real frameAspect: 16 / 9
+    /// 气泡的物理像素高度（= 缩略图解码的目标高度），用于让 Qt 1:1 贴图不发虚。
+    property int pixelHeight: 0
 
     readonly property real thumbWidth: Math.max(1, Math.round(thumbHeight * frameAspect))
     readonly property bool hasFrame: app.player.previewSupported
@@ -32,7 +34,10 @@ Rectangle {
         source: bubble.hasFrame
                 ? "image://preview/thumb?" + app.player.previewRevision
                 : ""
-        sourceSize.height: Math.round(bubble.thumbHeight * 2)
+        // 与解码侧的目标高度一致（物理像素）：既不放大也不缩小，画面最锐利。
+        sourceSize.height: bubble.pixelHeight > 0
+                           ? bubble.pixelHeight
+                           : Math.round(bubble.thumbHeight * 2)
         fillMode: Image.PreserveAspectFit
         cache: false
         asynchronous: true

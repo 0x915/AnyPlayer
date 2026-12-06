@@ -10,6 +10,7 @@
 // （UI 层本来就是 SDR 内容，由 Qt 负责合成到 HDR 交换链）。
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -60,6 +61,12 @@ public:
     /// 抓取 positionMs 附近的一帧。
     /// exact=false 时允许返回跳转到的关键帧（更快）；exact=true 会解码到目标时刻。
     bool grab(int64_t positionMs, bool exact, GrabbedImage* out, std::string* err);
+
+    /// 输出高度（像素）：预览气泡的实际像素高度，保证 1:1 不发虚。
+    void setTargetHeight(int height)
+    {
+        targetHeight_ = std::clamp(height, 32, 1080);
+    }
 
 private:
     bool openDecoder(std::string* err);

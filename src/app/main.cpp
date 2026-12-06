@@ -217,8 +217,8 @@ int main(int argc, char** argv) {
                      });
     playerService->setPreviewBackend(
         true, [thumbnailer](const QString& path) { thumbnailer->openFile(path); },
-        [thumbnailer](qint64 positionMs, bool exact) {
-            thumbnailer->requestFrame(positionMs, exact);
+        [thumbnailer](qint64 positionMs, bool exact, int pixelHeight) {
+            thumbnailer->requestFrame(positionMs, exact, pixelHeight);
         });
 #endif
     cpap::InputRouter inputRouter;

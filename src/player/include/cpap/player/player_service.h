@@ -82,7 +82,7 @@ public:
     /// 由 app 注入的缩略图后端（第二路解码），保持 player 层与具体后端解耦。
     void setPreviewBackend(bool available,
                            std::function<void(const QString&)> openFile,
-                           std::function<void(qint64, bool)> requestFrame);
+                           std::function<void(qint64, bool, int)> requestFrame);
     /// 只切换「预览当前是否可用」，不动已注入的后端回调。
     /// 缩略图在某个文件上打不开时置 false，换片成功后能再置回 true。
     void setPreviewAvailable(bool available);
@@ -155,7 +155,7 @@ private:
     int previewFailures_ = 0;
     int pendingPreviewHeight_ = 72;
     std::function<void(const QString&)> previewOpen_;
-    std::function<void(qint64, bool)> previewRequest_;
+    std::function<void(qint64, bool, int)> previewRequest_;
     QString previewPath_;
 };
 

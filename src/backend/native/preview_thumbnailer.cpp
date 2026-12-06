@@ -57,7 +57,7 @@ void PreviewThumbnailer::openFile(const QString& path)
     cv_.notify_all();
 }
 
-void PreviewThumbnailer::requestFrame(qint64 positionMs, bool exact)
+void PreviewThumbnailer::requestFrame(qint64 positionMs, bool exact, int pixelHeight)
 {
     if (positionMs < 0)
         return;
@@ -66,6 +66,7 @@ void PreviewThumbnailer::requestFrame(qint64 positionMs, bool exact)
         // 只保留最新的请求：快速划过进度条时不要排队解一堆帧。
         request_.positionMs = positionMs;
         request_.exact = exact;
+        request_.pixelHeight = pixelHeight > 0 ? pixelHeight : kThumbHeight;
         hasRequest_ = true;
     }
     ensureThread();
@@ -125,6 +126,8 @@ void PreviewThumbnailer::workerLoop()
         }
 
         const qint64 positionMs = req.positionMs;
+        // 输出高度跟气泡的实际像素高度一致；否则 Qt 会把小图放大，预览发虚。
+        grabber_->setTargetHeight(req.pixelHeight);
         pipeline::GrabbedImage image;
         std::string err;
         const bool ok = grabber_->grab(positionMs, req.exact, &image, &err);

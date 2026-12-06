@@ -25,6 +25,8 @@ Item {
     property int previewStepMs: 500       // time 模式：每格多少毫秒
     property int previewStepPx: 10        // pixel 模式：每格多少像素
     property int previewStepFps: 10       // frame 模式：每秒多少格
+    /// 缩略图的目标高度（物理像素），由 Main 按气泡实际大小注入。
+    property int previewPixelHeight: 200
 
     readonly property real duration: Math.max(1, app.player.durationMs)
     readonly property real positionFraction:
@@ -148,7 +150,7 @@ Item {
     function requestPreviewNow(exact) {
         if (!app.player.previewSupported) return
         root.lastPreviewAt = Date.now()
-        app.player.requestPreviewAt(root.requestMs, 84, exact)
+        app.player.requestPreviewAt(root.requestMs, root.previewPixelHeight, exact)
     }
 
     function schedulePreview() {
