@@ -200,6 +200,9 @@ void AppController::openUrl(const QUrl& url) {
     if (contentHandle_ >= 0) closePlayableHandle(contentHandle_);
     contentHandle_ = handle;
 
+    // 通知 UI 回到播放视图（文件管理器/系统选择器打开文件后要切回去）
+    emit mediaOpening();
+
     const bool remember = settings_->get(QStringLiteral("playback/rememberPosition"), true).toBool();
     pendingResumeMs_ = remember
         ? settings_->get(resumeKey(currentUrl_), 0).toLongLong()
@@ -649,6 +652,14 @@ QUrl AppController::pathToUrl(const QString& path) const {
     if (path.isEmpty())
         return {};
     return QUrl::fromLocalFile(QDir::fromNativeSeparators(path));
+}
+
+QString AppController::localPath(const QUrl& url) const {
+    // 系统文件对话框返回 file: URL；本地路径直接返回。
+    if (url.isLocalFile())
+        return QDir::fromNativeSeparators(url.toLocalFile());
+    const QString s = url.toString();
+    return s.startsWith(QStringLiteral("file:")) ? QDir::fromNativeSeparators(url.toLocalFile()) : s;
 }
 
 bool AppController::triggerActionByName(const QString& action, QPointF scenePos) {

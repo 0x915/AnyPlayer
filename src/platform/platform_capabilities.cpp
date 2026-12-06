@@ -27,7 +27,12 @@
 #pragma comment(lib, "dxgi.lib")
 #endif
 
+#include <QDir>
 #include <QWindow>
+
+#if defined(Q_OS_ANDROID)
+#include "android_file_picker.h"
+#endif
 
 #if defined(Q_OS_WIN)
 #include <QAbstractNativeEventFilter>
@@ -176,6 +181,7 @@ QString normalizeNetworkPath(const QString& path) {
     return path;
 #endif
 }
+
 bool supportsNativeHdrWindow() {
 #if defined(Q_OS_WIN)
     return true;

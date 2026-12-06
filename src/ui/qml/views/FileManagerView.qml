@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Qt.labs.folderlistmodel
 import "../theme/MpcTheme.js" as Mpc
@@ -168,10 +169,18 @@ Item {
                     enabled: view.places.home !== undefined
                     onClicked: view.navigate(view.places.home)
                 }
+                // 系统原生文件选择器（Qt Quick Dialogs 的原生实现：
+                // Windows 上是系统「打开文件」对话框，Android 上是 SAF）
+                MpcButton {
+                    text: qsTr("系统选择…")
+                    toolTip: qsTr("使用系统文件对话框打开文件")
+                    onClicked: systemPicker.open()
+                }
 
                 MpcTextField {
                     id: pathField
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 120
                     text: view.currentPath
                     placeholderText: qsTr("输入路径，或 \\\\服务器\\共享")
                     onAccepted: view.navigate(text)
@@ -184,9 +193,33 @@ Item {
                     }
                 }
 
+                MpcButton {
+                    text: qsTr("转到")
+                    onClicked: view.navigate(pathField.text)
+                }
+            }
+        }
+
+        // ---------- 筛选 / 排序栏 ----------
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 34
+            color: Mpc.panel
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 6
+
+                Text {
+                    text: qsTr("筛选")
+                    color: Mpc.textDim
+                    font.pixelSize: Mpc.fontSmallPx
+                }
                 MpcComboBox {
                     id: filterBox
-                    Layout.preferredWidth: 150
+                    Layout.preferredWidth: 140
                     model: view.filterPresets.map(function (p) { return p.label })
                     currentIndex: view.filterIndex
                     onActivated: {
@@ -197,11 +230,17 @@ Item {
 
                 MpcTextField {
                     id: queryField
-                    Layout.preferredWidth: 150
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 110
                     placeholderText: qsTr("名称包含…")
                     onTextChanged: view.nameQuery = text
                 }
 
+                Text {
+                    text: qsTr("排序")
+                    color: Mpc.textDim
+                    font.pixelSize: Mpc.fontSmallPx
+                }
                 MpcComboBox {
                     id: sortBox
                     Layout.preferredWidth: 110
@@ -215,11 +254,6 @@ Item {
                     text: view.sortDescending ? "↓" : "↑"
                     toolTip: view.sortDescending ? qsTr("降序（点按切换）") : qsTr("升序（点按切换）")
                     onClicked: view.setSort(view.sortIndex, !view.sortDescending)
-                }
-
-                MpcButton {
-                    text: qsTr("转到")
-                    onClicked: view.navigate(pathField.text)
                 }
             }
         }
@@ -479,6 +513,21 @@ Item {
                 }   // ListView
             }       // Rectangle（列表底衬）
         }
+    }
+
+    // 系统文件对话框（原生：Windows 走系统「打开文件」，Android 走 SAF）
+    FileDialog {
+        id: systemPicker
+        title: qsTr("打开媒体文件")
+        fileMode: FileDialog.OpenFile
+        currentFolder: view.currentPath.length > 0 ? app.pathToUrl(view.currentPath) : ""
+        nameFilters: [
+            qsTr("媒体与字幕") + " (*.mp4 *.mkv *.webm *.mov *.avi *.wmv *.ts *.m2ts *.mts "
+                + "*.flv *.m4v *.mpg *.mpeg *.ogv *.3gp *.mp3 *.flac *.aac *.m4a *.opus "
+                + "*.wav *.ogg *.wma *.ape *.ass *.ssa *.srt *.sub *.idx *.sup *.vtt *.smi)",
+            qsTr("所有文件") + " (*)"
+        ]
+        onAccepted: view.fileActivated(app.localPath(selectedFile))
     }
 
     // 添加网络位置：窗口内的 Popup（不创建子窗口）

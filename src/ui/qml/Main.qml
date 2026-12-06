@@ -952,6 +952,11 @@ ApplicationWindow {
             }
         }
         function onOpenFileRequested() { window.setView("files") }
+        function onMediaOpening() {
+            // 系统文件选择器 / 拖放 / 命令行打开文件后，回到播放视图
+            if (window.currentView !== "player")
+                window.setView("player")
+        }
         function onBackRequested() {
             if (window.currentView !== "player")
                 window.setView("player")

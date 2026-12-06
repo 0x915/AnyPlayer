@@ -158,6 +158,8 @@ public slots:
     Q_INVOKABLE QString parentPath(const QString& path) const;
     /// 本地路径 → file: URL（文件夹列表模型要 URL）
     Q_INVOKABLE QUrl pathToUrl(const QString& path) const;
+    /// file: URL → 本地路径（系统文件对话框返回的是 URL）
+    Q_INVOKABLE QString localPath(const QUrl& url) const;
     /// 把 smb://host/share/path 规范成当前平台可用的路径
     /// （Windows → \\host\share\path；其他平台原样返回，由后续后端处理）。
     Q_INVOKABLE QString normalizeSharePath(const QString& path) const;
@@ -176,6 +178,8 @@ signals:
     /// 「返回」（Esc / 手柄 B / 返回键）且没有其他消费者时触发：
     /// 单窗口下由 UI 决定把设置/文件视图切回播放器。
     void backRequested();
+    /// 即将打开新媒体（含系统文件选择器 / 拖放 / 命令行）：UI 应回到播放视图。
+    void mediaOpening();
     void focusMoveRequested(int direction);
     void openFileRequested();
     void openUrlRequested();
