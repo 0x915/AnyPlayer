@@ -28,9 +28,9 @@ ApplicationWindow {
     // 内嵌 UI 模式（Android 默认）：子窗口全部嵌入主窗口，变成浮动面板 + 侧板栏。
     readonly property bool embedded: app.embeddedUi
     property int dockTabIndex: 0
-    // 用户期望的侧板栏宽度（持久化：ui/sidePanelWidth / ui/leftPanelWidth）
-    property int dockWidth: window.settingInt("ui/sidePanelWidth", 320)
-    property int leftDockWidth: window.settingInt("ui/leftPanelWidth", 240)
+    // 用户期望的侧板栏宽度（持久化：ui/sidePanelWidth / ui/leftPanelWidth，单位为 100% 缩放）
+    property int dockWidth: window.storedLength("ui/sidePanelWidth", 320)
+    property int leftDockWidth: window.storedLength("ui/leftPanelWidth", 240)
     // 实际生效的宽度：靠屏幕右侧放不下时会压缩，绝不靠移动窗口来腾地方
     property int sidecarEffectiveWidth: 320
 
@@ -83,9 +83,42 @@ ApplicationWindow {
         settingsRevision
         return app.settings.get(key, fallback)
     }
+
+    // ---------- 高分屏尺寸持久化 ----------
+    // 所有「尺寸」都以 **100% 缩放时的像素（= 物理像素）** 存盘：存 = 逻辑值 × DPR，
+    // 取 = 存值 ÷ 当前 DPR。这样改系统缩放后，窗口/侧板栏占屏幕的比例保持不变
+    // （缩放从 100% 提到 150%，逻辑尺寸会相应变小，而物理尺寸不变）。
+    readonly property real uiScale: {
+        const dpr = window.screen ? window.screen.devicePixelRatio : 0
+        return dpr > 0 ? dpr : 1
+    }
+    /// 读取以「100% 缩放」为单位保存的尺寸，换算成当前逻辑值；不存在时用逻辑默认值
+    function storedLength(key, fallbackLogical) {
+        settingsRevision
+        if (!app.settings.contains(key))
+            return fallbackLogical
+        return Math.round(app.settings.get(key, 0) / window.uiScale)
+    }
+    /// 把逻辑值按当前缩放换算成「100% 缩放」单位后写盘
+    function saveLength(key, logicalValue) {
+        app.settings.set(key, Math.round(logicalValue * window.uiScale))
+    }
+    /// 老配置里的尺寸是「当时的逻辑像素」，首次升级时按当前 DPR 换算一次
+    function migrateSizeUnits() {
+        if (app.settings.get("ui/sizeUnit", 0) >= 1)
+            return
+        const dpr = window.uiScale
+        const keys = ["ui/windowWidth", "ui/windowHeight", "ui/windowX", "ui/windowY",
+                      "ui/sidePanelWidth", "ui/leftPanelWidth"]
+        for (var i = 0; i < keys.length; ++i) {
+            if (app.settings.contains(keys[i]))
+                app.settings.set(keys[i], Math.round(app.settings.get(keys[i], 0) * dpr))
+        }
+        app.settings.set("ui/sizeUnit", 1)
+    }
     /// 侧板栏宽度写回设置（拖动中缝松手时调用）
     function savePanelWidth(key, value) {
-        app.settings.set(key, value)
+        window.saveLength(key, value)
     }
     readonly property bool windowResizable:
         app.windowChromeAvailable && !window.maximized && !app.fullscreen
@@ -196,8 +229,9 @@ ApplicationWindow {
 
     function restoreWindowGeometry() {
         const wa = app.workArea(window)
-        var w = app.settings.get("ui/windowWidth", 1200)   // 内容区宽度（不含侧板栏）
-        var h = app.settings.get("ui/windowHeight", 720)
+        // 存盘单位为「100% 缩放」，这里换算成当前缩放下的逻辑值
+        var w = window.storedLength("ui/windowWidth", 1200)   // 内容区宽度（不含侧板栏）
+        var h = window.storedLength("ui/windowHeight", 720)
         if (wa.width > 0) {
             w = Math.min(w, wa.width)
             h = Math.min(h, wa.height)
@@ -208,8 +242,10 @@ ApplicationWindow {
             window.height = h
         }
         if (wa.width > 0 && app.settings.get("ui/rememberWindowPos", true)) {
-            const px = app.settings.get("ui/windowX", wa.x + Math.max(0, (wa.width - window.width) / 2))
-            const py = app.settings.get("ui/windowY", wa.y + Math.max(0, (wa.height - window.height) / 2))
+            const px = window.storedLength("ui/windowX",
+                                           wa.x + Math.max(0, (wa.width - window.width) / 2))
+            const py = window.storedLength("ui/windowY",
+                                           wa.y + Math.max(0, (wa.height - window.height) / 2))
             window.x = Math.max(wa.x, Math.min(px, wa.x + wa.width - window.width))
             window.y = Math.max(wa.y, Math.min(py, wa.y + wa.height - window.height))
         } else if (wa.width > 0) {
@@ -224,13 +260,13 @@ ApplicationWindow {
     function saveWindowGeometry() {
         if (window.maximized || app.fullscreen) return
         if (app.settings.get("ui/rememberWindowSize", true)) {
-            // 记内容区宽度（不含为侧板栏撑出来的部分）
-            app.settings.set("ui/windowWidth", window.width - window.sidecarExpandExtra)
-            app.settings.set("ui/windowHeight", window.height)
+            // 记内容区宽度（不含为侧板栏撑出来的部分），单位为 100% 缩放
+            window.saveLength("ui/windowWidth", window.width - window.sidecarExpandExtra)
+            window.saveLength("ui/windowHeight", window.height)
         }
         if (app.settings.get("ui/rememberWindowPos", true)) {
-            app.settings.set("ui/windowX", window.x)
-            app.settings.set("ui/windowY", window.y)
+            window.saveLength("ui/windowX", window.x)
+            window.saveLength("ui/windowY", window.y)
         }
     }
 
@@ -1400,6 +1436,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        window.migrateSizeUnits()   // 老配置的逻辑像素 → 100% 缩放单位（一次性）
         if (app.windowChromeAvailable)
             window.restoreWindowGeometry()
         else
