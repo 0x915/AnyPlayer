@@ -22,6 +22,49 @@ Item {
 
     property int sharesRevision: 0
     readonly property var places: app.standardLocations()
+
+    // ---------- 筛选 ----------
+    // 默认只看「媒体 + 字幕」：文件管理器的主要用途是挑片子/挑字幕。
+    readonly property var filterPresets: [
+        { id: "media+sub", label: qsTr("媒体 + 字幕"),
+          filters: ["*.mp4", "*.mkv", "*.webm", "*.mov", "*.avi", "*.wmv", "*.ts", "*.m2ts",
+                    "*.mts", "*.flv", "*.m4v", "*.mpg", "*.mpeg", "*.ogv", "*.3gp", "*.rmvb",
+                    "*.mp3", "*.flac", "*.aac", "*.m4a", "*.opus", "*.wav", "*.ogg", "*.wma",
+                    "*.ape", "*.dts", "*.ac3",
+                    "*.ass", "*.ssa", "*.srt", "*.sub", "*.idx", "*.sup", "*.vtt", "*.smi"] },
+        { id: "video", label: qsTr("仅视频"),
+          filters: ["*.mp4", "*.mkv", "*.webm", "*.mov", "*.avi", "*.wmv", "*.ts", "*.m2ts",
+                    "*.mts", "*.flv", "*.m4v", "*.mpg", "*.mpeg", "*.ogv", "*.3gp", "*.rmvb"] },
+        { id: "audio", label: qsTr("仅音频"),
+          filters: ["*.mp3", "*.flac", "*.aac", "*.m4a", "*.opus", "*.wav", "*.ogg", "*.wma",
+                    "*.ape", "*.dts", "*.ac3"] },
+        { id: "subtitle", label: qsTr("仅字幕"),
+          filters: ["*.ass", "*.ssa", "*.srt", "*.sub", "*.idx", "*.sup", "*.vtt", "*.smi"] },
+        { id: "all", label: qsTr("所有文件"), filters: ["*"] }
+    ]
+    /// 当前筛选方案（持久化到 files/filter）
+    readonly property int filterIndex: {
+        settingsEpoch
+        const saved = app.settings.get("files/filter", "media+sub")
+        for (let i = 0; i < filterPresets.length; ++i)
+            if (filterPresets[i].id === saved) return i
+        return 0
+    }
+    readonly property var activeFilters: filterPresets[filterIndex].filters
+    property int settingsEpoch: 0
+
+    // 名称包含筛选（空 = 不过滤）
+    property string nameQuery: ""
+
+    function entryVisible(fileName, fileIsDir) {
+        if (fileName.startsWith("."))
+            return false
+        if (nameQuery.length > 0 && !fileIsDir
+                && fileName.toLowerCase().indexOf(nameQuery.toLowerCase()) < 0)
+            return false
+        return true
+    }
+
     readonly property var shareList: {
         sharesRevision
         try {
@@ -114,6 +157,24 @@ Item {
                                 pathField.text = view.currentPath
                         }
                     }
+                }
+
+                MpcComboBox {
+                    id: filterBox
+                    Layout.preferredWidth: 150
+                    model: view.filterPresets.map(function (p) { return p.label })
+                    currentIndex: view.filterIndex
+                    onActivated: {
+                        app.settings.set("files/filter", view.filterPresets[currentIndex].id)
+                        view.settingsEpoch++
+                    }
+                }
+
+                MpcTextField {
+                    id: queryField
+                    Layout.preferredWidth: 150
+                    placeholderText: qsTr("名称包含…")
+                    onTextChanged: view.nameQuery = text
                 }
 
                 MpcButton {
@@ -317,18 +378,18 @@ Item {
                     showDirsFirst: true
                     showHidden: false
                     showDotAndDotDot: false
-                    nameFilters: ["*"]
+                    nameFilters: view.activeFilters
                 }
 
                 delegate: Rectangle {
                     required property string fileName
                     required property string filePath
                     required property bool fileIsDir
-                    // Windows 上以「.」开头的名字不算系统隐藏属性，这里额外过滤掉
-                    readonly property bool dotHidden: fileName.startsWith(".")
+                    // 目录始终显示；文件按「扩展名方案 + 名称包含」过滤
+                    readonly property bool entryShown: view.entryVisible(fileName, fileIsDir)
                     width: fileList.width
-                    height: dotHidden ? 0 : 26
-                    visible: !dotHidden
+                    height: entryShown ? 26 : 0
+                    visible: entryShown
                     color: entryHover.containsMouse ? Mpc.faceHover
                                                     : (index % 2 === 0 ? "transparent" : "#0DFFFFFF")
 
