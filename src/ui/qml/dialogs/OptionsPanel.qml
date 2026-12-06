@@ -28,6 +28,8 @@ Item {
         windowSizeMode.length > 0
         ? windowSizeMode === "dynamic"
         : (app.windowChromeAvailable && !app.fullscreen && !app.embeddedUi)
+    /// 当前 UI 布局（desktop / tablet / phone）：自动切换已移除，这里只做回显与手动切换
+    property string uiLayout: "desktop"
 
     signal closeRequested()
     signal applied()
@@ -490,6 +492,34 @@ Item {
                                     MpcGroupBox {
                                         width: parent.width
                                         title: qsTr("窗口")
+
+                                        // UI 布局形态：自动切换（按窗口短边判定桌面/平板/手机）已移除，
+                                        // 现在显式选择，方便逐个形态验证 UI
+                                        OptRow {
+                                            label: qsTr("UI 布局")
+                                            MpcComboBox {
+                                                Layout.preferredWidth: 300
+                                                model: [qsTr("桌面"), qsTr("平板"), qsTr("手机")]
+                                                currentIndex: {
+                                                    const v = panel.uiLayout
+                                                    return v === "phone" ? 2 : (v === "tablet" ? 1 : 0)
+                                                }
+                                                onActivated: function (index) {
+                                                    app.settings.set("ui/layoutMode",
+                                                        index === 2 ? "phone"
+                                                                    : (index === 1 ? "tablet" : "desktop"))
+                                                }
+                                            }
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("自动切换已停用，布局由这里手动指定（便于测试）："
+                                                       + "桌面 = 浮动设置面板；平板 = 停靠设置面板；"
+                                                       + "手机 = 设置页全屏单页、且不显示两侧板栏。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
 
                                         // 显式呈现当前窗口尺寸模式：决定哪些能力可用
                                         OptRow {

@@ -356,6 +356,8 @@ qt_add_resources(cpap_app "qml"
         ui/qml/components/MpcTree.qml
         ui/qml/components/FloatingPanel.qml
         ui/qml/components/SidePanel.qml
+        ui/qml/components/PanelTabBar.qml
+        ui/qml/components/PanelFileBrowser.qml
         ui/qml/components/PreviewBubble.qml
         ui/qml/components/RemoteCursor.qml
         ui/qml/components/VideoSurface.qml

@@ -28,23 +28,32 @@ ApplicationWindow {
     // 内嵌 UI 模式（Android 默认）：子窗口全部嵌入主窗口，变成浮动面板 + 侧板栏。
     readonly property bool embedded: app.embeddedUi
     property int dockTabIndex: 0
+    property int leftDockTabIndex: 0
+    readonly property var leftDockTabs: [{ label: qsTr("文件管理器") }]
+    readonly property var dockTabs: [qsTr("播放列表"), qsTr("信息"), qsTr("字幕")]
     // 用户期望的侧板栏宽度（模板化的 UI 数值属性：存 100% 标度、读逻辑值）
     property int dockWidth: app.ui.sidePanelWidth.value
     property int leftDockWidth: app.ui.leftPanelWidth.value
     // 实际生效的宽度：靠屏幕右侧放不下时会压缩，绝不靠移动窗口来腾地方
     property int sidecarEffectiveWidth: 320
 
-    // 响应式布局：手机（短边 < 520）无侧板栏/浮动窗口；
-    // 平板（无桌面外壳且 >= 520）使用右侧停靠设置面板；
-    // 桌面（有窗口外壳且 >= 1000）使用浮动面板（仅内嵌模式）。
-    readonly property int compactLayoutThreshold: 520
-    readonly property bool phoneLayout:
-        Math.min(window.width, window.height) < window.compactLayoutThreshold
+    // ---------- UI 布局模式（手动切换，用于测试） ----------
+    // 自动切换（按窗口短边/宽度判定桌面/平板/手机）已移除，规则待补；
+    // 现在由设置 → 界面 → UI 布局 显式选择，三个形态的差异只体现在：
+    //   · 侧板栏是否可用（phone 无侧板栏）
+    //   · 设置页呈现方式（fullscreen 单页 / docked 停靠 / floating 浮动）
+    readonly property string uiLayout: {
+        settingsRevision
+        return app.settings.get("ui/layoutMode", "desktop")
+    }
+    readonly property bool phoneLayout: window.uiLayout === "phone"
+    readonly property bool tabletLayout: window.uiLayout === "tablet"
     // 自绘标题栏 / 底部进度条+控制条占用的高度（用于停靠设置面板）
     readonly property int chromeTop: (app.windowChromeAvailable && !app.fullscreen) ? 36 : 0
     readonly property int bottomBars: 62
     readonly property string settingsPresentation: {
         if (window.phoneLayout) return "fullscreen"
+        if (window.tabletLayout) return "docked"
         if (app.windowChromeAvailable && window.width >= 1000) return "floating"
         return "docked"
     }
@@ -140,6 +149,8 @@ ApplicationWindow {
     readonly property int resizeMargin: 6
     /// 主窗体边框：2 个物理像素（按缩放取整，高 DPI 下跟着变粗）
     readonly property real windowBorderWidth: app.ui.stroke(2)
+    /// 边框颜色（最大化时系统边框已在，改用浅一档；侧板栏分割线/标题栏分割线都取这个）
+    readonly property color windowBorderColor: window.maximized ? Mpc.borderLight : Mpc.border
     /// 全 UI 统一圆角：直角模式下所有组件一起变直角（app.ui.radius 直接返回 0）
     readonly property int windowRadius: app.ui.radius
     readonly property bool windowRounded: app.ui.rounded
@@ -186,7 +197,7 @@ ApplicationWindow {
     /// 任何情况下都不移动窗口位置：右侧放不下就压缩面板宽度。
     function syncSidecarWindowWidth() {
         if (window.maximized || app.fullscreen || !app.windowChromeAvailable
-                || app.embeddedUi || window.phoneLayout) {
+                || app.embeddedUi) {
             // 窗口尺寸归系统合成器掌握：面板只能从内容区里挖。内容区尺寸记新基准，
             // 免得下一次窗口缩放把这次「面板吃掉的空间」误判成缩放方向。
             window.noteContentSettled()
@@ -211,31 +222,71 @@ ApplicationWindow {
         }
         window.width = contentBefore + want
         window.sidecarExpandExtra = want
-        // 内容区宽度是「窗口宽度 - 面板宽度」，正常情况开关面板不改变它，画面比例本来就没动；
-        // 但一旦被最小宽度 / 工作区余量夹住，内容区就跟着变了 —— 这里直接按内容区宽度
-        // 重算窗口高度（不去读回刚写入的 window.width，那是平台还没落地的值），
-        // 画面区立刻回到视频比例，不必等用户去手动拖一次窗口。
-        window.applyAspectHeightForContentWidth(contentBefore - window.leftDockSpanNow())
+        // 侧板栏只是主窗体的左右两翼：宽度变化不应该改动高度，更不应该动画面尺寸。
+        // 动态窗口下这块宽度完全由「主窗体向右外扩」提供，内容区（= 画面）尺寸与位置不变；
+        // 固定窗口下（最大化/全屏/内嵌）系统不给改窗口，面板只能从内容区里挖，
+        // 画面随之变小并留黑边 —— 这是固定窗口模式下的合理表现。
         window.noteContentSettled()
         // 即改即写：面板开关导致窗口宽度变化，立刻落盘
+        window.saveWindowGeometry()
+    }
+
+    /// 左侧板栏占宽：动态窗口下让主窗体向**左**外扩，画面在屏幕上的位置与尺寸都不变
+    /// （收起/展开左板栏绝不能移动视频输出组件）；固定窗口下只能从内容区里挖。
+    property int leftDockExpandExtra: 0
+
+    function syncLeftDockWindowWidth() {
+        if (window.maximized || app.fullscreen || !app.windowChromeAvailable || app.embeddedUi)
+            return
+        var want = 0
+        if (window.leftDockVisible && window.dynamicWindow)
+            want = window.leftDockWidth
+        const delta = want - window.leftDockExpandExtra
+        if (delta === 0)
+            return
+        var grown = delta
+        var x = window.x - delta
+        if (delta > 0) {
+            const wa = app.workArea(window)
+            if (wa.width > 0 && x < wa.x) {
+                // 已经贴到屏幕左边缘：能外扩多少算多少，剩下的由画面让位（留黑边）
+                grown = Math.max(0, Math.round(window.x - wa.x))
+                x = window.x - grown
+            }
+        }
+        window.x = Math.round(x)
+        window.width = window.width + grown
+        // 只记录「真正由窗口外扩补偿掉的宽度」，收窄时必须回到 0（不能变成负数）
+        window.leftDockExpandExtra = Math.max(0, grown)
+        window.noteContentSettled()
         window.saveWindowGeometry()
     }
 
     Connections {
         target: app
         function onSidePanelVisibleChanged() { window.syncSidecarWindowWidth() }
+        function onLeftPanelVisibleChanged() { window.syncLeftDockWindowWidth() }
         function onFullscreenChanged() {
             // 全屏时窗口形状变直角
             window.applyWindowShape()
             window.syncSidecarWindowWidth()
+            window.syncLeftDockWindowWidth()
         }
     }
 
-    // 面板呈现方式或窗口尺寸模式变化时，窗口宽度要跟着重算
-    onSidePanelModeChanged: window.syncSidecarWindowWidth()
-    onWindowSizeModeChanged: window.syncSidecarWindowWidth()
-    onMaximizedChanged: {
+    // 面板呈现方式 / 窗口尺寸模式 / UI 布局变化时，窗口宽度要跟着重算。
+    // 必须延后一格：这些属性都是绑定，信号处理时下游的 sidecarVisible/leftDockVisible
+    // 还没刷新，直接读会拿到旧值（旧值下"不用改"，于是什么都不会发生）。
+    function syncPanelWindowWidth() {
         window.syncSidecarWindowWidth()
+        window.syncLeftDockWindowWidth()
+    }
+
+    onSidePanelModeChanged: Qt.callLater(window.syncPanelWindowWidth)
+    onUiLayoutChanged: Qt.callLater(window.syncPanelWindowWidth)
+    onWindowSizeModeChanged: Qt.callLater(window.syncPanelWindowWidth)
+    onMaximizedChanged: {
+        Qt.callLater(window.syncPanelWindowWidth)
         window.applyWindowShape()
     }
 
@@ -249,12 +300,15 @@ ApplicationWindow {
                 // 还原的是内容区宽度：此时窗口里已经没有为面板撑出来的部分
                 window.width = Math.max(window.minimumWidth, window.normalGeometry.width)
                 window.sidecarExpandExtra = 0
+                window.leftDockExpandExtra = 0
                 window.syncSidecarWindowWidth()
+                window.syncLeftDockWindowWidth()
             }
         } else {
             // 只记内容区宽度：还原时再按当前面板状态补上
             window.normalGeometry = Qt.rect(window.x, window.y,
-                                            window.width - window.sidecarExpandExtra, window.height)
+                                            window.width - window.sidecarExpandExtra
+                                            - window.leftDockExpandExtra, window.height)
             const wa = app.workArea(window)
             if (wa.width > 0) {
                 window.maximized = true
@@ -264,6 +318,7 @@ ApplicationWindow {
                 window.height = wa.height
                 // 最大化后窗口尺寸归系统掌握，已不再包含为面板撑出的部分
                 window.sidecarExpandExtra = 0
+                window.leftDockExpandExtra = 0
             }
         }
     }
@@ -299,15 +354,18 @@ ApplicationWindow {
         }
         // 面板此时按当前呈现方式补宽度（动态+分屏 → 窗口外扩，其余 → 不占额外空间）
         window.sidecarExpandExtra = 0
+        window.leftDockExpandExtra = 0
         window.syncSidecarWindowWidth()
+        window.syncLeftDockWindowWidth()
     }
 
     function saveWindowGeometry() {
         if (window.maximized || app.fullscreen) return
         if (app.settings.get("ui/rememberWindowSize", true)) {
-            // 记内容区宽度（不含为侧板栏撑出来的部分）；属性内部按 100% 标度立即落盘
-            app.ui.windowSize.value = Qt.size(window.width - window.sidecarExpandExtra,
-                                              window.height)
+            // 记内容区宽度（不含两块侧板栏撑出来的部分）；属性内部按 100% 标度立即落盘
+            app.ui.windowSize.value =
+                Qt.size(window.width - window.sidecarExpandExtra - window.leftDockExpandExtra,
+                        window.height)
         }
         if (app.settings.get("ui/rememberWindowPos", true))
             app.ui.windowPosition.value = Qt.point(window.x, window.y)
@@ -417,7 +475,6 @@ ApplicationWindow {
     }
 
     // 窗口尺寸一变就排一次修正（防抖）：稳定后按内容区比较，判断该跟哪个方向。
-    // 侧板栏开关走的不是这条路 —— 它在 syncSidecarWindowWidth 里同步修正，见那里。
     onWidthChanged: {
         aspectSettleTimer.restart()
         if (window.windowRounded)
@@ -428,41 +485,18 @@ ApplicationWindow {
         if (window.windowRounded)
             window.applyWindowShape()
     }
-    // 左侧板栏开关不改变主窗体尺寸，只会从内容区里挖走宽度 —— 立刻把窗口高度拉回来，
-    // 让画面区继续保持视频比例（等价于右侧板栏的「窗口外扩」，只是方向不同）。
-    onLeftDockVisibleChanged: {
-        // 只读属性的绑定要到本轮事件处理结束才刷新，延迟一格再读 contentWidth 才是新值
-        Qt.callLater(window.correctAspectForLeftDock)
-    }
-    function correctAspectForLeftDock() {
-        window.applyAspectHeightForContentWidth(window.contentWidth)
-        window.noteContentSettled()
-    }
-
-    /// 左侧板栏此刻真正占的宽度（直接由开关状态算，不依赖可能还没刷新的绑定）
-    function leftDockSpanNow() {
-        return (app.leftPanelVisible && !window.phoneLayout && !app.fullscreen)
-               ? window.leftDockWidth : 0
-    }
 
     /// 按「内容区宽度」直接给出应有的窗口高度（不读回窗口当前值，避开平台尚未落地的尺寸）。
     /// 保持比例关闭 / 尺寸不由 App 掌握时什么都不做。
+    /// 注意：只有用户动作（勾选「保持画面比例」）会走这里 —— 侧板栏开关不允许改动高度。
     function applyAspectHeightForContentWidth(contentW) {
         if (!window.keepAspectOnResize || window.videoAspect <= 0 || contentW <= 0)
             return
         if (window.maximized || app.fullscreen || window.phoneLayout)
             return
         const h = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
-        if (window.aspectTargetTooSmall(window.width, h))
-            return
         if (h !== window.height)
             window.height = h
-    }
-
-    /// 自动等比修正不要试图把窗口缩进「紧凑布局」阈值：那会连锁把侧板栏整个隐藏掉。
-    /// 这种极端小窗口宁可留黑边，交给用户手动调整。
-    function aspectTargetTooSmall(w, h) {
-        return !window.phoneLayout && Math.min(w, h) < window.compactLayoutThreshold
     }
 
     function correctAspectRatio() {
@@ -492,7 +526,7 @@ ApplicationWindow {
             // 横向变化：高度跟随宽度（顶边不动）
             newH = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
         }
-        if (!window.aspectTargetTooSmall(newW, newH))
+        if (!window.phoneLayout)
             window.setWindowSize(newW, newH)
         window.aspectCorrecting = false
     }
@@ -587,6 +621,72 @@ ApplicationWindow {
         window.resizing = false
         // 即改即写：拖完立刻落盘，崩溃也不丢
         window.saveWindowGeometry()
+    }
+
+    // ---------- 视频手势：拖动跳转 / 长按倍速 ----------
+    // 触屏与鼠标共用一套阈值，目的是「不抽搐、不误判」：
+    //   · 拖动死区 6 逻辑像素；
+    //   · 位置变化 < 120px 且距上次跳转 < 120ms 的连续事件直接丢弃（节流）；
+    //   · 双击窗口 320ms、长按 550ms。
+    readonly property int doubleTapMs: 320
+    readonly property int longPressMs: 550
+    property bool seeking: false
+    property real seekPressX: 0
+    property double seekStartMs: 0
+    property double seekLastMs: -1
+    property double seekLastStamp: 0
+    readonly property real seekDeadZone: 6
+    property bool speedBoosting: false
+    property double speedBeforeBoost: 1
+
+    function beginSeek(localX) {
+        if (!app.player.hasMedia || app.player.durationMs <= 0)
+            return
+        window.seeking = true
+        window.seekPressX = localX
+        window.seekStartMs = app.player.positionMs
+        window.seekLastMs = -1
+        window.seekLastStamp = 0
+    }
+
+    function updateSeek(localX) {
+        if (!window.seeking)
+            return
+        const dx = localX - window.seekPressX
+        if (Math.abs(dx) < window.seekDeadZone)
+            return
+        const duration = app.player.durationMs
+        if (duration <= 0)
+            return
+        const span = Math.max(1, videoArea.width)
+        const target = Math.max(0, Math.min(duration, window.seekStartMs + dx / span * duration))
+        const now = Date.now()
+        if (window.seekLastMs >= 0 && Math.abs(target - window.seekLastMs) < 120
+                && now - window.seekLastStamp < 120)
+            return
+        window.seekLastMs = target
+        window.seekLastStamp = now
+        app.player.seekTo(Math.round(target))
+    }
+
+    function endSeek() {
+        window.seeking = false
+    }
+
+    function beginSpeedBoost() {
+        if (!app.player.hasMedia || window.speedBoosting || window.seeking)
+            return
+        window.speedBeforeBoost = app.player.speed > 0 ? app.player.speed : 1
+        window.speedBoosting = true
+        app.player.setSpeed(window.speedBeforeBoost * 2)
+        app.showToast(qsTr("2× 倍速播放"))
+    }
+
+    function endSpeedBoost() {
+        if (!window.speedBoosting)
+            return
+        window.speedBoosting = false
+        app.player.setSpeed(window.speedBeforeBoost)
     }
 
     // ---------- 视图切换（单窗口内的「标签页」） ----------
@@ -758,6 +858,15 @@ ApplicationWindow {
                 scopeId: "titlebar"
                 capturesPointer: false
             }
+
+            // 标题栏底部与内容区之间的分割线：颜色/宽度与主窗体边框一致
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: window.windowBorderWidth
+                color: window.windowBorderColor
+            }
         }
 
         // 内容区：左侧板栏 | 播放组件（视频 + 控制条） | 右侧板栏
@@ -778,11 +887,15 @@ ApplicationWindow {
             seamOnRight: true
             seamMinWidth: 160
             seamMaxWidth: 480
+            separatorWidth: window.windowBorderWidth
+            separatorColor: window.windowBorderColor
 
             onSeamWidthChanged: function (w) {
                 window.seamAdjusting = true
                 seamIdleTimer.restart()
                 window.leftDockWidth = w
+                // 动态窗口：拖左板栏中缝 = 主窗体向左外扩，画面位置与尺寸都不变
+                window.syncLeftDockWindowWidth()
             }
             onSeamWidthCommitted: function (w) {
                 seamIdleTimer.stop()
@@ -791,14 +904,33 @@ ApplicationWindow {
                 window.savePanelWidth("ui/leftPanelWidth", w)
             }
 
-            Text {
-                anchors.centerIn: parent
-                width: parent.width - 24
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                text: qsTr("左侧板栏预留\n（媒体库 / 文件夹树）")
-                color: Mpc.textDim
-                font.pixelSize: Mpc.fontSmallPx
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 0
+
+                StackLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    currentIndex: window.leftDockTabIndex
+
+                    PanelFileBrowser {
+                        id: leftFileBrowser
+                        onFileActivated: function (path) {
+                            app.openUrl(app.pathToUrl(path))
+                            window.setView("player")
+                        }
+                    }
+                }
+
+                // 标签栏固定在面板底部；只有一个标签时整条隐藏
+                PanelTabBar {
+                    Layout.fillWidth: true
+                    model: window.leftDockTabs
+                    currentIndex: window.leftDockTabIndex
+                    separatorWidth: window.windowBorderWidth
+                    separatorColor: window.windowBorderColor
+                    onTabClicked: function (index) { window.leftDockTabIndex = index }
+                }
             }
         }
 
@@ -831,6 +963,88 @@ ApplicationWindow {
                     anchors.fill: parent
                 }
 
+                // 视频手势层（触屏与鼠标行为完全一致）：
+                //   双击 → 播放/暂停；按住左右拖动 → 拖动跳转；长按 → 临时倍速
+                // 用 MouseArea 而不是 QML 手势处理器：触屏会被 Qt 合成为鼠标事件，
+                // 一条路径即可覆盖两者，也便于自己做防抖（阈值 + 节流）。
+                MouseArea {
+                    id: gestureArea
+                    anchors.fill: parent
+                    anchors.margins: window.windowResizable ? window.resizeMargin : 0
+                    acceptedButtons: Qt.LeftButton
+                    hoverEnabled: false
+
+                    property real pressX: 0
+                    property bool dragged: false
+                    property bool boosting: false
+                    property bool suppressed: false
+                    property double lastTapMs: 0
+
+                    Timer {
+                        id: longPressTimer
+                        interval: window.longPressMs
+                        repeat: false
+                        onTriggered: {
+                            if (!gestureArea.pressed || gestureArea.dragged)
+                                return
+                            gestureArea.boosting = true
+                            window.beginSpeedBoost()
+                        }
+                    }
+
+                    onPressed: function (mouse) {
+                        gestureArea.pressX = mouse.x
+                        gestureArea.dragged = false
+                        gestureArea.boosting = false
+                        gestureArea.suppressed = false
+                        const now = Date.now()
+                        if (now - gestureArea.lastTapMs < window.doubleTapMs) {
+                            // 双击：播放/暂停；本次按下不再参与长按或拖动
+                            gestureArea.lastTapMs = 0
+                            gestureArea.suppressed = true
+                            longPressTimer.stop()
+                            app.player.togglePause()
+                            return
+                        }
+                        gestureArea.lastTapMs = now
+                        longPressTimer.restart()
+                    }
+
+                    onPositionChanged: function (mouse) {
+                        if (!pressed || gestureArea.suppressed)
+                            return
+                        if (!gestureArea.dragged
+                                && Math.abs(mouse.x - gestureArea.pressX) > window.seekDeadZone) {
+                            gestureArea.dragged = true
+                            longPressTimer.stop()
+                            if (gestureArea.boosting) {
+                                // 长按之后又拖：先结束倍速，本次不跳转（避免一次操作两个动作）
+                                gestureArea.boosting = false
+                                gestureArea.suppressed = true
+                                window.endSpeedBoost()
+                                return
+                            }
+                            window.beginSeek(mouse.x)
+                        }
+                        if (gestureArea.dragged)
+                            window.updateSeek(mouse.x)
+                    }
+
+                    function settle() {
+                        longPressTimer.stop()
+                        if (gestureArea.dragged)
+                            window.endSeek()
+                        if (gestureArea.boosting) {
+                            gestureArea.boosting = false
+                            window.endSpeedBoost()
+                        }
+                        gestureArea.dragged = false
+                    }
+
+                    onReleased: gestureArea.settle()
+                    onCanceled: gestureArea.settle()
+                }
+
                 // 视频区域：组件级输入作用域（默认不向父级冒泡）
                 InputScope {
                     // 让开窗口边缘的缩放手柄：输入路由会先吞掉作用域内的按下，
@@ -841,13 +1055,12 @@ ApplicationWindow {
                     capturesPointer: app.player.hasMedia
                                      && !app.contextMenuOpen
                                      && !app.dialogOpen
+                    // 只接管右键与滚轮；单击/双击/长按/拖动都交给上面的 QML 手势层
+                    captureTriggers: ["Secondary", "WheelUp", "WheelDown"]
                     capturesKeys: false
                     propagateUnhandled: false
                     bindings: [
-                        { trigger: "Primary",    action: "Playback.Toggle" },
-                        { trigger: "DoubleTap",  action: "App.Fullscreen" },
                         { trigger: "Secondary",  action: "Ui.ContextMenu" },
-                        { trigger: "LongPress",  action: "Ui.ContextMenu" },
                         { trigger: "WheelUp",    action: "Playback.VolumeUp" },
                         { trigger: "WheelDown",  action: "Playback.VolumeDown" }
                     ]
@@ -956,6 +1169,7 @@ ApplicationWindow {
                 id: optionsInline
                 anchors.fill: parent
                 windowSizeMode: window.windowSizeMode
+                uiLayout: window.uiLayout
                 onCloseRequested: window.setView("player")
                 onApplied: app.showToast(qsTr("设置已应用"))
             }
@@ -1003,18 +1217,21 @@ ApplicationWindow {
         visible: window.sidecarVisible
         z: window.sidePanelOverlay ? 900 : 5
 
-        // 中缝（面板左边缘）拖动调宽：被移动的是中缝本身和它内侧的画面，
-        // 窗口外边缘不动 —— 即窗口尺寸不变，画面与面板重新分配空间。
+        // 中缝（面板左边缘）拖动调宽：动态窗口下主窗体会跟着向右外扩，
+        // 画面尺寸与位置保持不变；固定窗口下只能挤压画面（留黑边）。
         seamResizable: window.sidecarWidth > 0 || window.sidePanelOverlay
         seamOnRight: false
         seamMinWidth: 200
         seamMaxWidth: Math.max(220, Math.min(560, window.width - window.leftDockSpan - 160))
+        separatorWidth: window.windowBorderWidth
+        separatorColor: window.windowBorderColor
         onSeamWidthChanged: function (w) {
-            // 拖中缝：只改面板宽度，窗口尺寸不变 → 这段时间不做等比修正
             window.seamAdjusting = true
             seamIdleTimer.restart()
             window.dockWidth = w
-            window.sidecarEffectiveWidth = w
+            // 动态窗口：拖右板栏中缝 = 主窗体向右外扩，画面尺寸与位置都不变；
+            // 固定窗口改不了窗口，只能挤压画面（留黑边），这是该模式下的合理表现。
+            window.syncSidecarWindowWidth()
         }
         onSeamWidthCommitted: function (w) {
             seamIdleTimer.stop()
@@ -1026,47 +1243,6 @@ ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
-
-            Row {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 32
-
-                Repeater {
-                    model: [qsTr("播放列表"), qsTr("信息"), qsTr("字幕")]
-                    delegate: Rectangle {
-                        required property var modelData
-                        required property int index
-
-                        width: sidePanel.width / 3
-                        height: 32
-                        color: window.dockTabIndex === index ? Mpc.panel : "transparent"
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: modelData
-                            color: window.dockTabIndex === index ? Mpc.text : Mpc.textDim
-                            font.pixelSize: Mpc.fontSmallPx
-                        }
-                        Rectangle {
-                            visible: window.dockTabIndex === index
-                            anchors.bottom: parent.bottom
-                            width: parent.width
-                            height: 2
-                            color: Mpc.accent
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            onClicked: window.dockTabIndex = index
-                        }
-                    }
-                }
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 1
-                color: Mpc.border
-            }
 
             StackLayout {
                 Layout.fillWidth: true
@@ -1168,6 +1344,16 @@ ApplicationWindow {
                         }
                     }
                 }
+            }
+
+            // 标签栏固定在面板底部；只有一个标签时整条隐藏
+            PanelTabBar {
+                Layout.fillWidth: true
+                model: window.dockTabs
+                currentIndex: window.dockTabIndex
+                separatorWidth: window.windowBorderWidth
+                separatorColor: window.windowBorderColor
+                onTabClicked: function (index) { window.dockTabIndex = index }
             }
         }
     }
@@ -1335,7 +1521,7 @@ ApplicationWindow {
         enabled: false
         color: "transparent"
         border.width: window.windowBorderWidth
-        border.color: window.maximized ? Mpc.borderLight : Mpc.border
+        border.color: window.windowBorderColor
         radius: window.maximized ? 0 : window.windowRadius
         antialiasing: true
     }

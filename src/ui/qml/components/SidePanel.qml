@@ -17,6 +17,9 @@ Rectangle {
     property int seamMaxWidth: 560
     /// 中缝在面板的哪一侧（左侧板栏 = 右边缘是中缝）
     property bool seamOnRight: false
+    /// 与画面之间的分割线：宽度/颜色跟主窗体边框保持一致（由主窗体传入）
+    property real separatorWidth: 2
+    property color separatorColor: "#333333"
 
     signal seamWidthChanged(int width)
     signal seamWidthCommitted(int width)
@@ -75,19 +78,21 @@ Rectangle {
         }
     }
 
-    // 与画面之间的分割线：2 个物理像素（随缩放），比普通描边更明显
+    Item {
+        id: body
+        anchors.fill: parent
+    }
+
+    // 与画面之间的分割线：属于侧板栏**顶层**（不是标签页内容），
+    // 所以任何页签内容（含选中态的指示条）都盖不住它；宽度/颜色与主窗体边框一致。
     Rectangle {
-        width: app.ui.stroke(2)
+        z: 2
+        width: root.separatorWidth
         anchors.left: root.seamOnRight ? undefined : parent.left
         anchors.right: root.seamOnRight ? parent.right : undefined
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        color: Mpc.borderLight
-    }
-
-    Item {
-        id: body
-        anchors.fill: parent
+        color: root.separatorColor
     }
 
     // 侧栏输入槽（内容自行处理；未来可绑定列表滚动/右键菜单）
