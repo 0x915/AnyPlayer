@@ -42,11 +42,11 @@
 | 标题 | 单行，省略号 |
 | 窗口按钮 | 最小化 / 最大化 / 关闭，46×36dp（`MouseArea`，避免与拖动抢指针） |
 | 关闭悬停 | `#C42B1C` |
-| 拖动 | `MouseArea` + 4dp 阈值 → `window.startSystemMove()` |
+| 拖动 | `MouseArea` + 4dp 阈值 → `window.startSystemMove()`（Qt 6 需 `function (mouse)` 显式形参） |
 | 双击标题 | 最大化 / 还原 |
-| 边缘缩放 | 四边 + 四角，5–10dp 命中区，`startSystemResize`；窗口最外 6dp 不由输入路由消费 |
+| 边缘缩放 | 四边 + 四角手柄（边条 6dp、角块 12dp，互不重叠），`DragHandler` + `scenePosition` 自算几何；悬停 `HoverHandler` 显示缩放光标；窗口最外 6dp 不由输入路由消费 |
 | 最大化 | 按当前屏幕**工作区**（排除任务栏），不使用 `showMaximized` |
-| 窗口边框 | 平台层 `applyNativeWindowFrame()`：DWM 深色边框 + 圆角，与系统对话框一致；视频子窗口在客户区内，不会盖住边框 |
+| 窗口边框 | 平台层 `applyNativeWindowFrame()` 设 DWM 深色边框/圆角；客户区最外圈再叠 1 个**物理像素**实线（`windowBorderWidth = ⌊dpr⌋ / dpr`，高 DPI 下按倍率向下取整不会变粗），全屏时隐藏、最大化时直角 |
 
 - 全屏时标题栏隐藏；
 - 最大化后禁用缩放手柄。

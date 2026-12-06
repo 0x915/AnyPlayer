@@ -83,6 +83,12 @@ ApplicationWindow {
     /// 无边框缩放手柄的厚度；视频输入作用域要让开同样的宽度，
     /// 否则边缘按下会被输入路由吞掉，手柄永远收不到事件。
     readonly property int resizeMargin: 6
+    /// 主窗体边框宽度：1 个物理像素（按系统缩放倍率向下取整，高 DPI 下也不会变粗）
+    readonly property real windowBorderWidth: {
+        const dpr = window.screen && window.screen.devicePixelRatio > 0
+                    ? window.screen.devicePixelRatio : 1
+        return Math.max(1, Math.floor(dpr)) / dpr
+    }
 
     // ---------- 窗口尺寸模式（显式定义） ----------
     // dynamic：App 有权主动改变主窗体尺寸（桌面窗口化、未最大化）——系统不会单方面固定它。
@@ -1074,14 +1080,6 @@ ApplicationWindow {
 
             DragHandler {
                 target: null
-                cursorShape: {
-                    const horizontal = (modelData.edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
-                    const vertical = (modelData.edges & (Qt.TopEdge | Qt.BottomEdge)) !== 0
-                    if (horizontal && vertical)
-                        return (modelData.edges & Qt.LeftEdge) ? Qt.SizeFDiagCursor
-                                                                : Qt.SizeBDiagCursor
-                    return horizontal ? Qt.SizeHorCursor : Qt.SizeVerCursor
-                }
                 onActiveChanged: {
                     if (active)
                         window.beginResize(modelData.edges, centroid.scenePosition)
@@ -1093,12 +1091,36 @@ ApplicationWindow {
                         window.updateResize(centroid.scenePosition)
                 }
             }
+
+            // 悬停时的缩放光标指示（DragHandler 的 cursorShape 只在拖动过程中生效）
+            HoverHandler {
+                cursorShape: {
+                    const horizontal = (modelData.edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
+                    const vertical = (modelData.edges & (Qt.TopEdge | Qt.BottomEdge)) !== 0
+                    if (horizontal && vertical)
+                        return (modelData.edges & Qt.LeftEdge) ? Qt.SizeFDiagCursor
+                                                                : Qt.SizeBDiagCursor
+                    return horizontal ? Qt.SizeHorCursor : Qt.SizeVerCursor
+                }
+            }
         }
     }
 
     // ---------- 窗口边框 ----------
-    // 边框由平台层用系统 API 绘制（圆角 + 深色细边框，与设置窗口一致），
-    // 不再用 QML 叠一层；视频子窗口也位于客户区内，不会盖住边框。
+    // 平台层只负责 DWM 的深色边框/圆角；客户区最外圈再叠 1 个物理像素的实线，
+    // 让窗口在任何背景上都看得出边界（高 DPI 下按倍率向下取整，不会变粗）。
+    // 用不含 MouseArea 的 Rectangle 且 enabled: false，保证只画不挡输入。
+    Rectangle {
+        visible: !app.fullscreen
+        anchors.fill: parent
+        z: 99990
+        enabled: false
+        color: "transparent"
+        border.width: window.windowBorderWidth
+        border.color: window.maximized ? Mpc.borderLight : Mpc.border
+        radius: window.maximized ? 0 : 8
+        antialiasing: true
+    }
 
     // ---------- 全屏 / 自动隐藏 ----------
     Timer {
