@@ -31,6 +31,7 @@ ApplicationWindow（唯一窗口）
 |---|---|
 | 本地目录浏览 | `Qt.labs.folderlistmodel`（已随 Qt 部署），单击进入目录 |
 | **筛选** | 方案下拉（默认「媒体 + 字幕」）持久化到 `files/filter`：<br>`media+sub` / `video` / `audio` / `subtitle` / `all`；<br>另有「名称包含」输入框按子串过滤（不区分大小写，目录始终显示） |
+| **排序** | 字段下拉（名称 / 大小 / 类型 / 修改时间）+ 方向按钮（↑/↓），持久化到 `files/sort` 与 `files/sortDesc`；<br>目录始终排在文件前面（`showDirsFirst`），名字排序不区分大小写 |
 | 常用位置 | `QStandardPaths`：主目录 / 桌面 / 下载 / 视频 / 音乐 / 图片 |
 | 磁盘根 | `QStorageInfo::mountedVolumes()`，Windows 上是盘符列表 |
 | 直接输入路径 | 路径栏回车，支持 `D:/media`、`\\server\share`、`smb://server/share` |

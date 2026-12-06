@@ -53,6 +53,31 @@ Item {
     readonly property var activeFilters: filterPresets[filterIndex].filters
     property int settingsEpoch: 0
 
+    // ---------- 排序 ----------
+    readonly property var sortFields: [
+        { id: "name", label: qsTr("名称"), field: FolderListModel.Name },
+        { id: "size", label: qsTr("大小"), field: FolderListModel.Size },
+        { id: "type", label: qsTr("类型"), field: FolderListModel.Type },
+        { id: "date", label: qsTr("修改时间"), field: FolderListModel.Time }
+    ]
+    readonly property int sortIndex: {
+        settingsEpoch
+        const saved = app.settings.get("files/sort", "name")
+        for (let i = 0; i < sortFields.length; ++i)
+            if (sortFields[i].id === saved) return i
+        return 0
+    }
+    /// true = 降序（从大到小 / 从新到旧）
+    readonly property bool sortDescending: {
+        settingsEpoch
+        return app.settings.get("files/sortDesc", false) === true
+    }
+    function setSort(index, desc) {
+        app.settings.set("files/sort", sortFields[index].id)
+        app.settings.set("files/sortDesc", desc)
+        settingsEpoch++
+    }
+
     // 名称包含筛选（空 = 不过滤）
     property string nameQuery: ""
 
@@ -175,6 +200,21 @@ Item {
                     Layout.preferredWidth: 150
                     placeholderText: qsTr("名称包含…")
                     onTextChanged: view.nameQuery = text
+                }
+
+                MpcComboBox {
+                    id: sortBox
+                    Layout.preferredWidth: 110
+                    model: view.sortFields.map(function (s) { return s.label })
+                    currentIndex: view.sortIndex
+                    onActivated: view.setSort(currentIndex, view.sortDescending)
+                }
+
+                MpcButton {
+                    Layout.preferredWidth: 40
+                    text: view.sortDescending ? "↓" : "↑"
+                    toolTip: view.sortDescending ? qsTr("降序（点按切换）") : qsTr("升序（点按切换）")
+                    onClicked: view.setSort(view.sortIndex, !view.sortDescending)
                 }
 
                 MpcButton {
@@ -379,6 +419,10 @@ Item {
                     showHidden: false
                     showDotAndDotDot: false
                     nameFilters: view.activeFilters
+                    // 排序：目录始终在前（showDirsFirst），其余按所选字段
+                    sortField: view.sortFields[view.sortIndex].field
+                    sortReversed: view.sortDescending
+                    sortCaseSensitive: false
                 }
 
                 delegate: Rectangle {
