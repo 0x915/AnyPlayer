@@ -901,18 +901,10 @@ ApplicationWindow {
         // 打开时从画面里让出宽度（窗口尺寸不变），中缝在它的右边缘。
         SidePanel {
             id: leftDock
-            // 抬高到播放列之上：中缝手把有一小截探在画面上，否则按下会被画面的
-            // 手势层接走（表现为「内边线拖不动」；最大化时手势层连让位都不做）。
-            // 面板与画面不重叠，抬高不影响布局。
-            z: 3
             Layout.preferredWidth: window.leftDockSpan
             Layout.fillHeight: true
             visible: window.leftDockVisible
-            seamResizable: window.leftDockVisible
-            seamOnRight: true
-            seamMinWidth: 160
-            // 上限跟随可用空间，不能被一个比当前宽度还小的常数卡住（否则拖动会"冻住"）
-            seamMaxWidth: Math.max(220, window.width - window.sidecarWidth - 160)
+            separatorOnRight: true
             separatorWidth: window.windowBorderWidth
             separatorColor: window.windowBorderColor
             // 面板贴着窗口左边缘 → 左下角跟着主窗体圆角走
@@ -921,20 +913,6 @@ ApplicationWindow {
             topLeftRadius: 0
             topRightRadius: 0
             cornerInset: window.maximized ? 0 : window.windowRadius
-
-            onSeamWidthChanged: function (w) {
-                window.seamAdjusting = true
-                seamIdleTimer.restart()
-                // 内边线跟随指针：视频整体平移、尺寸不变，只改主窗体尺寸
-                window.resizeLeftDockTo(w)
-            }
-            onSeamWidthCommitted: function (w) {
-                seamIdleTimer.stop()
-                window.seamAdjusting = false
-                window.noteContentSettled()
-                window.savePanelWidth("ui/leftPanelWidth", window.geom.left)
-                window.saveWindowGeometry()
-            }
 
             ColumnLayout {
                 anchors.fill: parent
@@ -1249,14 +1227,9 @@ ApplicationWindow {
         visible: window.sidecarVisible
         z: window.sidePanelOverlay ? 900 : 5
 
-        // 中缝（面板左边缘）拖动调宽：动态窗口下主窗体会跟着向右外扩，
-        // 画面尺寸与位置保持不变；固定窗口下只能挤压画面（留黑边）。
-        seamResizable: window.sidecarWidth > 0 || window.sidePanelOverlay
-        seamOnRight: false
-        seamMinWidth: 200
-        // 上限跟随可用空间；不能用一个比当前宽度还小的常数（会让中缝拖动"冻住"）
-        seamMaxWidth: Math.max(220, window.width - window.leftDockSpan - 160)
+        // 中缝（面板左边缘）拖动调宽由主窗体的窗口级覆盖层处理（见下方 seamGrips）。
         // 分屏时贴着窗口右边缘 → 右下角跟着主窗体圆角走（悬浮时四角都圆）
+        separatorOnRight: false
         bottomRightRadius: window.maximized ? 0 : window.windowRadius
         bottomLeftRadius: window.sidePanelOverlay ? window.windowRadius : 0
         topRightRadius: 0
@@ -1264,19 +1237,6 @@ ApplicationWindow {
         cornerInset: window.maximized ? 0 : window.windowRadius
         separatorWidth: window.windowBorderWidth
         separatorColor: window.windowBorderColor
-        onSeamWidthChanged: function (w) {
-            window.seamAdjusting = true
-            seamIdleTimer.restart()
-            // 内边线跟随指针：视频整体平移、尺寸不变，只改主窗体尺寸
-            window.resizeSidecarTo(w)
-        }
-        onSeamWidthCommitted: function (w) {
-            seamIdleTimer.stop()
-            window.seamAdjusting = false
-            window.noteContentSettled()
-            window.savePanelWidth("ui/sidePanelWidth", window.geom.right)
-            window.saveWindowGeometry()
-        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -1483,6 +1443,108 @@ ApplicationWindow {
             const lo = window.chromeTop + 4
             const hi = window.height - height - 4
             return Math.round(Math.max(lo, Math.min(hi, above)))
+        }
+    }
+
+    // ---------- 侧板栏中缝（窗口级覆盖层） ----------
+    // 中缝必须**永远抓得住**，所以放在窗口根上、层级高于所有面板与画面手势层，
+    // 不依赖侧板栏自己的堆叠关系（放在面板里会被画面手势层抢按下，或被面板内容覆盖；
+    // 面板宽度还是绑定驱动的，拖动中会滞后一帧）。
+    // 手把 16dp：面板侧 11dp（长按列表也不受影响的两个像素级边缘）、画面侧 5dp。
+    readonly property int seamGripWidth: 16
+    readonly property int seamGripInPanel: 11
+
+    Repeater {
+        model: [true, false]   // true = 左侧板栏的中缝（在面板右边缘）
+
+        delegate: Item {
+            id: seamGripItem
+            required property var modelData
+
+            readonly property bool leftSide: modelData === true
+            readonly property int panelWidth: leftSide
+                ? window.leftDockSpan
+                : (window.sidecarWidth > 0 ? window.sidecarWidth
+                                           : window.sidecarOverlayWidth)
+            readonly property int seamX: leftSide ? window.leftDockSpan
+                                                  : window.width - panelWidth
+            readonly property bool seamVisible: !window.phoneLayout
+                && (leftSide ? window.leftDockVisible
+                             : (window.sidecarVisible && window.sidecarWidth > 0))
+
+            z: 910
+            visible: seamVisible
+            enabled: seamVisible
+            x: leftSide ? seamX - window.seamGripInPanel
+                        : seamX - (window.seamGripWidth - window.seamGripInPanel)
+            width: window.seamGripWidth
+            y: window.sidecarTop
+            height: Math.max(0, window.height - window.sidecarTop)
+
+            MouseArea {
+                id: seamArea
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                cursorShape: Qt.SizeHorCursor
+                hoverEnabled: true
+                preventStealing: true
+
+                property real startWidth: 0
+                property real startOffset: 0
+                property real lastWidth: 0
+
+                /// 指针相对**窗口固定边**的偏移：拖动中那条边在屏幕上不动。
+                ///   左板栏中缝 → 固定边是窗口左边缘，直接用场景 x；
+                ///   右板栏中缝 → 固定边是窗口右边缘，用「场景 x − 窗口宽」。
+                /// 只用场景坐标与**窗口宽**（我们自己写下的值）：不回读窗口位置，
+                /// 也不读面板自己的宽（那是绑定驱动的，拖动中会滞后一帧）。
+                function seamOffset(localX) {
+                    const sceneX = mapToItem(null, localX, 0).x
+                    return seamGripItem.leftSide ? sceneX : (sceneX - window.width)
+                }
+
+                onPressed: function (mouse) {
+                    seamArea.startWidth = seamGripItem.panelWidth
+                    seamArea.lastWidth = seamArea.startWidth
+                    seamArea.startOffset = seamArea.seamOffset(mouse.x)
+                }
+
+                onPositionChanged: function (mouse) {
+                    if (!pressed)
+                        return
+                    const dx = seamArea.seamOffset(mouse.x) - seamArea.startOffset
+                    const raw = seamGripItem.leftSide ? (seamArea.startWidth + dx)
+                                                      : (seamArea.startWidth - dx)
+                    const minW = seamGripItem.leftSide ? 160 : 200
+                    // 上限跟随可用空间，不能被一个比当前宽度还小的常数卡住
+                    const maxW = Math.max(220, window.width - 160 - (seamGripItem.leftSide
+                                        ? window.sidecarWidth : window.leftDockSpan))
+                    const want = Math.round(Math.max(minW, Math.min(maxW, raw)))
+                    if (want !== Math.round(seamArea.lastWidth)) {
+                        seamArea.lastWidth = want
+                        window.seamAdjusting = true
+                        seamIdleTimer.restart()
+                        // 内边线跟随指针：画面整体平移、尺寸不变，只改主窗体尺寸
+                        if (seamGripItem.leftSide)
+                            window.resizeLeftDockTo(want)
+                        else
+                            window.resizeSidecarTo(want)
+                    }
+                }
+
+                function commit() {
+                    seamIdleTimer.stop()
+                    window.seamAdjusting = false
+                    window.noteContentSettled()
+                    window.savePanelWidth(seamGripItem.leftSide ? "ui/leftPanelWidth"
+                                                                : "ui/sidePanelWidth",
+                                          seamGripItem.leftSide ? window.geom.left
+                                                                : window.geom.right)
+                    window.saveWindowGeometry()
+                }
+                onReleased: seamArea.commit()
+                onCanceled: seamArea.commit()
+            }
         }
     }
 
