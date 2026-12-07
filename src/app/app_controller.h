@@ -62,6 +62,9 @@ class AppController : public QObject {
     Q_PROPERTY(bool embeddedUi READ embeddedUi NOTIFY uiModeChanged)
     Q_PROPERTY(QString backendName READ backendName CONSTANT)
     Q_PROPERTY(bool videoAvailable READ videoAvailable CONSTANT)
+    /// 硬件解码选项（值/显示名）：平台决定，避免 QML 里出现平台专有名字。
+    Q_PROPERTY(QVariantList hwdecValues READ hwdecValues CONSTANT)
+    Q_PROPERTY(QVariantList hwdecLabels READ hwdecLabels CONSTANT)
     Q_PROPERTY(cpap::SettingsStore* settings READ settings CONSTANT)
 
 public:
@@ -109,6 +112,8 @@ public:
     bool embeddedUi() const;
     QString backendName() const;
     bool videoAvailable() const { return videoAvailable_; }
+    QVariantList hwdecValues() const;
+    QVariantList hwdecLabels() const;
     SettingsStore* settings() const { return settings_; }
 
     /// 是否使用 NativePipeline（现在它是唯一后端）。

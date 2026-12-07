@@ -54,7 +54,7 @@
 | 双击标题 | 最大化 / 还原 |
 | 边缘缩放 | 四边 + 四角手柄（边条 6dp、角块 12dp，互不重叠），`DragHandler` + `scenePosition` 自算几何；悬停 `HoverHandler` 显示缩放光标；窗口最外 6dp 不由输入路由消费 |
 | 最大化 | 按当前屏幕**工作区**（排除任务栏），不使用 `showMaximized` |
-| 窗口边框 | 客户区最外圈叠 **2 个物理像素**的实线（`app.ui.stroke(2)`，随缩放变粗，颜色 `Mpc.border`）；平台层 `applyNativeWindowFrame()` 只设 DWM 深色边框，形状由 `applyWindowShape()` 决定 |
+| 窗口边框 | 客户区最外圈叠 **2 个物理像素**的实线（`app.ui.stroke(2)`，随缩放变粗，颜色 `Mpc.border`）；平台层 `Platform::applyNativeWindowFrame()` 只设系统深色边框，形状由 `Platform::applyWindowShape()` 决定 |
 | 标题栏分割线 | 标题栏底边同样一条 **2 物理像素**实线，颜色/宽度与窗口边框完全一致（`window.windowBorderWidth` / `window.windowBorderColor`） |
 | 窗口圆角 | 全 UI **统一一个半径**（`app.ui.radius`，默认 8dp，设置里可调）。主窗体用窗口区域（`QRegion`）裁出圆角：圆角外侧是**真正被系统裁掉**的透明区域（能透出桌面），不是背景色填充；`app.ui.rounded` 关闭时半径为 0，主窗体与所有组件一起变直角 |
 | 侧板栏分割线 | 面板与画面之间 **2 物理像素**，颜色/宽度与窗口边框一致；画在**侧板栏顶层**（不是标签页内容里），所以任何页签内容（含选中态的指示条、底部标签栏）都盖不住它 |

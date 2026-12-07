@@ -247,20 +247,39 @@ qt_add_executable(cpap_app
     remote/remote_cursor.h
 )
 
-target_include_directories(cpap_app PRIVATE platform app ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(cpap_app PRIVATE platform platform/readback app ${CMAKE_CURRENT_SOURCE_DIR})
+# 平台类：共享部分不含任何平台宏；每个平台一份实现，由 CMake 选择。
 target_sources(cpap_app PRIVATE
-    platform/platform_capabilities.cpp
-    platform/platform_capabilities.h
+    platform/platform.cpp
+    platform/platform.h
+    platform/video_output_item.cpp
+    platform/video_output_item.h
+    platform/readback/readback_video_output.cpp
+    platform/readback/readback_video_output.h
 )
 
-if (ANDROID)
+if (WIN32)
     target_sources(cpap_app PRIVATE
+        platform/win32/win_platform.cpp
+        platform/win32/win_platform.h
+        platform/win32/win_video_output.cpp
+        platform/win32/win_video_output.h
+    )
+elseif (ANDROID)
+    target_sources(cpap_app PRIVATE
+        platform/android/android_platform.cpp
+        platform/android/android_platform.h
         platform/android_jni.cpp
         platform/android_jni.h
         platform/android_content_uri.cpp
         platform/android_content_uri.h
         platform/android_file_picker.cpp
         platform/android_file_picker.h
+    )
+else()
+    target_sources(cpap_app PRIVATE
+        platform/linux/linux_platform.cpp
+        platform/linux/linux_platform.h
     )
 endif()
 

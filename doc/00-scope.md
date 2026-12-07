@@ -65,7 +65,7 @@ cpAnyPlayer 是一个本地/网络视频播放器，目标平台 **Windows、And
 | 约束 | 说明 |
 |---|---|
 | **C1 框架锁定** | GUI 只能是 Qt 6.8 LTS + QML。选型论证见 [ADR-001](12-adr.md) |
-| **C2 无平台分支** | `src/core`、`src/input`、`src/player`、`src/ui` 中禁止平台判断；平台差异只允许存在于 `src/backend/**`、`src/input/sdl3`、`src/input/android`、`src/platform/**` |
+| **C2 无平台分支** | 上层代码（UI / 应用 / 播放器 / 输入 / 核心库 / 杂项工具）禁止平台判断，也禁止直接使用系统接口或其他平台依赖接口；平台能力一律通过平台类 `cpap::Platform`（`src/platform/platform.h`）调用。平台实现只允许存在于 `src/platform/**`、`src/backend/**`、`src/pipeline/platform/**`、`src/input/sdl3`，见 [ADR-019](12-adr.md) 与 `scripts/check-no-platform.ps1` |
 | **C3 视频平面可替换** | 所有视频输出必须经过管线契约（`IVideoSink` / `IVideoRenderer`），禁止在 UI 里直接持有解码器或 GPU 句柄 |
 | **C4 单一状态源** | UI 只读 `PlayerStatus`，只写 `PlayerCommand`；禁止双向绑定到后端 |
 | **C5 依赖最小化** | 第三方库仅：Qt 6、FFmpeg、libplacebo、libass（含字体/整形栈）、SDL3（仅手柄）。每增加一个必须走 ADR |

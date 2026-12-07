@@ -24,6 +24,10 @@
 | HDR10 直通 | ⏳ | 与 Windows 同一条色彩管线（scRGB/PQ），待真机复测 |
 | 渲染 API | ⏳ | 与 Windows 同一套 libplacebo/Vulkan 算法（不再有 GLES/`--wid` 分支） |
 
+> 平台相关实现集中在平台类：`src/platform/android/`（JNI / JVM 注册、content:// 解析、
+> SAF 选择器、alpha 缓冲、QML `VideoOutputItem`），上层不出现任何 Android 专有代码
+> （ADR-019）。§3 里的 `SurfaceView` / `--android-vk` 等是 mpv 时代的历史记录。
+
 ## 2. 工具链（全部 zip，无安装器）
 
 | 组件 | 版本 | 位置 |

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "app_controller.h"
 #include "ui_property.h"
-#include "platform_capabilities.h"
+#include "platform/platform.h"
 
 #include "cpap/backend/null/null_player.h"
 #include "cpap/core/log.h"
@@ -15,20 +15,10 @@
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
 #include "backend/native/native_player.h"
 #include "backend/native/preview_thumbnailer.h"
-#include "backend/native/video_texture_item.h"
-#if defined(Q_OS_WIN)
-#include "backend/native/d3d11_video_item.h"
-#include "pipeline/platform/win32/d3d11_context.h"
-#endif
 #endif
 
 #ifdef CPAP_WITH_SDL3
 #include "cpap/input/sdl3/sdl3_gamepad_source.h"
-#endif
-
-#ifdef Q_OS_ANDROID
-#include "android_jni.h"
-#include "android_vulkan.h"
 #endif
 
 #include <QDebug>
@@ -115,14 +105,10 @@ int main(int argc, char** argv) {
     app.setApplicationVersion(QStringLiteral(CPAP_VERSION));
     app.setWindowIcon(QIcon(QStringLiteral(":/app.png")));
 
-    // 发行版没有控制台，日志默认写文件，便于用户回报“CPU 高/画面异常”一类问题：
-    // %LOCALAPPDATA%\cpap\cpAnyPlayer\logs\cpap.log
+    // 发行版没有控制台，日志默认写文件，便于用户回报“CPU 高/画面异常”一类问题。
+    // 目录由平台类给出（各平台的应用数据目录不同）。
     {
-        const QString base = qEnvironmentVariable("LOCALAPPDATA");
-        const QString dir = base.isEmpty()
-            ? QDir::tempPath() + QStringLiteral("/cpAnyPlayer/logs")
-            : base + QStringLiteral("/cpap/cpAnyPlayer/logs");
-        QDir().mkpath(dir);
+        const QString dir = cpap::platform().logDirectory();
         const QString logPath = dir + QStringLiteral("/cpap.log");
         const QByteArray utf8 = logPath.toUtf8();
         cpap::logSetFile(utf8.constData());
@@ -143,13 +129,10 @@ int main(int argc, char** argv) {
         cpap::logMessage(level, "qt", utf8.constData());
     });
 
-#ifdef Q_OS_ANDROID
-    // FFmpeg（MediaCodec/audiotrack）需要 JavaVM
-    cpap::registerAndroidJvm();
-#endif
-    // 渲染后端固定为 NativePipeline：libplacebo 渲染视频，Qt 场景图负责合成 UI。
-    // HDR 交给 Qt 的 HDR 交换链（D3D11 后端，Qt 6.8 唯一支持的实现），
-    // 因此必须在任何窗口创建之前设置。
+    // 渲染后端/HDR 交换链/alpha 缓冲/JVM 注册：全部由平台类负责，
+    // 共享代码里不出现任何平台判断。
+    cpap::platform().configureGraphics();
+    cpap::platform().registerRuntime();
     {
         const QStringList earlyArgs = QCoreApplication::arguments();
         const int idx = earlyArgs.indexOf(QStringLiteral("--backend"));
@@ -159,13 +142,6 @@ int main(int argc, char** argv) {
                        << earlyArgs.at(idx + 1);
         }
     }
-    qputenv("QSG_RHI_BACKEND", "d3d11");
-    if (!qEnvironmentVariableIsSet("QSG_RHI_HDR") && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"))
-        qputenv("QSG_RHI_HDR", "scrgb");
-#ifdef Q_OS_ANDROID
-    // 原生视频平面：Qt 表面需要 alpha，才能让下方的视频透出来。
-    QQuickWindow::setDefaultAlphaBuffer(true);
-#endif
 
     // 统一控件外观，避免三平台样式分叉。
     QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -175,31 +151,30 @@ int main(int argc, char** argv) {
     auto* playerService = new cpap::PlayerService(&app);
 
     bool useNativePipeline = false;
+    bool gpuZeroCopyWanted = false;
 
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
     // NativePipeline（FFmpeg + libplacebo/Vulkan）是唯一后端。
     cpap::backend::NativePlayer* nativePlayer = nullptr;
-    bool gpuZeroCopyWanted = false;
     {
         auto native = std::make_unique<cpap::backend::NativePlayer>();
         nativePlayer = native.get();
-#if defined(Q_OS_WIN)
-        // QML 的视频层会引用该类型，因此始终注册（即使当前走回读路径）。
-        qmlRegisterType<cpap::backend::D3d11VideoItem>("Cpap", 1, 0, "D3d11VideoItem");
-        // 零拷贝：播放器在首个渲染拍里取 Qt 的 D3D11 设备建 GPU 上下文，
-        // 渲染结果直接作为纹理给场景图采样。CPAP_FORCE_READBACK=1 强制回读路径。
-        if (!qEnvironmentVariableIsSet("CPAP_FORCE_READBACK")) {
+        // 零拷贝：播放器在首个渲染拍里取 Qt 的图形设备建 GPU 上下文，
+        // 渲染结果直接作为纹理给场景图采样。平台不支持时自动走回读；
+        // CPAP_FORCE_READBACK=1 也可强制回读路径（排查用）。
+        if (cpap::platform().supportsVideoZeroCopy()
+            && !qEnvironmentVariableIsSet("CPAP_FORCE_READBACK")) {
             nativePlayer->enableZeroCopy(true);
             gpuZeroCopyWanted = true;
         }
-#endif
         // HDR 直通：显示器在 HDR 模式时，视频以 scRGB 线性 FP16 进入 Qt 的 HDR 交换链。
         // CPAP_FORCE_SDR=1 可强制走 SDR 路径（排查/录制用）。
-        nativePlayer->setHdrOutput(cpap::displayHdrActive()
+        nativePlayer->setHdrOutput(cpap::platform().displayHdrActive()
                                    && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"));
         playerService->setBackend(std::move(native), QStringLiteral("native-pipeline"));
-        qmlRegisterType<cpap::backend::VideoTextureItem>("Cpap", 1, 0, "VideoTextureItem");
         useNativePipeline = true;
+
+        const bool hdrPassthrough = cpap::platform().displayHdrActive();
 
         // 能力声明：场景纹理 + Vulkan 算法面（UI 只读）。
         cpap::pipeline::VideoCaps caps;
@@ -209,8 +184,8 @@ int main(int argc, char** argv) {
         caps.sceneTexture = true;
         caps.playableOverlay = true;
         caps.hdrToSdrToneMap = true;
-        caps.hdrPassthrough = cpap::displayHdrActive();
-        caps.scrgb = cpap::displayHdrActive();
+        caps.hdrPassthrough = hdrPassthrough;
+        caps.scrgb = hdrPassthrough;
         caps.hdr10 = false;
         caps.maxBitDepth = caps.hdrPassthrough ? 16 : 8;
         caps.detail = caps.hdrPassthrough
@@ -257,7 +232,7 @@ int main(int argc, char** argv) {
     });
 
     // 平台文件选择器（Android SAF）结果 → 播放
-    cpap::setSystemFilePickedHandler([&controller](const QString& uri) {
+    cpap::platform().setSystemFilePickedHandler([&controller](const QString& uri) {
         controller.openUrl(QUrl(uri));
     });
 
@@ -292,6 +267,8 @@ int main(int argc, char** argv) {
     qmlRegisterUncreatableType<cpap::TranslationManager>("Cpap", 1, 0, "TranslationManager",
                                                          QStringLiteral("由 AppController 提供"));
     qmlRegisterType<cpap::InputScope>("Cpap", 1, 0, "InputScope");
+    // 平台提供的 QML 类型（视频输出项：零拷贝/回读由平台实现决定）
+    cpap::platform().registerQmlTypes();
 
     QQmlApplicationEngine engine;
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
@@ -338,9 +315,9 @@ int main(int argc, char** argv) {
 
     if (auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
         inputRouter.install(window);
-        // 无边框窗口套上系统风格的细边框（与设置等系统对话框一致）
-        if (cpap::hasDesktopWindowChrome()) {
-            cpap::applyNativeWindowFrame(window);
+        // 无边框窗口套上系统风格的细边框（与设置等系统对话框一致）。
+        if (cpap::platform().hasDesktopWindowChrome()) {
+            cpap::platform().applyNativeWindowFrame(window);
         }
     }
 

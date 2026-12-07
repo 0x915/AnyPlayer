@@ -4,7 +4,7 @@
 #include "cpap/input/input_router.h"
 #include "cpap/player/player_service.h"
 
-#include "platform_capabilities.h"
+#include "platform/platform.h"
 #include "remote/remote_cursor.h"
 
 #include <QCoreApplication>
@@ -14,9 +14,6 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
-#include <QScreen>
-#include <QStandardPaths>
-#include <QStorageInfo>
 #include <QStyleHints>
 #include <QTimer>
 #include <QWindow>
@@ -28,9 +25,9 @@ namespace cpap {
 
 AppController::AppController(PlayerService* player, InputRouter* router, QObject* parent)
     : QObject(parent), player_(player), router_(router) {
-    // 一个配置文件一份配置：放到应用配置目录（老版本的注册表配置首次启动时迁移过来）
-    const QString configDir =
-        QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    // 一个配置文件一份配置：放到应用配置目录（老版本的注册表配置首次启动时迁移过来）。
+    // 目录位置由平台类给出（Windows: %APPDATA%\cpap\cpAnyPlayer，Android 为应用私有目录）。
+    const QString configDir = cpap::platform().configDirectory();
     if (!configDir.isEmpty())
         QDir().mkpath(configDir);
     settings_ = new SettingsStore(configDir + QStringLiteral("/settings.ini"), this);
@@ -179,7 +176,8 @@ double AppController::uiScaleOverride() const {
 
 void AppController::applyWindowShape(QObject* windowObject, bool rounded, int radiusLogical) {
     // 平台差异留在 src/platform：用窗口区域裁剪出圆角，外侧真正透明。
-    cpap::applyWindowShape(qobject_cast<QWindow*>(windowObject), rounded, radiusLogical);
+    cpap::platform().applyWindowShape(qobject_cast<QWindow*>(windowObject), rounded,
+                                      radiusLogical);
 }
 
 bool AppController::nativeVideo() const {
@@ -188,7 +186,7 @@ bool AppController::nativeVideo() const {
 }
 
 bool AppController::windowChromeAvailable() const {
-    return hasDesktopWindowChrome();
+    return cpap::platform().hasDesktopWindowChrome();
 }
 
 QString AppController::uiMode() const {
@@ -227,14 +225,15 @@ void AppController::openUrl(const QUrl& url) {
     saveResumePosition();
     currentUrl_ = url.toString();
 
-    int handle = -1;
-    const QString target = resolvePlayableUrl(url, &handle);
-    if (target.isEmpty()) {
+    const cpap::PlayableTarget playable = cpap::platform().resolvePlayable(url);
+    if (playable.path.isEmpty()) {
         showToast(tr("无法读取该文件（权限或格式）"));
         return;
     }
-    if (contentHandle_ >= 0) closePlayableHandle(contentHandle_);
-    contentHandle_ = handle;
+    if (contentHandle_ >= 0)
+        cpap::platform().releasePlayable(contentHandle_);
+    contentHandle_ = playable.handle;
+    const QString& target = playable.path;
 
     // 通知 UI 回到播放视图（文件管理器/系统选择器打开文件后要切回去）
     emit mediaOpening();
@@ -357,20 +356,8 @@ void AppController::setVideoOption(const QString& name, const QString& value) {
 }
 
 QRect AppController::workArea(QObject* windowObject) const {
-    auto* window = qobject_cast<QWindow*>(windowObject);
-    if (!window || !window->screen()) return {};
-
-    auto* screen = window->screen();
-    const QRect avail = screen->availableGeometry();
-    const qreal dpr = screen->devicePixelRatio();
-
-    // 本平台 QScreen 返回物理像素，而 QWindow 的几何是设备无关像素，
-    // 因此工作区需要按 DPR 换算（否则最大化会超出屏幕）。
-    if (dpr > 1.0) {
-        return QRect(qRound(avail.x() / dpr), qRound(avail.y() / dpr),
-                     qRound(avail.width() / dpr), qRound(avail.height() / dpr));
-    }
-    return avail;
+    // 屏幕工作区的取值（含 DPR 换算的平台差异）由平台类负责。
+    return cpap::platform().workArea(qobject_cast<QWindow*>(windowObject));
 }
 
 QVariantList AppController::actionCatalog() const {
@@ -595,7 +582,7 @@ void AppController::setDialogOpen(bool open) {
 
 void AppController::quit() {
     if (contentHandle_ >= 0) {
-        closePlayableHandle(contentHandle_);
+        cpap::platform().releasePlayable(contentHandle_);
         contentHandle_ = -1;
     }
     QCoreApplication::quit();
@@ -603,7 +590,7 @@ void AppController::quit() {
 
 void AppController::requestOpenFile() {
     // Android: 使用系统 SAF 选择器，避免 scoped storage 下无法访问文件
-    if (openSystemFilePicker()) return;
+    if (cpap::platform().openSystemFilePicker()) return;
     emit openFileRequested();
 }
 
@@ -626,39 +613,38 @@ void AppController::updateVideoSurfaceSize(int width, int height) {
 void AppController::setResizeAspectLock(QObject* windowObject, bool enabled, double aspect,
                                         int extraWidth, int extraHeight) {
     // 平台差异留在 src/platform：这里只做类型转换。
-    cpap::setWindowResizeAspect(qobject_cast<QWindow*>(windowObject), enabled, aspect,
-                                extraWidth, extraHeight);
+    cpap::platform().setWindowResizeAspect(qobject_cast<QWindow*>(windowObject), enabled, aspect,
+                                           extraWidth, extraHeight);
 }
 
 QVariantMap AppController::standardLocations() const {
-    QVariantMap out;
-    const auto add = [&out](const QString& key, QStandardPaths::StandardLocation loc) {
-        const QStringList dirs = QStandardPaths::standardLocations(loc);
-        if (!dirs.isEmpty() && QDir(dirs.first()).exists())
-            out.insert(key, dirs.first());
-    };
-    add(QStringLiteral("home"), QStandardPaths::HomeLocation);
-    add(QStringLiteral("desktop"), QStandardPaths::DesktopLocation);
-    add(QStringLiteral("downloads"), QStandardPaths::DownloadLocation);
-    add(QStringLiteral("videos"), QStandardPaths::MoviesLocation);
-    add(QStringLiteral("music"), QStandardPaths::MusicLocation);
-    add(QStringLiteral("pictures"), QStandardPaths::PicturesLocation);
-    return out;
+    // 常用位置（主目录/桌面/下载/视频/音乐/图片）由平台类枚举：
+    // 各平台语义不同（Android 走 scoped storage），上层不关心。
+    return cpap::platform().standardLocations();
 }
 
 QStringList AppController::localRoots() const {
-    QStringList roots;
-    const auto infos = QStorageInfo::mountedVolumes();
-    for (const QStorageInfo& info : infos) {
-        if (!info.isValid() || !info.isReady())
-            continue;
-        const QString root = info.rootPath();
-        if (root.isEmpty() || roots.contains(root))
-            continue;
-        roots.append(root);
-    }
-    std::sort(roots.begin(), roots.end());
-    return roots;
+    return cpap::platform().storageRoots();
+}
+
+QVariantList AppController::hwdecValues() const {
+    // 「自动」两种模式 + 平台首选硬件解码器 + 关闭。
+    // 平台名字（d3d11va / mediacodec / vaapi）由平台类给出，QML 不写死。
+    QVariantList out{QStringLiteral("auto-safe"), QStringLiteral("auto-copy-safe")};
+    const QString name = cpap::platform().hardwareDecoderName();
+    if (!name.isEmpty())
+        out.append(name);
+    out.append(QStringLiteral("no"));
+    return out;
+}
+
+QVariantList AppController::hwdecLabels() const {
+    QVariantList out{tr("自动（推荐）"), tr("自动 + 回拷（部分显卡更稳）")};
+    const QString label = cpap::platform().hardwareDecoderLabel();
+    if (!label.isEmpty())
+        out.append(label);
+    out.append(tr("关闭（纯软件解码，CPU 最高）"));
+    return out;
 }
 
 bool AppController::pathIsDir(const QString& path) const {
@@ -679,9 +665,8 @@ QString AppController::parentPath(const QString& path) const {
 }
 
 QString AppController::normalizeSharePath(const QString& path) const {
-    // Windows 的 SMB 由系统重定向器处理：\\host\share 直接可读，
-    // 因此把 URL 形式的 smb://host/share 转成 UNC。
-    return cpap::normalizeNetworkPath(path);
+    // 平台差异（smb:// → UNC）留在 src/platform。
+    return cpap::platform().normalizeNetworkPath(path);
 }
 
 QUrl AppController::pathToUrl(const QString& path) const {

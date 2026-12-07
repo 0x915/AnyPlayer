@@ -50,7 +50,7 @@
 | [09](09-ui-spec.md) §6 | 画面修复 / 伽马调整 | `AppController::applyVideoSettings`、`OptionsPanel` | ✅（libplacebo；RCA 无对应项） |
 | [09](09-ui-spec.md) §9 | 动作目录 | `AppController::actionCatalog()` | ✅ |
 | [10](10-build-release.md) | 构建 | `CMakeLists.txt`、`scripts/` | ✅ |
-| [16](16-android.md) §3 | 平台能力（窗口外壳/原生视频） | `src/platform/platform_capabilities.*`、`app.windowChromeAvailable` | ✅ |
+| [16](16-android.md) §3 | 平台能力（窗口外壳/原生视频） | `src/platform/platform.h`（`cpap::Platform`）、`app.windowChromeAvailable` | ✅ |
 | [16](16-android.md) §2 | Android 命令行工具链 | `scripts/bootstrap-android.ps1`、`scripts/fetch-qt-android.ps1` | ✅ |
 | [16](16-android.md) §2 | Android APK 构建 | `scripts/build-android.ps1`、`android/AndroidManifest.xml` | ✅ |
 | [16](16-android.md) §3 | Android 视频输出（与 Windows 同一套 NativePipeline） | `backend/native/`、`pipeline/platform/android/` | ⏳ 待真机验证 |
@@ -60,7 +60,7 @@
 
 | 文档要求 | 实现 | 状态 |
 |---|---|---|
-| 业务代码无平台判断 | `scripts/check-no-platform.ps1` | ✅ |
+| 上层无平台泄漏（宏/系统头/系统 API/平台 QML 类型） | `scripts/check-no-platform.ps1` | ✅ |
 | 输入契约单测 | `tests/test_input.cpp`（14 组） | ✅ |
 | 组件输入作用域测试 | `tests/test_input_scope.cpp`（8 组，offscreen） | ✅ |
 | QML 语法 | `qmllint` + `.qmllint.ini` | ✅ |

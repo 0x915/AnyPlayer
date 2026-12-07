@@ -434,7 +434,8 @@ libmpv 在 Android 上需要 NDK 交叉编译 mpv/FFmpeg/libplacebo，并接入
 
 **决策**
 - 首版 Android 固定 `CPAP_WITH_MPV=OFF`，使用 `NullPlayer` + `NullVideoPresenter`；
-- 平台差异只通过 `platform_capabilities` 暴露能力：
+- 平台差异只通过平台类 `cpap::Platform` 暴露能力（当时名为 `platform_capabilities`，
+  见 ADR-019）：
   `windowChromeAvailable=false` 隐藏自绘标题栏/窗口按钮/缩放边缘；
 - 窄屏自动降级：工具栏 `compact`、侧栏宽度 `min(320, 75%)`、手机首屏关闭侧栏；
 - 新增 `android/AndroidManifest.xml`（应用名、视频/音频 VIEW intent）；
@@ -560,3 +561,43 @@ libass 字幕叠加与 GPU 零拷贝。libmpv 后端只剩两个作用：历史�
 |---|---|
 | 保留 libmpv 作为可选后端 | 需要长期双份验证与两套 caps 测试矩阵，收益（对照）可由基线截图替代 |
 | 保留 mpv 仅作 Android 输出 | 违反"三平台同一套算法"，且 Android 侧打包特例会一直存在 |
+---
+
+## ADR-019 · 平台能力统一走 `cpap::Platform` 平台类
+
+**背景**
+C2 只规定了"业务代码里不出现平台判断宏"，但实际泄漏不止宏：
+UI 层曾经直接引用 Windows 专有的 `D3d11VideoItem`；应用层直接用 `QStandardPaths` /
+`QStorageInfo` 枚举系统位置；入口有 `LOCALAPPDATA`、`#ifdef Q_OS_ANDROID` 和
+残留的 `android_vulkan.h` 引用（Android 构建早已断链）。这类泄漏在单一平台上不会报错，
+换平台才炸，而且无法用宏检查发现。
+
+**决策**
+1. 上层（`src/ui`、`src/app`、`src/player`、`src/input`、`src/core`、`src/pipeline` 的共享部分、
+   `src/remote`）**不得**直接使用系统接口或其他平台依赖接口（Win32 / DXGI / JNI / SAF /
+   注册表 / 系统路径枚举 / 平台专有 QML 类型）。
+2. 所有平台相关能力通过**平台类** `cpap::Platform`（`src/platform/platform.h`）调用；
+   进程内唯一实例 `cpap::platform()`。
+3. 每个平台一份实现：`src/platform/win32/`、`src/platform/android/`、`src/platform/linux/`，
+   由 CMake 按平台选择，**共享代码零平台宏**。
+4. 允许继承平台类追加平台独立方法和实现；但追加接口不得被上层直接调用 —— 平台特有能力
+   必须在基类上表达成通用语义（"不支持" = 返回 false / 空），即**调用时分支屏蔽**。
+5. 平台能力清单（当前）：图形环境装配、QML 类型注册、JSVM/运行时注册、窗口外壳、
+   系统边框、圆角裁剪、等比缩放锁、工作区、HDR 能力、硬件解码器命名、网络路径规范化、
+   可播放目标解析、常用位置/存储根/配置/日志目录、老配置迁移、系统文件选择器、
+   视频输出项（零拷贝 / 回读）。
+
+**后果**
+- `scripts/check-no-platform.ps1` 从"只查平台宏"扩展为 A–E 五类规则，扫描范围加入
+  `src/app`、`src/remote`；白名单只剩 `export.h`（`__declspec`）。
+- `main.cpp` 不再需要平台宏白名单；Android 的 JVM 注册、alpha 缓冲、渲染后端/HDR 环境
+  变量都移进平台类。
+- QML 只认平台中立类型名 `Cpap.VideoOutputItem`；零拷贝/回读切换由平台实现内部完成。
+- 新增平台 = 新增 `src/platform/<os>/` 一份实现 + CMake 分支，上层零改动。
+
+**被否**
+| 方案 | 原因 |
+|---|---|
+| 继续用自由函数（原 `platform_capabilities.h`） | 无法让平台追加实现，也无法给调用方一个"能力对象"做注入/替换（测试） |
+| 上层各自 `#ifdef` 屏蔽 | 平台知识扩散，换平台要全文搜索；正是本 ADR 要消除的问题 |
+| 在 QML 里判断 `app.gpuZeroCopy` 选两种视频项类型 | QML 会引用平台专有类型名，Android 上类型不存在 |

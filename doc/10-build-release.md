@@ -208,21 +208,28 @@ jobs:
 
 ## 9. 平台判断检查
 
-```powershell
-# scripts/check-no-platform.ps1（核心逻辑）
-$roots = @('src/core','src/input','src/player','src/ui')
-$pattern = '_WIN32|Q_OS_|QSysInfo|Qt\.platform\.os|__ANDROID__|__linux__'
-$files = Get-ChildItem -Path $roots -Recurse -File -Include *.cpp,*.h,*.hpp,*.qml
-$bad = $files | Select-String -Pattern $pattern
-if ($bad) { $bad; exit 1 }
-```
+`scripts/check-no-platform.ps1` 校验 C2 / ADR-019：上层不得直接使用系统接口，
+平台能力必须通过 `cpap::Platform`。
 
-**例外白名单**（需在脚本中显式列出并注释原因）：
+| 规则 | 内容 |
+|---|---|
+| A 平台判断 | `_WIN32`、`Q_OS_*`、`QSysInfo`、`Qt.platform.os`、`__ANDROID__` / `__linux__` / `__APPLE__` |
+| B 系统头文件 | `windows.h`、`qt_windows.h`、`dwmapi`、`dxgi`、`d3d11/12`、`shellapi`、`shlobj`、`jni.h`、`unistd.h`、`android/`、`sys/` … |
+| C 系统环境变量 | `LOCALAPPDATA`、`USERPROFILE`、`ProgramFiles`、`SystemRoot` … |
+| D 平台集成 API | `QJniObject`、`QJniEnvironment`、`QNativeInterface`、`winId()`、`fromWinId`、`JavaVM`、`QStandardPaths`、`QStorageInfo` |
+| E QML 平台类型 | `D3d11*`、`VideoTextureItem`、`ANativeWindow` 等平台专有类型名 |
+
+扫描范围：`src/core`、`src/app`、`src/remote`、`src/input`、`src/player`、`src/ui`、
+`src/pipeline/{include,ffmpeg,vulkan,subtitle}`。
+
+**不扫描**（平台适配层）：`src/platform/**`、`src/backend/**`、
+`src/pipeline/platform/**`、`src/input/sdl3/**`。
+
+**例外白名单**：
 
 | 文件 | 原因 |
 |---|---|
 | `src/core/include/cpap/core/export.h` | `_WIN32` 仅用于 `__declspec(dllexport)` |
-| `src/app/main.cpp` | 单实例、DPI 初始化（v0.2 移入 `platform/`） |
 
 ## 10. Android / Linux（后续）
 

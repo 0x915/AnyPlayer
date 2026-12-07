@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "settings_store.h"
 
+#include "platform/platform.h"
+
 #include <QDebug>
 #include <QFileInfo>
+#include <QVariantMap>
 
 namespace cpap {
 
@@ -43,21 +46,18 @@ void SettingsStore::sync() {
 }
 
 void SettingsStore::migrateFromLegacyStore() {
-    // 老版本用 QSettings 默认位置（Windows 是注册表 HKCU\Software\cpap\cpAnyPlayer）。
     // 新配置文件已存在就不再迁移，避免覆盖用户后来的修改。
+    // 老配置在哪、怎么读由平台类负责（Windows 是注册表）。
     if (QFileInfo::exists(filePath_))
         return;
 
-    QSettings legacy(QSettings::NativeFormat, QSettings::UserScope,
-                     QStringLiteral("cpap"), QStringLiteral("cpAnyPlayer"));
-    const QStringList keys = legacy.allKeys();
-    if (keys.isEmpty())
+    const QVariantMap legacy = cpap::platform().legacySettings();
+    if (legacy.isEmpty())
         return;
-
-    for (const QString& key : keys)
-        settings_.setValue(key, legacy.value(key));
+    for (auto it = legacy.constBegin(); it != legacy.constEnd(); ++it)
+        settings_.setValue(it.key(), it.value());
     settings_.sync();
-    qInfo("[cpap] 已把 %d 项旧配置迁移到 %s", int(keys.size()), qPrintable(filePath_));
+    qInfo("[cpap] 已把 %d 项旧配置迁移到 %s", int(legacy.size()), qPrintable(filePath_));
 }
 
 } // namespace cpap

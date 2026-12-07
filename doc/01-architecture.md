@@ -22,7 +22,8 @@
 │     pipeline/         管线契约与实现（含 libass 字幕与平台垫片）│
 │     backend/null/     无依赖的演示后端                         │
 │     input/sdl3/       手柄                                    │
-│     platform/win/     HWND、DPI、单实例（v0.2+）               │
+│     platform/         平台类（Win32/DWM/DXGI、Android JNI/SAF、│
+│                       系统路径、视频输出项）—— 唯一平台入口     │
 ├─────────────────────────────────────────────────────────────┤
 │ L0  第三方                                                    │
 │     Qt 6.8 · FFmpeg · libplacebo · libass · SDL3              │
@@ -148,10 +149,11 @@ cpAnyPlayer/
 | 规则 | 检查方式 |
 |---|---|
 | R1：`src/core` 不含 `#include <Q...>` | CI grep |
-| R2：`src/core`、`src/input`、`src/player`、`src/ui` 不含平台宏 | CI grep：`_WIN32|Q_OS_|QSysInfo|Qt.platform` |
-| R3：QML 不出现 `Qt.platform.os` | CI grep |
-| R4：只有 `src/backend/**` 和 `src/input/sdl3/**` 可以 include 第三方媒体头文件 | 目录白名单 |
-| R5：`src/ui` 只能通过 `PlayerService` / `ActionMap` 与 C++ 交互 | 代码评审 |
+| R2：上层（core / app / remote / input / player / ui / pipeline 共享部分）不含平台宏、系统头文件、系统 API | `scripts/check-no-platform.ps1` 规则 A–D（见 [10](10-build-release.md) §9） |
+| R3：QML 不出现 `Qt.platform.os` 与平台专有类型名 | `scripts/check-no-platform.ps1` 规则 A/E |
+| R4：只有 `src/platform/**`、`src/backend/**`、`src/pipeline/platform/**`、`src/input/sdl3/**` 可以 include 系统/第三方媒体头文件 | 目录白名单 |
+| R5：平台能力只能通过 `cpap::Platform`（`src/platform/platform.h`）调用 | `scripts/check-no-platform.ps1` + 代码评审（[ADR-019](12-adr.md)） |
+| R6：`src/ui` 只能通过 `PlayerService` / `ActionMap` 与 C++ 交互 | 代码评审 |
 
 ## 6. 线程模型
 

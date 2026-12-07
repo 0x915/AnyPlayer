@@ -1507,11 +1507,9 @@ Item {
                                                 Layout.fillWidth: true
                                                 draft: panel.draftRef
                                                 key: "hwdec"
-                                                values: ["auto-safe", "auto-copy-safe", "d3d11va", "no"]
-                                                labels: [qsTr("自动（推荐）"),
-                                                         qsTr("自动 + 回拷（部分显卡更稳）"),
-                                                         qsTr("D3D11VA（Windows）"),
-                                                         qsTr("关闭（纯软件解码，CPU 最高）")]
+                                                // 取值与显示名由平台给出（QML 里不写死平台专有名字）
+                                                values: app.hwdecValues
+                                                labels: app.hwdecLabels
                                             }
                                         }
                                         Text {
@@ -1549,7 +1547,7 @@ Item {
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("HDR 直通走 Qt 的 HDR 交换链（D3D11 / scRGB 线性）；需要显示器开启 HDR。SDR 显示时由 libplacebo 自动 tone mapping。")
+                                            text: qsTr("HDR 直通走 Qt 的 HDR 交换链（scRGB 线性）；需要显示器开启 HDR。SDR 显示时由 libplacebo 自动 tone mapping。")
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }
