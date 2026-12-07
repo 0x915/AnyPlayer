@@ -1760,13 +1760,23 @@ void HttpInputServer::expandDrag(QQuickWindow* window, const QPointF& from,
     if (!window)
         return;
     const int steps = std::clamp(durationMs / 16, 2, 60);
+    // 指针在**屏幕**上是沿直线匀速移动的；窗口可能在中途被拖动/缩放，
+    // 所以每步都要把「屏幕坐标」重新折算成「当前窗口内的场景坐标」。
+    // 不这样做的话，窗口一移动，注入的固定场景坐标就会越算越偏
+    // （表现为拖动被放大数倍，和真实鼠标完全不同）。
+    const QPointF startGlobal = QPointF(window->position()) + from;
+    const QPointF endGlobal = QPointF(window->position()) + to;
+    const auto scenePos = [window](const QPointF& global) {
+        return global - QPointF(window->position());
+    };
+
     updateCursor(window, from, device, InputPhase::Press, timeMs);
     sendMouse(window, QEvent::MouseButtonPress, from, Qt::LeftButton,
               Qt::LeftButton, Qt::NoModifier, device, timeMs);
 
     for (int i = 1; i <= steps; ++i) {
         const qreal ratio = static_cast<qreal>(i) / steps;
-        const QPointF pos = from + (to - from) * ratio;
+        const QPointF pos = scenePos(startGlobal + (endGlobal - startGlobal) * ratio);
         const uint64_t t = timeMs
             + static_cast<uint64_t>(durationMs * ratio);
         updateCursor(window, pos, device, InputPhase::Move, t);
@@ -1774,8 +1784,9 @@ void HttpInputServer::expandDrag(QQuickWindow* window, const QPointF& from,
                   Qt::LeftButton, Qt::NoModifier, device, t);
     }
 
-    updateCursor(window, to, device, InputPhase::Release, timeMs + durationMs);
-    sendMouse(window, QEvent::MouseButtonRelease, to, Qt::LeftButton,
+    const QPointF releasePos = scenePos(endGlobal);
+    updateCursor(window, releasePos, device, InputPhase::Release, timeMs + durationMs);
+    sendMouse(window, QEvent::MouseButtonRelease, releasePos, Qt::LeftButton,
               Qt::NoButton, Qt::NoModifier, device, timeMs + durationMs);
 }
 

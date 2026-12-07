@@ -358,6 +358,7 @@ qt_add_resources(cpap_app "qml"
     FILES
         ui/qml/Main.qml
         ui/qml/theme/MpcTheme.js
+        ui/qml/theme/UiGeometry.js
         ui/qml/components/ToolbarCatalog.js
         ui/qml/components/MpcButton.qml
         ui/qml/components/MpcCheckBox.qml
