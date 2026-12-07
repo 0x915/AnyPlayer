@@ -16,7 +16,7 @@ ApplicationWindow {
     height: 720
     minimumWidth: (app.windowChromeAvailable && !app.embeddedUi) ? 640 : 0
     minimumHeight: (app.windowChromeAvailable && !app.embeddedUi) ? 400 : 0
-    color: Mpc.bg
+    color: "transparent"    // 圆角外侧由 QML 背景留空 → 真透明（能透出桌面）
     flags: app.windowChromeAvailable ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
     title: ((app.player.hasMedia && app.player.title.length > 0
              && window.settingBool("ui/titleBarFileName", true))
@@ -194,23 +194,23 @@ ApplicationWindow {
     property int appliedSidecarWidth: 0
 
     /// 右侧板栏宽度 → 主窗体几何（幂等；打开/关闭面板、切换呈现方式时调用）。
-    ///   动态窗口 + 分屏 → 窗口宽度 += 面板宽度（视频列尺寸与位置不变）；
+    ///   动态窗口 + 分屏 → 窗口宽度 += 面板宽度（视频列尺寸与位置不变，右边缘右移）；
     ///   其余（固定窗口 / 悬浮 / 关闭）→ 窗口宽度不变，面板从内容区里挖或干脆不占位。
     function applySidecarWidth(want) {
         var target = Math.max(0, Math.round(want))
-        if (target > 0) {
+        var d = target - window.appliedSidecarWidth
+        if (d > 0) {
             const wa = app.workArea(window)
             if (wa.width > 0) {
-                // 面板最多占满右侧剩余空间（不低于 160，再窄就没可读性了）；
-                // 但绝不因为剩余空间不足就把已开着的面板强行压窄。
-                const videoW = window.width - window.appliedLeftSpan - window.appliedSidecarWidth
-                const room = Math.round((wa.x + wa.width)
-                                        - (window.x + window.appliedLeftSpan + videoW))
-                target = Math.max(160, Math.min(target, Math.max(window.appliedSidecarWidth, room)))
+                // 右边缘撞到屏幕边界就到此为止（规则：撞边不再加宽）
+                const room = Math.max(0, Math.round((wa.x + wa.width)
+                                                    - (window.x + window.width)))
+                d = Math.min(d, room)
+                target = window.appliedSidecarWidth + d
             }
         }
         window.sidecarEffectiveWidth = target
-        const d = target - window.appliedSidecarWidth
+        window.dockWidth = target
         if (d === 0) {
             window.noteContentSettled()
             return
@@ -225,10 +225,11 @@ ApplicationWindow {
         window.noteContentSettled()
     }
 
-    /// 让窗口宽度与侧板栏状态保持一致。
+    /// 让窗口宽度与侧板栏状态保持一致（供 restore / maximize 等内部调用）。
     function syncSidecarWindowWidth() {
-        const opened = window.sidecarVisible && !window.sidePanelOverlay && window.dynamicWindow
-        window.applySidecarWidth(opened ? window.dockWidth : 0)
+        window.applySidecarWidth(window.sidePanelVisible && !window.phoneLayout
+                                 && !window.sidePanelOverlay && window.dynamicWindow
+                                 ? window.dockWidth : 0)
     }
 
     /// 左侧板栏宽度 → 主窗体几何（幂等）。
@@ -260,12 +261,13 @@ ApplicationWindow {
     }
 
     function syncLeftDockWindowWidth() {
-        window.applyLeftDockSpan(window.leftDockVisible && window.dynamicWindow
-                                 ? window.leftDockWidth : 0)
+        window.applyLeftDockSpan(app.leftPanelVisible && !window.phoneLayout
+                                 && window.dynamicWindow ? window.leftDockWidth : 0)
     }
 
-    /// 中缝拖动（右侧板栏）：内边线跟随指针；画面（含左侧板栏）整体平移、**尺寸不变**，
-    /// 只有主窗体尺寸变化。窗口左边缘随之后移（屏幕边缘挡住的量由窗口右边缘补足）。
+    /// 中缝拖动（右侧板栏）：内边线跟随指针；窗口右边缘固定、左边缘等距移动，
+    /// 画面与控制条、左侧板栏整体平移，**宽度不变**（规则 2/3）。
+    /// 左边缘撞到屏幕边界就停止加宽（规则 6：绝不反过来压缩画面或移动右边缘）。
     function resizeSidecarTo(w) {
         const target = Math.round(w)
         const dynamic = window.dynamicWindow && !window.maximized && !app.fullscreen
@@ -279,31 +281,33 @@ ApplicationWindow {
         }
 
         const d = target - Math.round(window.appliedSidecarWidth)
-        const wa = app.workArea(window)
-        var shift = d
+        if (d === 0)
+            return window.appliedSidecarWidth
+
+        var applied = d
         if (d > 0) {
-            // 画面左移 d：受屏幕左边界限制
+            // 面板变宽 = 窗口左边缘左移：受屏幕左边界限制
+            const wa = app.workArea(window)
             const roomLeft = wa.width > 0 ? Math.max(0, Math.round(window.x - wa.x)) : d
-            shift = Math.min(d, roomLeft)
-        } else if (d < 0) {
-            // 画面右移 |d|：受屏幕右边界限制
-            const roomRight = wa.width > 0
-                              ? Math.max(0, Math.round((wa.x + wa.width)
-                                                       - (window.x + window.width)))
-                              : -d
-            shift = Math.max(d, -roomRight)
+            applied = Math.min(d, roomLeft)
+        } else {
+            applied = Math.max(d, window.minimumWidth - window.width)
         }
-        window.x = Math.round(window.x - shift)
-        window.width = Math.round(window.width + d)
-        window.appliedSidecarWidth = target
-        window.sidecarEffectiveWidth = target
-        window.dockWidth = target
+        if (applied === 0)
+            return window.appliedSidecarWidth
+
+        window.x = Math.round(window.x - applied)
+        window.width = Math.round(window.width + applied)
+        window.appliedSidecarWidth = Math.round(window.appliedSidecarWidth + applied)
+        window.sidecarEffectiveWidth = window.appliedSidecarWidth
+        window.dockWidth = window.appliedSidecarWidth
         window.noteContentSettled()
-        return target
+        return window.appliedSidecarWidth
     }
 
-    /// 中缝拖动（左侧板栏）：内边线跟随指针；画面整体平移、尺寸不变，
-    /// 窗口左边缘不动、右边缘跟着走；被屏幕右边界挡住的部分由画面让位。
+    /// 中缝拖动（左侧板栏）：内边线跟随指针；窗口左边缘固定、右边缘等距移动，
+    /// 画面与控制条、右侧板栏整体平移，**宽度不变**（规则 1/3）。
+    /// 右边缘撞到屏幕边界就停止加宽（规则 6：绝不反过来压缩画面或移动左边缘）。
     function resizeLeftDockTo(w) {
         const target = Math.round(w)
         const dynamic = window.dynamicWindow && !window.maximized && !app.fullscreen
@@ -315,25 +319,34 @@ ApplicationWindow {
         }
 
         const d = target - Math.round(window.appliedLeftSpan)
-        const wa = app.workArea(window)
-        var grow = d
+        if (d === 0)
+            return window.appliedLeftSpan
+
+        var applied = d
         if (d > 0) {
-            // 窗口右边缘右移 d：受屏幕右边界限制
+            const wa = app.workArea(window)
             const roomRight = wa.width > 0
                               ? Math.max(0, Math.round((wa.x + wa.width)
                                                        - (window.x + window.width)))
                               : d
-            grow = Math.min(d, roomRight)
+            applied = Math.min(d, roomRight)
+        } else {
+            applied = Math.max(d, window.minimumWidth - window.width)
         }
-        window.width = Math.round(window.width + grow)
-        window.appliedLeftSpan = target
-        window.leftDockWidth = target
+        if (applied === 0)
+            return window.appliedLeftSpan
+
+        window.width = Math.round(window.width + applied)
+        window.appliedLeftSpan = Math.round(window.appliedLeftSpan + applied)
+        window.leftDockWidth = window.appliedLeftSpan
         window.noteContentSettled()
-        return target
+        return window.leftDockWidth
     }
 
     Connections {
         target: app
+        // 同步应用：面板显隐与窗口几何必须在同一帧内完成，否则会先渲染出
+        // 「面板已消失、窗口还没挪」的中间态（一帧闪移）。
         function onSidePanelVisibleChanged() { window.syncPanelWindowWidth() }
         function onLeftPanelVisibleChanged() { window.syncPanelWindowWidth() }
         function onFullscreenChanged() {
@@ -343,9 +356,8 @@ ApplicationWindow {
         }
     }
 
-    // 面板呈现方式 / 窗口尺寸模式 / UI 布局变化时，窗口宽度要跟着重算。
-    // 必须延后一格：这些属性都是绑定，信号处理时下游的 sidecarVisible/leftDockVisible
-    // 还没刷新，直接读会拿到旧值（旧值下"不用改"，于是什么都不会发生）。
+    // 面板布局 → 主窗体几何（同步、一次性）。目标状态从 app 的开关值显式计算，
+    /// 不读可能还没刷新的绑定（那是之前用 Qt.callLater 的原因，也是闪移的来源）。
     function syncPanelWindowWidth() {
         window.syncSidecarWindowWidth()
         window.syncLeftDockWindowWidth()
@@ -353,11 +365,11 @@ ApplicationWindow {
         window.saveWindowGeometry()
     }
 
-    onSidePanelModeChanged: Qt.callLater(window.syncPanelWindowWidth)
-    onUiLayoutChanged: Qt.callLater(window.syncPanelWindowWidth)
-    onWindowSizeModeChanged: Qt.callLater(window.syncPanelWindowWidth)
+    onSidePanelModeChanged: window.syncPanelWindowWidth()
+    onUiLayoutChanged: window.syncPanelWindowWidth()
+    onWindowSizeModeChanged: window.syncPanelWindowWidth()
     onMaximizedChanged: {
-        Qt.callLater(window.syncPanelWindowWidth)
+        window.syncPanelWindowWidth()
         window.applyWindowShape()
     }
 
@@ -798,6 +810,17 @@ ApplicationWindow {
     // ---------- 主窗体结构 ----------
     // 标题栏与窗口边框归主窗体所有，横跨整窗；三段式内容区在它下面。
     // 播放窗口组件退化为「视频输出 + 底部控制条」，不再自带标题栏。
+
+    /// 窗口背景：整块圆角矩形（圆角外侧不绘制任何东西 → 桌面透出）。
+    /// 边框另外叠在最上层（见「窗口边框」），两者用同一个半径，弧线严格重合。
+    Rectangle {
+        id: windowBackdrop
+        anchors.fill: parent
+        color: Mpc.bg
+        radius: window.maximized ? 0 : window.windowRadius
+        antialiasing: true
+    }
+
     ColumnLayout {
         id: rootColumn
         anchors.fill: parent
@@ -810,6 +833,11 @@ ApplicationWindow {
             Layout.preferredHeight: 36
             visible: !app.fullscreen && app.windowChromeAvailable
             color: Mpc.face
+            // 顶部两角跟着主窗体圆角走（否则标题栏的直角会盖住圆角）
+            readonly property int cornerRadius: window.maximized ? 0 : window.windowRadius
+            topLeftRadius: cornerRadius
+            topRightRadius: cornerRadius
+            antialiasing: true
 
             MouseArea {
                 id: titleDragArea
@@ -968,6 +996,12 @@ ApplicationWindow {
             seamMaxWidth: Math.max(220, window.width - window.sidecarWidth - 160)
             separatorWidth: window.windowBorderWidth
             separatorColor: window.windowBorderColor
+            // 面板贴着窗口左边缘 → 左下角跟着主窗体圆角走
+            bottomLeftRadius: window.maximized ? 0 : window.windowRadius
+            bottomRightRadius: 0
+            topLeftRadius: 0
+            topRightRadius: 0
+            cornerInset: window.maximized ? 0 : window.windowRadius
 
             onSeamWidthChanged: function (w) {
                 window.seamAdjusting = true
@@ -1303,6 +1337,12 @@ ApplicationWindow {
         seamMinWidth: 200
         // 上限跟随可用空间；不能用一个比当前宽度还小的常数（会让中缝拖动"冻住"）
         seamMaxWidth: Math.max(220, window.width - window.leftDockSpan - 160)
+        // 分屏时贴着窗口右边缘 → 右下角跟着主窗体圆角走（悬浮时四角都圆）
+        bottomRightRadius: window.maximized ? 0 : window.windowRadius
+        bottomLeftRadius: window.sidePanelOverlay ? window.windowRadius : 0
+        topRightRadius: 0
+        topLeftRadius: 0
+        cornerInset: window.maximized ? 0 : window.windowRadius
         separatorWidth: window.windowBorderWidth
         separatorColor: window.windowBorderColor
         onSeamWidthChanged: function (w) {

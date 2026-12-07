@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import Cpap 1.0
 import "../theme/MpcTheme.js" as Mpc
 import "ToolbarCatalog.js" as Toolbar
@@ -15,6 +16,14 @@ Rectangle {
     readonly property bool compact: root.width < 720
     property int settingsRevision: 0
     property var firstFocusItem: null
+
+    // 底部两角：只有在这一侧没有侧板栏时，才是主窗体的角，需要跟着圆角走。
+    readonly property var shellWindow: Window.window
+    readonly property int shellRadius:
+        (shellWindow && shellWindow.windowRadius !== undefined) ? shellWindow.windowRadius : 0
+    bottomLeftRadius: (shellWindow && shellWindow.leftDockVisible) ? 0 : shellRadius
+    bottomRightRadius: (shellWindow && shellWindow.sidecarVisible) ? 0 : shellRadius
+    antialiasing: true
 
     readonly property var layoutModel: {
         settingsRevision

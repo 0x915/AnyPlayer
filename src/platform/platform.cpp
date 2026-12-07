@@ -29,13 +29,20 @@ QRect Platform::workArea(QWindow* window) const {
 
     const QScreen* screen = window->screen();
     const QRect avail = screen->availableGeometry();
-    const qreal dpr = screen->devicePixelRatio();
 
-    // 某些平台的 QScreen 返回物理像素，而 QWindow 几何是设备无关像素，
-    // 因此工作区需要按 DPR 换算（否则最大化会超出屏幕）。
-    if (dpr > 1.0) {
-        return QRect(qRound(avail.x() / dpr), qRound(avail.y() / dpr),
-                     qRound(avail.width() / dpr), qRound(avail.height() / dpr));
+    // QScreen 返回物理像素，窗口几何是设备无关像素 → 要按「窗口 DPR」换算。
+    // 但 `QT_SCALE_FACTOR`（--ui-scale 调试开关）会让屏幕几何只用该倍率换算，
+    // 而窗口 DPR 还含系统倍率；两者必须相除才是窗口坐标空间里的倍率。
+    qreal scale = screen->devicePixelRatio();
+    const qreal override = qEnvironmentVariable("QT_SCALE_FACTOR").toDouble();
+    if (override > 0.0001)
+        scale /= override;
+    if (scale <= 0.0001)
+        scale = 1.0;
+
+    if (!qFuzzyCompare(scale, 1.0)) {
+        return QRect(qRound(avail.x() / scale), qRound(avail.y() / scale),
+                     qRound(avail.width() / scale), qRound(avail.height() / scale));
     }
     return avail;
 }

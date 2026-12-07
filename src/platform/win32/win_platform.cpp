@@ -21,6 +21,7 @@
 #include <QAbstractNativeEventFilter>
 #include <QCoreApplication>
 #include <QPointer>
+#include <QQuickWindow>
 #include <QRegion>
 #include <QWindow>
 
@@ -88,23 +89,6 @@ struct WindowAspectFilter : QAbstractNativeEventFilter {
     }
 };
 
-/// 圆角矩形区域（原生像素）。用逐行矩形拼出来，系统据此裁剪窗口：
-/// 圆角外侧是真的没有像素，而不是用背景色填出来的。
-QRegion roundedRegion(int width, int height, int radius) {
-    const int r = qMin(radius, qMin(width, height) / 2);
-    if (r <= 0)
-        return QRegion(0, 0, width, height);
-
-    QRegion region(0, r, width, height - 2 * r);
-    for (int y = 0; y < r; ++y) {
-        const qreal dy = r - y - 0.5;
-        const int inset = r - int(std::lround(std::sqrt(qreal(r) * r - dy * dy)));
-        region += QRect(inset, y, width - 2 * inset, 1);
-        region += QRect(inset, height - 1 - y, width - 2 * inset, 1);
-    }
-    return region;
-}
-
 /// 枚举主显示器，读 DXGI_OUTPUT_DESC1 的 HDR 状态与亮度。
 struct HdrDesc {
     bool hdr = false;
@@ -159,6 +143,11 @@ void WinPlatform::configureGraphics() {
     qputenv("QSG_RHI_BACKEND", "d3d11");
     if (!qEnvironmentVariableIsSet("QSG_RHI_HDR") && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"))
         qputenv("QSG_RHI_HDR", "scrgb");
+
+    // 圆角需要窗口表面本身支持 alpha（圆角外侧是真透明），
+    // 必须在窗口创建之前打开。窗口形状由 QML 的圆角背景绘制，
+    // 不再依赖 Win32 窗口区域（D3D11 交换链不受 SetWindowRgn 裁剪）。
+    QQuickWindow::setDefaultAlphaBuffer(true);
 }
 
 void WinPlatform::registerQmlTypes() {
@@ -181,29 +170,22 @@ void WinPlatform::applyNativeWindowFrame(QWindow* window) {
 }
 
 void WinPlatform::applyWindowShape(QWindow* window, bool rounded, int radiusLogical) {
+    Q_UNUSED(rounded);
+    Q_UNUSED(radiusLogical);
     if (!window)
         return;
 
-    // 形状由我们自己按 QRegion 裁：DWM 的圆角对无边框窗口不生效，而且会和
-    // 我们的圆角叠加，所以统一关掉。
+    // 窗口形状由 QML 的圆角背景绘制（窗口表面带 alpha，圆角外侧真透明）。
+    // 这里只负责两件事：
+    //   1) 关掉系统圆角偏好，避免 DWM 再按自己的半径裁一遍（会和我们的形状叠加）；
+    //   2) 清掉可能遗留的窗口区域（旧实现用 QRegion 裁，D3D11 交换链并不受它裁剪，
+    //      但残留的区域仍会影响部分合成路径与命中测试）。
     if (const HWND hwnd = reinterpret_cast<HWND>(window->winId())) {
         const int corner = 1;   // DWMWCP_DONOTROUND
         DwmSetWindowAttribute(hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner,
                               sizeof(corner));
     }
-
-    if (!rounded || radiusLogical <= 0) {
-        window->setMask(QRegion());
-        return;
-    }
-
-    const qreal dpr = window->devicePixelRatio();
-    const int w = qRound(window->width() * dpr);
-    const int h = qRound(window->height() * dpr);
-    const int r = qRound(radiusLogical * dpr);
-    if (w <= 0 || h <= 0)
-        return;
-    window->setMask(roundedRegion(w, h, r));
+    window->setMask(QRegion());
 }
 
 void WinPlatform::setWindowResizeAspect(QWindow* window, bool enabled, double aspect,

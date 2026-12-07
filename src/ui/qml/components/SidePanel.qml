@@ -21,6 +21,11 @@ Rectangle {
     /// 与画面之间的分割线：宽度/颜色跟主窗体边框保持一致（由主窗体传入）
     property real separatorWidth: 2
     property color separatorColor: "#333333"
+    /// 底部圆角（由使用方设置）：内容要让出同高度的空白，
+    /// 否则内容自己的直角会盖住主窗体的圆角。
+    /// 注意不能从 Rectangle 的 bottomLeftRadius/bottomRightRadius 反推 ——
+    /// 它们是 FINAL 属性，绑定拿不到后续赋值。
+    property int cornerInset: 0
 
     signal seamWidthChanged(int width)
     signal seamWidthCommitted(int width)
@@ -94,6 +99,7 @@ Rectangle {
     Item {
         id: body
         anchors.fill: parent
+        anchors.bottomMargin: root.cornerInset
     }
 
     // 与画面之间的分割线：属于侧板栏**顶层**（不是标签页内容），
