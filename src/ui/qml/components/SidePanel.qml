@@ -16,6 +16,10 @@ Rectangle {
     property bool seamResizable: false
     property int seamMinWidth: 200
     property int seamMaxWidth: 560
+    /// 中缝把手下探/外伸的宽度：两侧都要够好按。
+    /// 外伸部分压在画面上，内伸部分压在面板内容上 —— 只留 4px 时鼠标很难命中，
+    /// 表现为「内边线拖不动」。
+    property int seamGripWidth: 12
     /// 中缝在面板的哪一侧（左侧板栏 = 右边缘是中缝）
     property bool seamOnRight: false
     /// 与画面之间的分割线：宽度/颜色跟主窗体边框保持一致（由主窗体传入）
@@ -42,13 +46,14 @@ Rectangle {
         visible: root.seamResizable
         enabled: root.seamResizable
         z: 4
-        width: 8
+        width: root.seamGripWidth
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         anchors.left: root.seamOnRight ? undefined : parent.left
         anchors.right: root.seamOnRight ? parent.right : undefined
-        anchors.leftMargin: root.seamOnRight ? 0 : -4
-        anchors.rightMargin: root.seamOnRight ? -4 : 0
+        // 外伸 1/3、内伸 2/3：内伸的那部分压在面板内容上，是主抓取区
+        anchors.leftMargin: root.seamOnRight ? 0 : -Math.round(root.seamGripWidth / 3)
+        anchors.rightMargin: root.seamOnRight ? -Math.round(root.seamGripWidth / 3) : 0
 
         /// 局部 → 屏幕坐标（窗口几何是逻辑像素，场景坐标也是，二者可直接相加）
         function globalX(localX) {
@@ -62,6 +67,8 @@ Rectangle {
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton
             cursorShape: Qt.SizeHorCursor
+            // 打开 hover 才会稳定地更新光标形状（否则只有移动事件时才偶尔变一下）
+            hoverEnabled: true
             preventStealing: true
 
             property real startWidth: 0

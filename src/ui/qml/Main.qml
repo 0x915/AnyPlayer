@@ -440,13 +440,15 @@ ApplicationWindow {
     onYChanged: window.syncGeomFromWindow()
     onWidthChanged: {
         window.syncGeomFromWindow()
-        aspectSettleTimer.restart()
+        if (!window.resizing)
+            aspectSettleTimer.restart()
         if (window.windowRounded)
             window.applyWindowShape()
     }
     onHeightChanged: {
         window.syncGeomFromWindow()
-        aspectSettleTimer.restart()
+        if (!window.resizing)
+            aspectSettleTimer.restart()
         if (window.windowRounded)
             window.applyWindowShape()
     }
@@ -467,7 +469,9 @@ ApplicationWindow {
     function correctAspectRatio() {
         if (!window.keepAspectOnResize || window.videoAspect <= 0)
             return
-        if (window.maximized || app.fullscreen || window.phoneLayout || window.aspectCorrecting)
+        // 拖边/拖角期间由 updateResize 自己算比例；这里再改一次会和拖动打架（窗口来回跳）
+        if (window.maximized || app.fullscreen || window.phoneLayout
+                || window.aspectCorrecting || window.resizing)
             return
         const ref = window.lastSettledContentSize
         if (ref.width <= 0 || ref.height <= 0)
@@ -509,74 +513,98 @@ ApplicationWindow {
     // 也让「保持画面比例」不依赖 WM_SIZING 这类平台钩子。
     property int resizeEdges: 0
     property bool resizing: false
-    property point resizePressScene: Qt.point(0, 0)
+    /// 按下时的指针**屏幕**坐标（不是窗口内坐标 —— 原因见 updateResize）
+    property point resizePressGlobal: Qt.point(0, 0)
     property rect resizeStartRect: Qt.rect(0, 0, 0, 0)
+
+    /// 指针的屏幕坐标：窗口内坐标 + 窗口位置。
+    /// 拖左/上边时窗口自身在移动，窗口内坐标会随之反向漂移，用它算位移会形成正反馈
+    /// （窗口只跟到指针的一半、边缘一帧动一帧不动 = 抖动）；屏幕坐标与窗口移动无关。
+    function pointerGlobal(scenePos) {
+        return Qt.point(window.x + scenePos.x, window.y + scenePos.y)
+    }
 
     function beginResize(edges, scenePos) {
         if (!window.windowResizable)
             return
         window.resizeEdges = edges
-        window.resizePressScene = Qt.point(scenePos.x, scenePos.y)
+        window.resizePressGlobal = window.pointerGlobal(scenePos)
         window.resizeStartRect = Qt.rect(window.x, window.y, window.width, window.height)
         window.resizing = true
     }
 
     /// 调整主窗体大小（拖的是主窗体的边/角，与侧板栏无关：侧板栏只是主窗体内部的
     /// 三段式布局，主窗体怎么变，内部按比例重排）。
-    /// 保持画面比例的算法对齐 MPC-HC 的 CMainFrame::OnSizing：
-    ///   · 拖左右边：由宽度定高度；
-    ///   · 拖上下边：由高度定宽度；
-    ///   · 拖角：按宽度定高度；
-    ///   · 被拖动边的对侧永远不动（拖左/上边时改为回推 x/y）。
-    /// 「画面」= 客户区减掉侧板栏宽度与标题栏/进度条/工具栏高度，取整用 round。
+    /// 算法对齐 MPC-HC 的 CMainFrame::OnSizing（模型与自检见 scripts/ui-resize-model.py）：
+    ///   · 只移动**被拖动的那条边**，对侧边永远不动（最小尺寸也只回推被拖动边）；
+    ///   · 拖左右边由宽度定高度，拖上下边由高度定宽度，拖角按宽度定高度；
+    ///   · 等比时被拖动边落到指针位置，另一维度伸展、其外侧边保持不动。
+    /// 「画面」= 客户区减掉侧板栏宽度与标题栏/进度条/工具栏高度。
     function updateResize(scenePos) {
         if (!window.resizing)
             return
         const edges = window.resizeEdges
         const s = window.resizeStartRect
-        const dx = scenePos.x - window.resizePressScene.x
-        const dy = scenePos.y - window.resizePressScene.y
+        const p = window.pointerGlobal(scenePos)
+        const dx = p.x - window.resizePressGlobal.x
+        const dy = p.y - window.resizePressGlobal.y
 
-        var x = s.x
-        var y = s.y
-        var w = s.width
-        var h = s.height
-        if (edges & Qt.LeftEdge) { w = s.width - dx; x = s.x + dx }
-        if (edges & Qt.RightEdge) { w = s.width + dx }
-        if (edges & Qt.TopEdge) { h = s.height - dy; y = s.y + dy }
-        if (edges & Qt.BottomEdge) { h = s.height + dy }
-        w = Math.max(window.minimumWidth, w)
-        h = Math.max(window.minimumHeight, h)
+        var left = s.x
+        var top = s.y
+        var right = s.x + s.width
+        var bottom = s.y + s.height
+        if (edges & Qt.LeftEdge) left = s.x + dx
+        if (edges & Qt.RightEdge) right = s.x + s.width + dx
+        if (edges & Qt.TopEdge) top = s.y + dy
+        if (edges & Qt.BottomEdge) bottom = s.y + s.height + dy
+
+        // 最小尺寸：把「被拖动的那条边」推回去，对侧边不动
+        if (right - left < window.minimumWidth) {
+            if (edges & Qt.LeftEdge) left = right - window.minimumWidth
+            else right = left + window.minimumWidth
+        }
+        if (bottom - top < window.minimumHeight) {
+            if (edges & Qt.TopEdge) top = bottom - window.minimumHeight
+            else bottom = top + window.minimumHeight
+        }
 
         if (window.keepAspectOnResize && window.videoAspect > 0) {
             const extraW = window.sidecarWidth + window.leftDockSpan
             const extraH = window.videoChromeHeight
             const horizontal = (edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
-            if (horizontal) {
-                const videoW = Math.max(1, w - extraW)
-                h = Math.round(videoW / window.videoAspect + 0.5) + extraH
-                if (h < window.minimumHeight) {
-                    h = window.minimumHeight
-                    w = Math.round((h - extraH) * window.videoAspect + 0.5) + extraW
-                }
+            const vertical = (edges & (Qt.TopEdge | Qt.BottomEdge)) !== 0
+            if (horizontal || !vertical) {
+                const videoW = Math.max(1, (right - left) - extraW)
+                const h = Math.round(videoW / window.videoAspect) + extraH
+                if (edges & Qt.TopEdge) top = bottom - h
+                else bottom = top + h
             } else {
-                const videoH = Math.max(1, h - extraH)
-                w = Math.round(videoH * window.videoAspect + 0.5) + extraW
-                if (w < window.minimumWidth) {
-                    w = window.minimumWidth
-                    h = Math.round((w - extraW) / window.videoAspect + 0.5) + extraH
-                }
+                const videoH = Math.max(1, (bottom - top) - extraH)
+                const w = Math.round(videoH * window.videoAspect) + extraW
+                if (edges & Qt.LeftEdge) left = right - w
+                else right = left + w
             }
-            // 被拖动边的对侧固定
-            if (edges & Qt.LeftEdge) x = s.x + s.width - w
-            if (edges & Qt.TopEdge) y = s.y + s.height - h
+            // 等比后仍要满足最小尺寸（最小尺寸优先，比例由视频黑边吸收）
+            if (right - left < window.minimumWidth) {
+                if (edges & Qt.LeftEdge) left = right - window.minimumWidth
+                else right = left + window.minimumWidth
+            }
+            if (bottom - top < window.minimumHeight) {
+                if (edges & Qt.TopEdge) top = bottom - window.minimumHeight
+                else bottom = top + window.minimumHeight
+            }
         }
 
+        // 取整到整数边（先定两条边再算宽高），保证不动的那条边像素级精确
+        const l = Math.round(left)
+        const t = Math.round(top)
+        const r = Math.round(right)
+        const b = Math.round(bottom)
         window.aspectCorrecting = true
-        window.x = Math.round(x)
-        window.y = Math.round(y)
-        window.width = Math.round(w)
-        window.height = Math.round(h)
+        window.x = l
+        window.y = t
+        window.width = Math.max(1, r - l)
+        window.height = Math.max(1, b - t)
         window.aspectCorrecting = false
     }
 
@@ -584,6 +612,9 @@ ApplicationWindow {
         if (!window.resizing)
             return
         window.resizing = false
+        // 拖动期间不做等比修正，松手后补一次基准，避免它把结果又改回去
+        window.correctAspectRatio()
+        window.noteContentSettled()
         // 即改即写：拖完立刻落盘，崩溃也不丢
         window.saveWindowGeometry()
     }
@@ -861,6 +892,10 @@ ApplicationWindow {
         // 打开时从画面里让出宽度（窗口尺寸不变），中缝在它的右边缘。
         SidePanel {
             id: leftDock
+            // 抬高到播放列之上：中缝手把有一小截探在画面上，否则按下会被画面的
+            // 手势层接走（表现为「内边线拖不动」；最大化时手势层连让位都不做）。
+            // 面板与画面不重叠，抬高不影响布局。
+            z: 3
             Layout.preferredWidth: window.leftDockSpan
             Layout.fillHeight: true
             visible: window.leftDockVisible
@@ -1445,8 +1480,8 @@ ApplicationWindow {
     // ---------- 无边框缩放手柄 ----------
     // frameless + WS_POPUP 的窗口没有系统缩放边框，Qt 的 startSystemResize() 进不了
     // 系统缩放循环（等于拖不动），所以自己按指针位移改窗口几何，各平台一致。
-    // 用 DragHandler 而不是 MouseArea：需要窗口坐标（scenePosition）；MouseArea 的
-    // 老式事件只有手柄内坐标，手柄随窗口边缘移动时会漂移，越拖越离谱。
+    // 用 DragHandler 的 centroid.scenePosition 取指针位置，再在 updateResize 里折算成
+    // **屏幕坐标**（scenePosition 是窗口内坐标，窗口自己移动时会反向漂移，直接用会抖动）。
     // 边与角完全不重叠：边条让开两端 c，角块独占 2c×2c，避免抢同一块按下区域
     readonly property var resizeHandles: {
         const m = window.resizeMargin      // 边条厚度
