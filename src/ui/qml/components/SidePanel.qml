@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import Cpap 1.0
 import "../components"
 import "../theme/MpcTheme.js" as Mpc
@@ -26,8 +27,10 @@ Rectangle {
 
     color: Mpc.panel
 
-    // 中缝（面板内边缘）拖动调宽：用 DragHandler 取场景坐标，
-    // 不依赖 MouseArea 的手柄内坐标（面板自身变宽时那套坐标会漂移）。
+    // 中缝（面板内边缘）拖动调宽。
+    // 位移必须用**屏幕（全局）坐标**衡量：面板变宽时主窗体可能同时向外移动/缩放，
+    // 场景坐标会跟着漂移，用场景坐标会形成正反馈（左板栏会一路跑到屏幕最左边）。
+    // 这里用 MouseArea 而不是 DragHandler：触屏与鼠标走同一条路径，且行为可控。
     Item {
         id: seamGrip
 
@@ -42,39 +45,49 @@ Rectangle {
         anchors.leftMargin: root.seamOnRight ? 0 : -4
         anchors.rightMargin: root.seamOnRight ? -4 : 0
 
-        DragHandler {
-            target: null
+        /// 局部 → 屏幕坐标（窗口几何是逻辑像素，场景坐标也是，二者可直接相加）
+        function globalX(localX) {
+            const win = Window.window
+            return (win ? win.x : 0) + mapToItem(null, localX, 0).x
+        }
+
+        MouseArea {
+            id: seamArea
+
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            cursorShape: Qt.SizeHorCursor
+            preventStealing: true
+
             property real startWidth: 0
-            property real pressSceneX: 0
-            /// 最近一次请求的宽度：松手时 root.width 可能还没跟上（布局滞后一拍），
-            /// 以它为准写回设置。
+            property real startGlobalX: 0
+            /// 最近一次请求的宽度：松手时 root.width 可能还没跟上（布局滞后一拍）
             property real lastWidth: 0
 
-            onActiveChanged: {
-                if (active) {
-                    startWidth = root.width
-                    lastWidth = root.width
-                    pressSceneX = centroid.scenePosition.x
-                } else {
-                    root.seamWidthCommitted(Math.round(lastWidth > 0 ? lastWidth : root.width))
-                }
+            onPressed: function (mouse) {
+                seamArea.startWidth = root.width
+                seamArea.lastWidth = root.width
+                seamArea.startGlobalX = seamGrip.globalX(mouse.x)
             }
-            onCentroidChanged: {
-                if (!active)
+            onPositionChanged: function (mouse) {
+                if (!pressed)
                     return
-                const dx = centroid.scenePosition.x - pressSceneX
-                const raw = root.seamOnRight ? (startWidth + dx) : (startWidth - dx)
+                const dx = seamGrip.globalX(mouse.x) - seamArea.startGlobalX
+                const raw = root.seamOnRight ? (seamArea.startWidth + dx)
+                                             : (seamArea.startWidth - dx)
                 const want = Math.round(Math.max(root.seamMinWidth,
                                                  Math.min(root.seamMaxWidth, raw)))
-                if (want !== Math.round(root.width)) {
-                    lastWidth = want
+                if (want !== Math.round(seamArea.lastWidth)) {
+                    seamArea.lastWidth = want
                     root.seamWidthChanged(want)
                 }
             }
-        }
-
-        HoverHandler {
-            cursorShape: Qt.SizeHorCursor
+            function commit() {
+                root.seamWidthCommitted(Math.round(seamArea.lastWidth > 0
+                                                   ? seamArea.lastWidth : root.width))
+            }
+            onReleased: seamArea.commit()
+            onCanceled: seamArea.commit()
         }
     }
 
