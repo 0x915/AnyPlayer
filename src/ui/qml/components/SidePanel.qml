@@ -55,10 +55,18 @@ Rectangle {
         anchors.leftMargin: root.seamOnRight ? 0 : -Math.round(root.seamGripWidth / 3)
         anchors.rightMargin: root.seamOnRight ? -Math.round(root.seamGripWidth / 3) : 0
 
-        /// 局部 → 屏幕坐标（窗口几何是逻辑像素，场景坐标也是，二者可直接相加）
-        function globalX(localX) {
+        /// 指针相对**窗口固定边**的偏移：拖动中那条边在屏幕上不动。
+        ///   中缝在右侧（左侧板栏）→ 固定边是窗口左边缘，用场景 x 即可；
+        ///   中缝在左侧（右侧板栏）→ 固定边是窗口右边缘，用「场景 x − 窗口宽」。
+        /// 只用场景坐标（窗口内）与**窗口宽**（我们自己写下的值），不回读窗口位置，
+        /// 也不读面板自己的宽 —— 面板宽度由绑定驱动，拖动中会滞后一帧，
+        /// 拿它当原点会让 x 与 width 短暂不一致，从而形成新的反馈。
+        function seamOffset(gripX) {
+            const sceneX = mapToItem(null, gripX, 0).x
+            if (root.seamOnRight)
+                return sceneX
             const win = Window.window
-            return (win ? win.x : 0) + mapToItem(null, localX, 0).x
+            return sceneX - (win ? win.width : root.width)
         }
 
         MouseArea {
@@ -72,19 +80,19 @@ Rectangle {
             preventStealing: true
 
             property real startWidth: 0
-            property real startGlobalX: 0
+            property real startOffset: 0
             /// 最近一次请求的宽度：松手时 root.width 可能还没跟上（布局滞后一拍）
             property real lastWidth: 0
 
             onPressed: function (mouse) {
                 seamArea.startWidth = root.width
                 seamArea.lastWidth = root.width
-                seamArea.startGlobalX = seamGrip.globalX(mouse.x)
+                seamArea.startOffset = seamGrip.seamOffset(mouse.x)
             }
             onPositionChanged: function (mouse) {
                 if (!pressed)
                     return
-                const dx = seamGrip.globalX(mouse.x) - seamArea.startGlobalX
+                const dx = seamGrip.seamOffset(mouse.x) - seamArea.startOffset
                 const raw = root.seamOnRight ? (seamArea.startWidth + dx)
                                              : (seamArea.startWidth - dx)
                 const want = Math.round(Math.max(root.seamMinWidth,

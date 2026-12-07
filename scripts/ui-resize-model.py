@@ -187,6 +187,58 @@ def simulate(algo, edges: int, start: Rect, p0: tuple[float, float],
     return win, frames
 
 
+# ---------------------------------------------------------------- 位移原点的三种取法
+# 真实世界只有指针的全局坐标 g(t) 在动；Qt 交给 QML 的是「窗口内坐标」 scene = g - X，
+# X 是窗口的实际位置。下面三种取法的差别只在「用哪个原点换算成位移」：
+#
+#   anchored      —— 原点 = 固定边（拖左边时是右边缘）。固定边在屏幕上不动，指针相对它的
+#                    偏移就不动；而固定边是**我们自己保持**的，不需要回读窗口位置。
+#   global_ok     —— 原点 = 窗口位置 + 窗口内坐标。窗口位置读得到且同步时没问题。
+#   global_none   —— 平台不提供窗口位置（Wayland 无 toplevel 坐标；或某些平台返回 0）。
+#   global_stale  —— 窗口位置读回落后一帧（写几何后 WM 尚未处理完时的典型情况）。
+def _simulate_offset(mode: str, edges: int, start: Rect,
+                     p0: tuple[float, float], p1: tuple[float, float],
+                     steps: int = 60, min_w: float = 640, min_h: float = 400,
+                     aspect: float = 0.0, extra_w: float = 0.0, extra_h: float = 0.0):
+    win = start.copy()
+    prev = start.copy()
+    frames = [win.copy()]
+
+    anchor_x = (lambda r: r.w) if edges & LEFT else (lambda r: 0.0)
+    anchor_y = (lambda r: r.h) if edges & TOP else (lambda r: 0.0)
+
+    def report(r: Rect) -> tuple[float, float]:
+        if mode == "global_none":
+            return 0.0, 0.0
+        if mode == "global_stale":
+            return prev.x, prev.y
+        return r.x, r.y
+
+    # 按下时：scene0 = p0 - start.x
+    press_offset = (p0[0] - start.x - anchor_x(start), p0[1] - start.y - anchor_y(start))
+    rx, ry = report(start)
+    press_global = (rx + (p0[0] - start.x), ry + (p0[1] - start.y))
+
+    for i in range(1, steps + 1):
+        t = i / steps
+        gx = p0[0] + (p1[0] - p0[0]) * t
+        gy = p0[1] + (p1[1] - p0[1]) * t
+        scene = (gx - win.x, gy - win.y)     # Qt 用**真实**窗口位置折算
+
+        if mode == "anchored":
+            dx = scene[0] - anchor_x(win) - press_offset[0]
+            dy = scene[1] - anchor_y(win) - press_offset[1]
+        else:
+            rx, ry = report(win)
+            dx = rx + scene[0] - press_global[0]
+            dy = ry + scene[1] - press_global[1]
+
+        prev = win.copy()
+        win = new_resize(start, edges, dx, dy, min_w, min_h, aspect, extra_w, extra_h)
+        frames.append(win.copy())
+    return win, frames
+
+
 def check(name: str, cond: bool, detail: str = "") -> None:
     if not cond:
         raise AssertionError(f"{name} 失败 {detail}")
@@ -281,6 +333,37 @@ def main() -> int:
     final, _ = simulate(new_resize, LEFT, start, (start.x, 300), (start.x + 900, 300),
                         aspect=aspect, extra_w=extra_w, extra_h=extra_h)
     check("宽度不小于最小宽度", final.w >= 640 - 1, f"w={final.w:.0f}")
+
+    print("\n== 7. 位移原点：固定边（当前实现）vs 窗口位置")
+    cases7 = [
+        ("左边缘", LEFT, (start.x, start.y + 300), (start.x + 120, start.y + 300)),
+        ("右边缘", RIGHT, (start.right, start.y + 300), (start.right - 120, start.y + 300)),
+        ("上边缘", TOP, (start.x + 400, start.y), (start.x + 400, start.y + 90)),
+        ("下边缘", BOTTOM, (start.x + 400, start.bottom),
+         (start.x + 400, start.bottom - 90)),
+        ("左上角", LEFT | TOP, (start.x, start.y), (start.x + 70, start.y + 50)),
+        ("右下角", RIGHT | BOTTOM, (start.right, start.bottom),
+         (start.right - 70, start.bottom - 50)),
+    ]
+    for label, edges, a, b in cases7:
+        anchored, _ = _simulate_offset("anchored", edges, start, a, b)
+        g, _ = _simulate_offset("global_ok", edges, start, a, b)
+        check(f"{label} 两种原点一致",
+              abs(anchored.x - g.x) < 0.51 and abs(anchored.y - g.y) < 0.51
+              and abs(anchored.w - g.w) < 0.51 and abs(anchored.h - g.h) < 0.51,
+              f"{anchored.x:.0f},{anchored.y:.0f} {anchored.w:.0f}x{anchored.h:.0f}")
+
+    print("\n== 8. 窗口位置读不回来 / 落后一帧时")
+    p0 = (start.x, start.y + 300)
+    p1 = (start.x + 120, start.y + 300)
+    good, _ = _simulate_offset("anchored", LEFT, start, p0, p1)
+    check("固定边原点精确跟随指针", abs(good.x - p1[0]) < 0.51, f"x={good.x:.0f}")
+    for mode, label in (("global_none", "读不到窗口位置（恒 0）"),
+                        ("global_stale", "窗口位置落后一帧")):
+        bad, _ = _simulate_offset(mode, LEFT, start, p0, p1)
+        print(f"  {label}：全局原点停在 {bad.x:.0f}（应在 {p1[0]:.0f}）"
+              f"，固定边原点 {good.x:.0f}")
+        check(f"{label} 时全局原点明显失效", abs(bad.x - p1[0]) > 20)
 
     print("\n全部通过。")
     return 0

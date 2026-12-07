@@ -389,7 +389,9 @@ ApplicationWindow {
         window.noteContentSettled()
     }
     onVideoAspectChanged: syncResizeAspectLock()
-    onSidecarWidthChanged: syncResizeAspectLock()
+    // 延迟一拍：同步调用会在 sidecarWidth 自己的求值链里首次创建原生窗口并回写尺寸，
+    // 从而在属性求值过程中再次触发该属性，Qt 会报 binding loop。
+    onSidecarWidthChanged: Qt.callLater(window.syncResizeAspectLock)
     onVideoChromeHeightChanged: syncResizeAspectLock()
 
     // 平台无关的兜底：尺寸稳定后把「画面区」拉回视频宽高比。
@@ -513,41 +515,48 @@ ApplicationWindow {
     // 也让「保持画面比例」不依赖 WM_SIZING 这类平台钩子。
     property int resizeEdges: 0
     property bool resizing: false
-    /// 按下时的指针**屏幕**坐标（不是窗口内坐标 —— 原因见 updateResize）
-    property point resizePressGlobal: Qt.point(0, 0)
     property rect resizeStartRect: Qt.rect(0, 0, 0, 0)
+    /// 按下时指针相对「固定边」的偏移（固定边 = 被拖动边的对侧边）
+    property point resizePressOffset: Qt.point(0, 0)
 
-    /// 指针的屏幕坐标：窗口内坐标 + 窗口位置。
-    /// 拖左/上边时窗口自身在移动，窗口内坐标会随之反向漂移，用它算位移会形成正反馈
-    /// （窗口只跟到指针的一半、边缘一帧动一帧不动 = 抖动）；屏幕坐标与窗口移动无关。
-    function pointerGlobal(scenePos) {
-        return Qt.point(window.x + scenePos.x, window.y + scenePos.y)
+    /// 固定边在窗口内的坐标：拖左边时固定的是右边缘（= 当前宽度），拖右边时是左边缘（0）。
+    /// 纵向同理。宽高由我们自己写，取值永远是最新的，因此不必回读窗口位置。
+    function resizeAnchorX(edges) {
+        return (edges & Qt.LeftEdge) ? window.width : 0
+    }
+    function resizeAnchorY(edges) {
+        return (edges & Qt.TopEdge) ? window.height : 0
     }
 
     function beginResize(edges, scenePos) {
         if (!window.windowResizable)
             return
         window.resizeEdges = edges
-        window.resizePressGlobal = window.pointerGlobal(scenePos)
         window.resizeStartRect = Qt.rect(window.x, window.y, window.width, window.height)
+        window.resizePressOffset = Qt.point(scenePos.x - window.resizeAnchorX(edges),
+                                            scenePos.y - window.resizeAnchorY(edges))
         window.resizing = true
     }
 
     /// 调整主窗体大小（拖的是主窗体的边/角，与侧板栏无关：侧板栏只是主窗体内部的
     /// 三段式布局，主窗体怎么变，内部按比例重排）。
     /// 算法对齐 MPC-HC 的 CMainFrame::OnSizing（模型与自检见 scripts/ui-resize-model.py）：
-    ///   · 只移动**被拖动的那条边**，对侧边永远不动（最小尺寸也只回推被拖动边）；
+    ///   · 只移动**被拖动的那条边**，对侧边（固定边）永远不动，最小尺寸也只回推被拖动边；
     ///   · 拖左右边由宽度定高度，拖上下边由高度定宽度，拖角按宽度定高度；
     ///   · 等比时被拖动边落到指针位置，另一维度伸展、其外侧边保持不动。
     /// 「画面」= 客户区减掉侧板栏宽度与标题栏/进度条/工具栏高度。
+    ///
+    /// 位移的原点是**固定边**，不是窗口原点：固定边在屏幕上不动，指针相对它的偏移也
+    /// 就不动，于是整段计算只用到窗口内坐标（`scenePos` 减去固定边），完全不回读
+    /// `window.x/y` —— 既不会因为窗口自己在移动而漂移（旧实现的抖动来源），也不受
+    /// 窗口位置回读取整的影响。
     function updateResize(scenePos) {
         if (!window.resizing)
             return
         const edges = window.resizeEdges
         const s = window.resizeStartRect
-        const p = window.pointerGlobal(scenePos)
-        const dx = p.x - window.resizePressGlobal.x
-        const dy = p.y - window.resizePressGlobal.y
+        const dx = (scenePos.x - window.resizeAnchorX(edges)) - window.resizePressOffset.x
+        const dy = (scenePos.y - window.resizeAnchorY(edges)) - window.resizePressOffset.y
 
         var left = s.x
         var top = s.y
@@ -1531,9 +1540,13 @@ ApplicationWindow {
                 cursorShape: {
                     const horizontal = (modelData.edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
                     const vertical = (modelData.edges & (Qt.TopEdge | Qt.BottomEdge)) !== 0
-                    if (horizontal && vertical)
-                        return (modelData.edges & Qt.LeftEdge) ? Qt.SizeFDiagCursor
-                                                                : Qt.SizeBDiagCursor
+                    if (horizontal && vertical) {
+                        // 「\」= 左上 / 右下两个角，「/」= 右上 / 左下两个角。
+                        // 只按 LeftEdge 判断会把下面两个角判反。
+                        const left = (modelData.edges & Qt.LeftEdge) !== 0
+                        const top = (modelData.edges & Qt.TopEdge) !== 0
+                        return (left === top) ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
+                    }
                     return horizontal ? Qt.SizeHorCursor : Qt.SizeVerCursor
                 }
             }
