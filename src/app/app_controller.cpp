@@ -360,6 +360,16 @@ QRect AppController::workArea(QObject* windowObject) const {
     return cpap::platform().workArea(qobject_cast<QWindow*>(windowObject));
 }
 
+void AppController::setWindowGeometry(QObject* windowObject, int x, int y, int width,
+                                      int height) {
+    auto* window = qobject_cast<QWindow*>(windowObject);
+    if (!window)
+        return;
+    // 一次 setGeometry = 一次平台调用（Windows 上是单条 SetWindowPos），
+    // 位置与尺寸同时生效，中间不会出现「只改了位置」的那一帧。
+    window->setGeometry(x, y, qMax(1, width), qMax(1, height));
+}
+
 QVariantList AppController::actionCatalog() const {
     struct Entry {
         ActionId id;

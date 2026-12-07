@@ -167,6 +167,12 @@ public slots:
     /// 当前窗口所在屏幕的工作区（逻辑像素，已排除任务栏）
     Q_INVOKABLE QRect workArea(QObject* windowObject) const;
 
+    /// 一次性设置窗口几何（x/y/宽/高）。
+    /// 必须整体设置：分四次写 x/y/width/height 会让窗口先整体平移、再改变尺寸，
+    /// 中间那一帧「本该固定的边」会短暂跑掉再收回 —— 拖边缩放时看起来就是高频抖动。
+    Q_INVOKABLE void setWindowGeometry(QObject* windowObject, int x, int y, int width,
+                                       int height);
+
     /// 调整窗口大小时锁定画面宽高比（设置 → 界面 → 窗口）。
     /// extraWidth/extraHeight 是客户区里不属于画面的尺寸（侧板栏、标题栏+底栏）。
     Q_INVOKABLE void setResizeAspectLock(QObject* windowObject, bool enabled, double aspect,

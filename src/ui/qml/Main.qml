@@ -196,6 +196,11 @@ ApplicationWindow {
 
     /// 窗口几何被其它途径（缩放手柄 / 最大化 / 外部移动）改动后同步进模型。
     function syncGeomFromWindow() {
+        // 拖边/拖角期间几何由我们自己算，**不回读窗口**：逻辑↔物理像素取整（分数缩放下
+        // 尤其明显）会让读回的 x/y/宽/高与我们刚写下的值差 1px，拿它当下一帧的原点，
+        // 本该固定的那条边就会每帧来回挪一像素 —— 看起来就是高频抖动。
+        if (window.resizing)
+            return
         const g = window.geom
         if (g.x === window.x && g.y === window.y && g.w === window.width
                 && g.h === window.height)
@@ -207,10 +212,10 @@ ApplicationWindow {
     /// 把模型结果写回窗口（一次设置，布局只重排一次）。
     function applyGeom(g, persist) {
         window.geom = g
-        if (window.x !== g.x) window.x = g.x
-        if (window.y !== g.y) window.y = g.y
-        if (window.width !== g.w) window.width = g.w
-        if (window.height !== g.h) window.height = g.h
+        // 整体设置：分次写 x/width 会先平移再缩放，中间那一帧「本该固定的边」会跑掉
+        if (window.x !== g.x || window.y !== g.y || window.width !== g.w
+                || window.height !== g.h)
+            app.setWindowGeometry(window, g.x, g.y, g.w, g.h)
         window.noteContentSettled()
         if (persist)
             window.saveWindowGeometry()
@@ -276,10 +281,11 @@ ApplicationWindow {
         if (window.maximized) {
             window.maximized = false
             if (window.normalGeometry.width > 0) {
-                window.x = window.normalGeometry.x
-                window.y = window.normalGeometry.y
-                window.height = window.normalGeometry.height
-                window.width = Math.max(window.minimumWidth, window.normalGeometry.width)
+                app.setWindowGeometry(window, window.normalGeometry.x,
+                                      window.normalGeometry.y,
+                                      Math.max(window.minimumWidth,
+                                               window.normalGeometry.width),
+                                      window.normalGeometry.height)
                 window.syncGeomFromWindow()
                 window.syncPanelWindowWidth()
             }
@@ -290,10 +296,7 @@ ApplicationWindow {
             const wa = app.workArea(window)
             if (wa.width > 0) {
                 window.maximized = true
-                window.x = wa.x
-                window.y = wa.y
-                window.width = wa.width
-                window.height = wa.height
+                app.setWindowGeometry(window, wa.x, wa.y, wa.width, wa.height)
                 window.syncGeomFromWindow()
             }
         }
@@ -437,22 +440,19 @@ ApplicationWindow {
         }
     }
 
-    // 窗口尺寸一变就排一次修正（防抖）：稳定后按内容区比较，判断该跟哪个方向。
+    // 窗口尺寸一变就排一次修正：稳定后按内容区比较，判断该跟哪个方向。
+    // 拖动中（resizing）不排：拖动本身每帧都在算几何，这里再来一次就是互相打架。
     onXChanged: window.syncGeomFromWindow()
     onYChanged: window.syncGeomFromWindow()
     onWidthChanged: {
         window.syncGeomFromWindow()
         if (!window.resizing)
             aspectSettleTimer.restart()
-        if (window.windowRounded)
-            window.applyWindowShape()
     }
     onHeightChanged: {
         window.syncGeomFromWindow()
         if (!window.resizing)
             aspectSettleTimer.restart()
-        if (window.windowRounded)
-            window.applyWindowShape()
     }
 
     /// 按「内容区宽度」直接给出应有的窗口高度（不读回窗口当前值，避开平台尚未落地的尺寸）。
@@ -503,10 +503,8 @@ ApplicationWindow {
     }
 
     function setWindowSize(w, h) {
-        if (w !== window.width)
-            window.width = w
-        if (h !== window.height)
-            window.height = h
+        if (w !== window.width || h !== window.height)
+            app.setWindowGeometry(window, window.x, window.y, w, h)
     }
 
     // ---------- 无边框窗口缩放（自己算几何） ----------
@@ -516,16 +514,19 @@ ApplicationWindow {
     property int resizeEdges: 0
     property bool resizing: false
     property rect resizeStartRect: Qt.rect(0, 0, 0, 0)
+    /// 拖动中「我们自己请求的几何」：固定边原点与下一帧的比较都以它为准，
+    /// 不用窗口读回值（见 syncGeomFromWindow 的说明）
+    property rect resizeRect: Qt.rect(0, 0, 0, 0)
     /// 按下时指针相对「固定边」的偏移（固定边 = 被拖动边的对侧边）
     property point resizePressOffset: Qt.point(0, 0)
 
     /// 固定边在窗口内的坐标：拖左边时固定的是右边缘（= 当前宽度），拖右边时是左边缘（0）。
-    /// 纵向同理。宽高由我们自己写，取值永远是最新的，因此不必回读窗口位置。
+    /// 纵向同理。宽高取**我们自己写下的值**（resizeRect），不回读窗口。
     function resizeAnchorX(edges) {
-        return (edges & Qt.LeftEdge) ? window.width : 0
+        return (edges & Qt.LeftEdge) ? window.resizeRect.width : 0
     }
     function resizeAnchorY(edges) {
-        return (edges & Qt.TopEdge) ? window.height : 0
+        return (edges & Qt.TopEdge) ? window.resizeRect.height : 0
     }
 
     function beginResize(edges, scenePos) {
@@ -533,8 +534,11 @@ ApplicationWindow {
             return
         window.resizeEdges = edges
         window.resizeStartRect = Qt.rect(window.x, window.y, window.width, window.height)
+        window.resizeRect = window.resizeStartRect
         window.resizePressOffset = Qt.point(scenePos.x - window.resizeAnchorX(edges),
                                             scenePos.y - window.resizeAnchorY(edges))
+        // 缩放期间不做等比兜底：那是给系统缩放循环写的防抖，这里每帧都在算几何
+        aspectSettleTimer.stop()
         window.resizing = true
     }
 
@@ -607,13 +611,26 @@ ApplicationWindow {
         // 取整到整数边（先定两条边再算宽高），保证不动的那条边像素级精确
         const l = Math.round(left)
         const t = Math.round(top)
-        const r = Math.round(right)
-        const b = Math.round(bottom)
+        var r = Math.round(right)
+        var b = Math.round(bottom)
+        // 分数缩放下（125% / 150%），逻辑边各自乘 scale 再取整，会让「不该动的那条边」
+        // 每帧跳 1 个物理像素。这里把固定边的**物理**坐标当目标、反解出拖动边到它的
+        // 逻辑距离（宽/高因此可能差 1 逻辑像素，肉眼无差），把误差压到半格以内。
+        // 注：逻辑宽度只能取整数，物理落点无法做到 100% 恒定（1 物理像素的余数是
+        // 分数 DPI 的固有量化），但不会再出现成倍跳动。
+        const scale = window.screen ? window.screen.devicePixelRatio : 1
+        if (scale > 1.001) {
+            if (edges & Qt.LeftEdge)
+                r = l + Math.round((Math.round(right * scale) - Math.round(l * scale)) / scale)
+            if (edges & Qt.TopEdge)
+                b = t + Math.round((Math.round(bottom * scale) - Math.round(t * scale)) / scale)
+        }
         window.aspectCorrecting = true
-        window.x = l
-        window.y = t
-        window.width = Math.max(1, r - l)
-        window.height = Math.max(1, b - t)
+        window.resizeRect = Qt.rect(l, t, Math.max(1, r - l), Math.max(1, b - t))
+        // 一次写完整几何：Windows 一次 SetWindowPos 就同时改位置与尺寸，
+        // 不会出现「只改了位置」的中间帧（那会让固定边先飞出去再被拉回来）。
+        app.setWindowGeometry(window, window.resizeRect.x, window.resizeRect.y,
+                             window.resizeRect.width, window.resizeRect.height)
         window.aspectCorrecting = false
     }
 
@@ -621,8 +638,9 @@ ApplicationWindow {
         if (!window.resizing)
             return
         window.resizing = false
-        // 拖动期间不做等比修正，松手后补一次基准，避免它把结果又改回去
-        window.correctAspectRatio()
+        // 收尾：把窗口真实几何同步一次（拖动中可能被 DPI 取整掉几像素），再落盘。
+        // 这里不做等比修正 —— 拖动每帧已经算过，松手再改一次会看到「松手跳一下」。
+        window.syncGeomFromWindow()
         window.noteContentSettled()
         // 即改即写：拖完立刻落盘，崩溃也不丢
         window.saveWindowGeometry()

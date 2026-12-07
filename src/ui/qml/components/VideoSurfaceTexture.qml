@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import Cpap 1.0
 
 // NativePipeline 视频层：由平台提供的 `VideoOutputItem` 承载渲染结果。
@@ -34,8 +35,22 @@ Item {
     function reportSurfaceSize() {
         if (layerWidth < 1 || layerHeight < 1)
             return
+        // 拖动窗口边缘期间每帧重建渲染目标会明显掉帧：拖动中沿用原尺寸（纹理临时缩放），
+        // 松手后再按最终尺寸重建一次（见下面 resizing 的 Connections）。
+        const win = Window.window
+        if (win && win.resizing)
+            return
         const dpr = window.screen ? window.screen.devicePixelRatio : 1
         app.updateVideoSurfaceSize(Math.round(layerWidth * dpr), Math.round(layerHeight * dpr))
+    }
+
+    Connections {
+        target: Window.window
+        function onResizingChanged() {
+            const win = Window.window
+            if (win && !win.resizing)
+                root.reportSurfaceSize()
+        }
     }
 
     onLayerWidthChanged: reportSurfaceSize()

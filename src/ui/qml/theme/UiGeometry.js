@@ -21,6 +21,7 @@
 var MIN_LEFT = 160
 var MIN_RIGHT = 200
 var MIN_WINDOW = 640
+var MIN_VIDEO = 160
 
 function make(work, videoW, videoX, dockLeft, dockRight, leftOn, rightOn, h) {
     var left = leftOn ? dockLeft : 0
@@ -71,27 +72,41 @@ function setRightVisible(g, on) {
     return with_(g, { w: g.w + d, right: target })
 }
 
-/// 拖左板栏中缝：左边缘固定、右边缘等距移动，视频宽度不变。
+/// 拖左板栏中缝：左边缘（固定边）永不动。
+/// 加宽时右边缘先跟着右移；右边缘贴住工作区后，多出来的宽度从画面里让出
+/// （画面不小于 MIN_VIDEO）—— 中缝永远跟着指针，固定边也不会被推动。
 function resizeLeftTo(g, target) {
-    target = Math.max(MIN_LEFT, Math.min(target, g.w - g.right - MIN_WINDOW + g.left))
-    var d = target - g.left
-    if (d > 0)
-        d = Math.min(d, Math.max(0, g.work.x + g.work.width - (g.x + g.w)))
-    else if (d < 0)
-        d = Math.max(d, MIN_WINDOW - g.w)
+    var d = Math.max(MIN_LEFT, target) - g.left
+    if (d === 0)
+        return g
+    if (d > 0) {
+        var grow = Math.min(d, Math.max(0, g.work.x + g.work.width - (g.x + g.w)))
+        var squeeze = Math.min(d - grow, Math.max(0, video(g) - MIN_VIDEO))
+        var applied = grow + squeeze
+        if (applied === 0)
+            return g
+        return with_(g, { w: g.w + grow, left: g.left + applied })
+    }
+    d = Math.max(d, Math.min(MIN_WINDOW - g.w, 0))
     if (d === 0)
         return g
     return with_(g, { w: g.w + d, left: g.left + d })
 }
 
-/// 拖右板栏中缝：右边缘固定、左边缘等距移动，视频宽度不变。
+/// 拖右板栏中缝：右边缘（固定边）永不动。
 function resizeRightTo(g, target) {
-    target = Math.max(MIN_RIGHT, Math.min(target, g.w - g.left - MIN_WINDOW + g.right))
-    var d = target - g.right
-    if (d > 0)
-        d = Math.min(d, Math.max(0, g.x - g.work.x))
-    else if (d < 0)
-        d = Math.max(d, MIN_WINDOW - g.w)
+    var d = Math.max(MIN_RIGHT, target) - g.right
+    if (d === 0)
+        return g
+    if (d > 0) {
+        var grow = Math.min(d, Math.max(0, g.x - g.work.x))
+        var squeeze = Math.min(d - grow, Math.max(0, video(g) - MIN_VIDEO))
+        var applied = grow + squeeze
+        if (applied === 0)
+            return g
+        return with_(g, { x: g.x - grow, w: g.w + grow, right: g.right + applied })
+    }
+    d = Math.max(d, Math.min(MIN_WINDOW - g.w, 0))
     if (d === 0)
         return g
     return with_(g, { x: g.x - d, w: g.w + d, right: g.right + d })

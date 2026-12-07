@@ -13,11 +13,13 @@
 不变量（每次转换后都断言）：
   I1  窗口高度不变（所有施加侧板栏动作都不改高度）
   I2  窗口不越出工作区：workLeft <= x，x + w <= workRight
-  I3  中缝拖动不改 video 宽度
+  I3  中缝拖动不改 video 宽度 —— 唯一例外：那条窗口边已经贴住工作区（再也长不了），
+      多出来的宽度从画面里让出，且画面不小于 MIN_VIDEO
   I4  开关面板不改 video 的屏幕位置与宽度
   I5  幂等：同样的目标重复应用不产生变化
   I6  可逆：+d 再 -d 回到原状态（空间允许时）
-  I7  撞到屏幕边界后继续拖：状态完全不变（不压缩 video、不移动固定边）
+  I7  固定边永不被推动：左缝拖宽时左边缘不动，右缝拖宽时右边缘不动；
+      窗口长不动了就压缩画面，画面到最小才彻底停住
 """
 
 from dataclasses import dataclass, replace
@@ -25,6 +27,7 @@ from dataclasses import dataclass, replace
 MIN_LEFT = 160
 MIN_RIGHT = 200
 MIN_WINDOW = 640
+MIN_VIDEO = 160
 
 
 @dataclass(frozen=True)
@@ -108,26 +111,45 @@ def set_right_visible(g: Geom, on: bool) -> Geom:
 
 
 def resize_left_to(g: Geom, target: int) -> Geom:
-    """拖左板栏中缝：左边缘固定、右边缘等距移动，video 宽度不变（I3）。"""
-    target = max(MIN_LEFT, min(target, g.w - g.right - MIN_WINDOW + g.left))
-    d = target - g.left
-    if d > 0:                                    # 加宽 = 右边缘右移，受右边界限制
-        d = min(d, max(0, g.work.right - (g.x + g.w)))
-    elif d < 0:                                  # 收窄：窗口不能小于最小宽度
-        d = max(d, MIN_WINDOW - g.w)
+    """拖左板栏中缝：左边缘（固定边）永不动。
+
+    加宽时右边缘先跟着右移（规则 1）；右边缘贴住工作区后，多出来的宽度从画面里
+    让出（画面不小于 MIN_VIDEO）—— 这样中缝永远跟着指针，固定边也不会被推动。
+    收窄时右边缘左移，画面宽度不变。
+    """
+    d = max(MIN_LEFT, target) - g.left
     if d == 0:
-        return g                                 # I7：撞边后完全不动
+        return g
+    if d > 0:
+        grow = min(d, max(0, g.work.right - (g.x + g.w)))      # 右边缘还能右移多少
+        squeeze = min(d - grow, max(0, g.video - MIN_VIDEO))   # 余下的从画面让出
+        applied = grow + squeeze
+        if applied == 0:
+            return g                                           # 右边缘贴边 + 画面已最小
+        return g.replaced(w=g.w + grow, left=g.left + applied)
+    d = max(d, min(MIN_WINDOW - g.w, 0))                       # 窗口不能被收得比最小宽度还小
+    if d == 0:
+        return g
     return g.replaced(w=g.w + d, left=g.left + d)
 
 
 def resize_right_to(g: Geom, target: int) -> Geom:
-    """拖右板栏中缝：右边缘固定、左边缘等距移动，video 宽度不变（I3）。"""
-    target = max(MIN_RIGHT, min(target, g.w - g.left - MIN_WINDOW + g.right))
-    d = target - g.right
-    if d > 0:                                    # 加宽 = 左边缘左移，受左边界限制
-        d = min(d, max(0, g.x - g.work.x))
-    elif d < 0:                                  # 收窄：窗口不能小于最小宽度
-        d = max(d, MIN_WINDOW - g.w)
+    """拖右板栏中缝：右边缘（固定边）永不动。
+
+    加宽时左边缘先跟着左移（规则 2）；左边缘贴住工作区后，多出来的宽度从画面里
+    让出（画面不小于 MIN_VIDEO）。收窄时左边缘右移，画面宽度不变。
+    """
+    d = max(MIN_RIGHT, target) - g.right
+    if d == 0:
+        return g
+    if d > 0:
+        grow = min(d, max(0, g.x - g.work.x))                  # 左边缘还能左移多少
+        squeeze = min(d - grow, max(0, g.video - MIN_VIDEO))
+        applied = grow + squeeze
+        if applied == 0:
+            return g
+        return g.replaced(x=g.x - grow, w=g.w + grow, right=g.right + applied)
+    d = max(d, min(MIN_WINDOW - g.w, 0))
     if d == 0:
         return g
     return g.replaced(x=g.x - d, w=g.w + d, right=g.right + d)
@@ -149,6 +171,8 @@ def check(g: Geom, before: Geom | None, op: str, allow_video_shift: bool = False
             raise AssertionError(f"{op}: {msg}  state={g} before={before}")
 
     ok(g.w > 0, "窗口宽度必须为正")
+    if before is not None and op.startswith("resize"):
+        ok(g.w >= min(before.w, MIN_WINDOW), f"窗口被收到 {g.w} < {MIN_WINDOW}")
     ok(g.left >= 0 and g.right >= 0, "面板宽度不能为负")
     ok(g.video >= 0, f"video 宽度不能为负（{g.video}）")
     ok(before is None or g.h == before.h, "I1 高度必须不变")
@@ -156,7 +180,19 @@ def check(g: Geom, before: Geom | None, op: str, allow_video_shift: bool = False
         ok(g.work.x <= g.x, f"I2 越出工作区左边界 x={g.x}")
         ok(g.x + g.w <= g.work.right, f"I2 越出工作区右边界 right={g.x + g.w}")
     if before is not None and op.startswith("resize"):
-        ok(g.video == before.video, f"I3 video 宽度变了 {before.video}->{g.video}")
+        # I3：中缝拖动不改画面宽度；只有那条窗口边已经贴住工作区时才从画面让出，
+        #     而且画面不得小于 MIN_VIDEO（I7：固定边永不被推动）。
+        ok(g.video <= before.video, f"I3 画面变宽了 {before.video}->{g.video}")
+        if g.video < before.video:
+            ok(g.video >= MIN_VIDEO, f"画面被压到 {g.video} < {MIN_VIDEO}")
+            if "left" in op:
+                ok(g.x == before.x, f"I7 左边缘被推动了 {before.x}->{g.x}")
+                ok(g.x + g.w == g.work.right or g.video == MIN_VIDEO,
+                   "画面缩小了但右边缘还没贴边")
+            else:
+                ok(g.x + g.w == before.x + before.w, "I7 右边缘被推动了")
+                ok(g.x == g.work.x or g.video == MIN_VIDEO,
+                   "画面缩小了但左边缘还没贴边")
     if before is not None and op.startswith("set_"):
         ok(g.video == before.video, f"I4 video 宽度变了 {before.video}->{g.video}")
         # 只有「打开面板但屏幕那一侧已经没有余量」时，video 才不得不平移；
@@ -203,14 +239,23 @@ def main() -> int:
     g = resize_left_to(g, g.left)                           # 归位
     print("幂等 OK")
 
-    # --- 规则 6：撞边界 ---
+    # --- 规则 6（修正版）：撞边界后继续拖，窗口不再变宽，改由画面让出 ---
     edge = g.replaced(x=g.work.right - g.w)                 # 右边缘贴屏
     after = resize_left_to(edge, edge.left + 60)
-    assert after == edge, after                             # 完全不动
+    assert after.x == edge.x and after.w == edge.w, after    # 固定边不动、窗口不再长
+    assert after.left == edge.left + 60, after               # 中缝仍跟随指针
+    assert after.video == edge.video - 60, after             # 由画面让出
     edge2 = g.replaced(x=g.work.x)                          # 左边缘贴屏
     after2 = resize_right_to(edge2, edge2.right + 60)
-    assert after2 == edge2, after2
-    print("撞边界停止 OK")
+    assert after2.x + after2.w == edge2.x + edge2.w, after2
+    assert after2.right == edge2.right + 60, after2
+    assert after2.video == edge2.video - 60, after2
+    # 画面已到最小之后彻底停住
+    tiny = g.replaced(x=g.work.right - (g.left + g.right + MIN_VIDEO),
+                      w=g.left + g.right + MIN_VIDEO)
+    assert tiny.video == MIN_VIDEO
+    assert resize_left_to(tiny, tiny.left + 60) == tiny
+    print("撞边界后压缩画面 OK（固定边不动、画面到最小才停）")
 
     # --- 规则 4/5：开关面板 ---
     g2 = g.replaced(x=g.work.x + 300)
