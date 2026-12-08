@@ -130,7 +130,7 @@ ctest --test-dir build --output-on-failure
 | `GET /v1/catalog` | 动作、键、手势、设备名 |
 | `POST /v1/action` | 语义动作，如 `{"action":"Playback.Toggle"}` |
 | `POST /v1/key` | 键盘，如 `{"key":"Space","phase":"tap"}` |
-| `POST /v1/pointer` | 指针；`hover` 悬停轨迹（鼠标/笔）、`drag` 按下拖动（鼠标/触摸），支持 `via` 与 `paced` |
+| `POST /v1/pointer` | 指针；支持整段（`tap`/`drag`）与半段（`down`/`move`/`up`）；`hover` 悬停轨迹、`via` 折线、`paced` 实时播放 |
 | `POST /v1/wheel` | 滚轮 |
 | `POST /v1/gamepad` | 手柄按键 |
 | `POST /v1/gesture` | `tap / doubletap / longpress / hover / drag / swipe / wheel` |

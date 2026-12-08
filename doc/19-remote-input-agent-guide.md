@@ -339,6 +339,76 @@ POST /v1/pointer
 
 > `move` 是单点移动；要「浮过去」请用 `hover`。`drag` 才是按下拖动。
 
+#### 半行为：只按下 / 只抬起
+
+接口同时支持「整段行为」和「半段行为」，两者是同一套底层事件：
+
+| 整段（语法糖） | 等价半段序列 |
+|---|---|
+| `{"op":"tap"}` | `down` → `up` |
+| `{"op":"drag"}` | `down` → `move`… → `up` |
+| `{"op":"longpress"}` | `down` → 等待 ≥500ms → `up` |
+| `{"key":"M","phase":"tap"}` | `{"phase":"press"}` → `{"phase":"release"}` |
+
+半段之间**状态跨请求保持**：按下的指针、长按进度、双击计时、拖动起点都留在应用里。
+
+只按下（后续才抬起）：
+
+```http
+POST /v1/pointer
+{"op":"down","x":500,"y":300,"device":"mouse"}
+```
+
+```http
+# 若干秒后，另一个请求
+POST /v1/pointer
+{"op":"up","x":500,"y":300,"device":"mouse"}
+```
+
+手动按住不放（长按 / 按住加速）：
+
+```http
+{"op":"down","x":500,"y":300}     # t=0
+# t=550ms 起进入长按状态（可轮询 /v1/state 的 cursor.longPressProgress）
+{"op":"up","x":500,"y":300}       # t=900ms
+```
+
+手动拖动（自己控制节奏）：
+
+```http
+{"op":"down","x":200,"y":300}
+{"op":"move","x":300,"y":300}
+{"op":"move","x":500,"y":300}
+{"op":"up","x":500,"y":300}
+```
+
+键盘同理：
+
+```http
+{"key":"Shift","phase":"press"}   # 按住 Shift
+{"key":"O","phase":"tap"}         # 期间按 O
+{"key":"Shift","phase":"release"}
+```
+
+约束：
+
+| 项 | 要求 |
+|---|---|
+| 同一 `window` | 半段序列必须在同一窗口内完成，否则配对失效 |
+| 必须收尾 | 开始 `down` 后要发 `up`；Agent 异常退出前尽量 `up`，否则 QML 会保持按下态 |
+| `paced` 轨迹 | 不可拆分；新的指针/手势请求会取消它 |
+| 按键动作时机 | 与真实键盘一致：动作在 `press` 触发，`release` 只结束状态 |
+| 设备一致性 | 同一序列使用同一 `device`（`mouse`/`touch`/`pen`），不要中途混用 |
+
+实测（带媒体）：
+
+| 序列 | 结果 |
+|---|---|
+| `down`，等 750ms | `speed=2`（QML 长按加速），`cursor.pressed=true` |
+| 再发 `up` | `speed=1`，`pressed=false` |
+| `down` → `move` → `move` → `up` | 进度跳到 4433ms（手动拖动） |
+| `down`/`up` ×2（4 个请求） | 双击生效，`playing` 切换 |
+
 ### 5.4 手势：`POST /v1/gesture`
 
 ```http
@@ -599,6 +669,7 @@ curl -s -X POST \
 - [ ] 用 `GET /v1/health` 确认服务、token、PID。
 - [ ] 用 `GET /v1/state` / `/v1/windows` / `/v1/scopes` 获取当前 UI，不硬编码坐标。
 - [ ] 优先 `/v1/action`，其次 `/v1/gesture`，最后 `/v1/pointer`。
+- [ ] 需要「按住」「半按」「自己控制节奏的拖动」时，用 `down`/`move`/`up` 分次发送，并确保最后一定 `up`。
 - [ ] 显式 `/v1/control/lock`，owner/lease 写清楚。
 - [ ] 长任务按时 `/v1/control/heartbeat`。
 - [ ] 截图只用 `GET /v1/screenshot`（可 `?window=`），**不要用桌面全局截图**。
