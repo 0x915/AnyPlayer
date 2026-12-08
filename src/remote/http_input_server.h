@@ -17,6 +17,7 @@
 
 class QTcpSocket;
 class QQuickWindow;
+class QPointingDevice;
 
 namespace cpap {
 
@@ -100,6 +101,16 @@ private:
     void sendKey(QQuickWindow* window, QEvent::Type type, int key,
                  Qt::KeyboardModifiers mods, const QString& text, bool repeat,
                  uint64_t timeMs, InputOrigin origin = InputOrigin::Remote) const;
+    /// 指针事件统一入口：touch 走真正的 QTouchEvent，鼠标/笔走 QMouseEvent。
+    void sendPointerStep(QQuickWindow* window, InputPhase phase, const QPointF& pos,
+                         const QString& device, uint64_t timeMs,
+                         Qt::MouseButton button = Qt::LeftButton,
+                         Qt::MouseButtons buttons = Qt::LeftButton,
+                         Qt::KeyboardModifiers mods = Qt::NoModifier,
+                         InputOrigin origin = InputOrigin::Remote) const;
+    /// 合成触摸设备（单例，保证同一序列的 device 一致）。
+    const QPointingDevice* touchDevice() const;
+
     void sendWheel(QQuickWindow* window, const QPointF& pos, int dx, int dy,
                    Qt::KeyboardModifiers mods, uint64_t timeMs,
                    InputOrigin origin = InputOrigin::Remote) const;
@@ -111,7 +122,7 @@ private:
     void expandDoubleTap(QQuickWindow* window, const QPointF& pos,
                          const QString& device, uint64_t timeMs) const;
     void expandLongPress(QQuickWindow* window, const QPointF& pos,
-                         const QString& device, uint64_t timeMs) const;
+                         const QString& device, uint64_t timeMs);
     void expandDrag(QQuickWindow* window, const QPointF& from,
                     const QVector<QPointF>& via, const QPointF& to,
                     int durationMs, const QString& device, uint64_t timeMs);
@@ -167,6 +178,9 @@ private:
     QString pathDevice_;
     bool pathActive_ = false;
     bool pathPressed_ = false;
+    mutable QPointingDevice* touchDevice_ = nullptr;
+    /// 触摸序列状态：Begin 已发、尚未 End。
+    mutable bool touchActive_ = false;
 };
 
 } // namespace cpap

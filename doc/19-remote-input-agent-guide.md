@@ -280,7 +280,7 @@ POST /v1/pointer
 {"op":"tap","x":500,"y":300,"device":"mouse"}
 ```
 
-- `op`：`move` / `down` / `up` / `tap` / `doubletap` / `longpress` / `hover` / `drag` / `swipe`
+- `op`：`move` / `down` / `up` / `cancel` / `tap` / `doubletap` / `longpress` / `hover` / `drag` / `swipe`
 - `device`：`mouse` / `touch` / `pen`（默认 `mouse`）
 - `button`：`primary` / `secondary` / `tertiary` / `back` / `forward`
 - `window`：目标窗口，默认 `main`
@@ -338,6 +338,27 @@ POST /v1/pointer
 ```
 
 > `move` 是单点移动；要「浮过去」请用 `hover`。`drag` 才是按下拖动。
+
+#### 触摸是真正的触摸事件
+
+`device:"touch"` 注入的是 **`QTouchEvent`**（`TouchBegin/TouchUpdate/TouchEnd/TouchCancel`），不是「鼠标 + 标记」：
+
+| 设备 | 注入的事件 |
+|---|---|
+| `touch` | 真正的 `QTouchEvent`，单指、可跨请求组成序列 |
+| `mouse` | `QMouseEvent` |
+| `pen` | 目前仍走 `QMouseEvent`（尚未注入 `QTabletEvent`） |
+
+所以触摸可以命中依赖触摸语义的控件；不支持触摸的控件由 Qt 自行合成为鼠标事件，行为与真机一致。
+
+未收尾的序列可以取消：
+
+```http
+POST /v1/pointer
+{"op":"cancel","x":500,"y":300,"device":"touch"}
+```
+
+`cancel` 对触摸发 `TouchCancel`，对鼠标发释放。
 
 #### 半行为：只按下 / 只抬起
 
@@ -430,6 +451,10 @@ POST /v1/gesture
 | `pinch` | 暂未实现，返回 `501` |
 
 `hover` / `drag` / `swipe` 同样支持 `from`、`to`、`via`、`durationMs`、`paced`，语义与 `/v1/pointer` 一致。触摸设备只能 `drag`。
+
+**`/v1/gesture` 默认 `device:"touch"`**（注入真正的 `QTouchEvent`）；`hover` 例外，默认 `mouse`（触摸没有悬停）。需要鼠标轨迹时显式传 `"device":"mouse"`。
+
+`longpress` 是**异步**的：请求立即返回 `pointerPath.running=true`，约 550–700ms 后 UI 才判定为长按，再用 `/v1/state` 观察 `player.speed` 或 `pointerPath`。不要把它当成「立即发生的动作」。
 
 `target` 可以是：
 
@@ -684,6 +709,8 @@ curl -s -X POST \
 | 限制 | 说明 |
 |---|---|
 | 触摸悬停 | 触摸没有 hover，`op:"hover"` 返回 `400 no_hover_for_touch`；用 `drag` |
+| 多指 touch | 只注入单指（pointId 固定），双指/缩放手势暂不可用 |
+| 笔 | `device:"pen"` 目前是鼠标事件，不是 `QTabletEvent`，无压感/倾斜 |
 | 多指 pinch | 未实现，`/v1/gesture` 返回 `501` |
 | 手柄摇杆轴 | 未实现，`/v1/gamepad` 返回 `501` |
 | 文本 IME | `POST /v1/text` 为 best-effort；复杂候选词/组合输入不保证 |

@@ -247,7 +247,8 @@ qt_add_executable(cpap_app
     remote/remote_cursor.h
 )
 
-target_include_directories(cpap_app PRIVATE platform platform/readback app ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(cpap_app PRIVATE platform platform/readback app
+    ${CMAKE_CURRENT_SOURCE_DIR} ${Qt6Gui_PRIVATE_INCLUDE_DIRS})
 # 平台类：共享部分不含任何平台宏；每个平台一份实现，由 CMake 选择。
 target_sources(cpap_app PRIVATE
     platform/platform.cpp

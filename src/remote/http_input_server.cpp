@@ -25,6 +25,8 @@
 #include <QWheelEvent>
 
 #include <QLineF>
+#include <QPointingDevice>
+#include <QtGui/private/qeventpoint_p.h>
 
 #include <algorithm>
 
@@ -33,6 +35,8 @@ namespace cpap {
 namespace {
 
 constexpr int kMaxBody = 64 * 1024;
+/// 单指远程触摸使用的点 id（多指后续扩展时按 pointerId 复用）。
+constexpr int kTouchPointId = 0;
 constexpr int kMaxHeader = 16 * 1024;
 constexpr int kMaxRequestsPerSecond = 200;
 constexpr qreal kScopeSentinel = -1.0e9;
@@ -1011,18 +1015,23 @@ QJsonObject HttpInputServer::handlePointer(const QJsonObject& body, int* status)
     if (op == QLatin1String("down") || op == QLatin1String("press")) {
         lastPointerPos_ = pos;
         updateCursor(window, pos, deviceString(dc), InputPhase::Press, now);
-        sendMouse(window, QEvent::MouseButtonPress, pos, toQtButton(button),
-                  toQtButton(button), qtMods, deviceString(dc), now);
+        sendPointerStep(window, InputPhase::Press, pos, deviceString(dc), now,
+                        toQtButton(button), toQtButton(button), qtMods);
     } else if (op == QLatin1String("up") || op == QLatin1String("release")) {
         lastPointerPos_ = pos;
         updateCursor(window, pos, deviceString(dc), InputPhase::Release, now + 30);
-        sendMouse(window, QEvent::MouseButtonRelease, pos, toQtButton(button),
-                  Qt::NoButton, qtMods, deviceString(dc), now + 30);
+        sendPointerStep(window, InputPhase::Release, pos, deviceString(dc), now + 30,
+                        toQtButton(button), Qt::NoButton, qtMods);
     } else if (op == QLatin1String("move")) {
         lastPointerPos_ = pos;
         updateCursor(window, pos, deviceString(dc), InputPhase::Move, now);
-        sendMouse(window, QEvent::MouseMove, pos, Qt::NoButton,
-                  Qt::NoButton, qtMods, deviceString(dc), now);
+        sendPointerStep(window, InputPhase::Move, pos, deviceString(dc), now,
+                        Qt::NoButton, Qt::NoButton, qtMods);
+    } else if (op == QLatin1String("cancel")) {
+        // 放弃未完成的按下序列（触摸发 TouchCancel，鼠标发释放）。
+        updateCursor(window, pos, deviceString(dc), InputPhase::Cancel, now);
+        sendPointerStep(window, InputPhase::Cancel, pos, deviceString(dc), now,
+                        toQtButton(button), Qt::NoButton, qtMods);
     } else if (op == QLatin1String("tap")) {
         lastPointerPos_ = pos;
         expandTap(window, pos, deviceString(dc), now);
@@ -1199,10 +1208,12 @@ QJsonObject HttpInputServer::handleGesture(const QJsonObject& body, int* status)
         }
     }
 
+    // 语义手势默认按触屏手指处理（真实 QTouchEvent）；需要鼠标轨迹时显式传 "mouse"。
     QString device = body.value(QStringLiteral("device")).toString();
     if (device.isEmpty())
-        device = (type == QLatin1String("longpress")) ? QStringLiteral("touch")
-                                                      : QStringLiteral("mouse");
+        device = (type == QLatin1String("hover") || type == QLatin1String("glide"))
+            ? QStringLiteral("mouse")
+            : QStringLiteral("touch");
 
     const qint64 requestedTime = body.value(QStringLiteral("t")).toVariant().toLongLong();
     const uint64_t now = requestedTime > 0
@@ -1407,21 +1418,21 @@ QJsonObject HttpInputServer::handleBatch(const QJsonObject& body, int* status) {
             if (phase == QLatin1String("release")) {
                 updateCursor(window, pos, deviceString(dc), InputPhase::Release,
                              virtualTime);
-                sendMouse(window, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
-                          Qt::NoButton, Qt::NoModifier, deviceString(dc), virtualTime,
-                          InputOrigin::Replay);
+                sendPointerStep(window, InputPhase::Release, pos, deviceString(dc),
+                                virtualTime, Qt::LeftButton, Qt::NoButton,
+                                Qt::NoModifier, InputOrigin::Replay);
             } else if (phase == QLatin1String("move")) {
                 updateCursor(window, pos, deviceString(dc), InputPhase::Move,
                              virtualTime);
-                sendMouse(window, QEvent::MouseMove, pos, Qt::NoButton,
-                          Qt::LeftButton, Qt::NoModifier, deviceString(dc), virtualTime,
-                          InputOrigin::Replay);
+                sendPointerStep(window, InputPhase::Move, pos, deviceString(dc),
+                                virtualTime, Qt::NoButton, Qt::LeftButton,
+                                Qt::NoModifier, InputOrigin::Replay);
             } else {
                 updateCursor(window, pos, deviceString(dc), InputPhase::Press,
                              virtualTime);
-                sendMouse(window, QEvent::MouseButtonPress, pos, Qt::LeftButton,
-                          Qt::LeftButton, Qt::NoModifier, deviceString(dc), virtualTime,
-                          InputOrigin::Replay);
+                sendPointerStep(window, InputPhase::Press, pos, deviceString(dc),
+                                virtualTime, Qt::LeftButton, Qt::LeftButton,
+                                Qt::NoModifier, InputOrigin::Replay);
             }
         }
 
@@ -1760,6 +1771,80 @@ QPointF HttpInputServer::scopeCenter(const QString& scopeId, QQuickWindow* windo
         QRectF(0, 0, scope->width(), scope->height())).center();
 }
 
+const QPointingDevice* HttpInputServer::touchDevice() const {
+    if (!touchDevice_) {
+        // 与真实触摸屏同类的设备：位置 + 面积能力、Finger 指针类型。
+        touchDevice_ = new QPointingDevice(
+            QStringLiteral("cpap-remote-touch"), 1,
+            QInputDevice::DeviceType::TouchScreen,
+            QPointingDevice::PointerType::Finger,
+            QInputDevice::Capability::Position | QInputDevice::Capability::Area,
+            10, 0);
+    }
+    return touchDevice_;
+}
+
+void HttpInputServer::sendPointerStep(QQuickWindow* window, InputPhase phase,
+                                      const QPointF& pos, const QString& device,
+                                      uint64_t timeMs, Qt::MouseButton button,
+                                      Qt::MouseButtons buttons,
+                                      Qt::KeyboardModifiers mods,
+                                      InputOrigin origin) const {
+    if (!window)
+        return;
+
+    if (device == QLatin1String("touch")) {
+        if (phase == InputPhase::Press && touchActive_) {
+            // 上一次触摸没收到 end：先取消，避免两段序列互相污染。
+            sendPointerStep(window, InputPhase::Cancel, pos, device, timeMs,
+                            button, buttons, mods, origin);
+        }
+        if (phase != InputPhase::Press && phase != InputPhase::Cancel && !touchActive_)
+            return;
+
+        QEvent::Type type = QEvent::TouchUpdate;
+        QEventPoint::State state = QEventPoint::Updated;
+        if (phase == InputPhase::Press) {
+            type = QEvent::TouchBegin;
+            state = QEventPoint::Pressed;
+        } else if (phase == InputPhase::Release) {
+            type = QEvent::TouchEnd;
+            state = QEventPoint::Released;
+        } else if (phase == InputPhase::Cancel) {
+            type = QEvent::TouchCancel;
+            state = QEventPoint::Released;
+        }
+
+        QEventPoint point(kTouchPointId, touchDevice());
+        QMutableEventPoint::setState(point, state);
+        QMutableEventPoint::setPosition(point, pos);
+        QMutableEventPoint::setScenePosition(point, pos);
+        QMutableEventPoint::setGlobalPosition(point, window->mapToGlobal(pos.toPoint()));
+        QMutableEventPoint::setPressure(point, phase == InputPhase::Release ? 0.0 : 1.0);
+        QMutableEventPoint::setTimestamp(point, static_cast<ulong>(timeMs));
+
+        QTouchEvent event(type, touchDevice(), mods, {point});
+        RemoteEventGuard guard(origin, device, timeMs);
+        QCoreApplication::sendEvent(window, &event);
+
+        touchActive_ = phase != InputPhase::Release && phase != InputPhase::Cancel;
+        return;
+    }
+
+    QEvent::Type type = QEvent::MouseMove;
+    if (phase == InputPhase::Press)
+        type = QEvent::MouseButtonPress;
+    else if (phase == InputPhase::Release || phase == InputPhase::Cancel) {
+        type = QEvent::MouseButtonRelease;
+        buttons = Qt::NoButton;
+    }
+
+    QMouseEvent event(type, pos, QPointF(window->mapToGlobal(pos.toPoint())),
+                      button, buttons, mods);
+    RemoteEventGuard guard(origin, device, timeMs);
+    QCoreApplication::sendEvent(window, &event);
+}
+
 void HttpInputServer::sendMouse(QQuickWindow* window, QEvent::Type type,
                                 const QPointF& pos, Qt::MouseButton button,
                                 Qt::MouseButtons buttons, Qt::KeyboardModifiers mods,
@@ -1825,11 +1910,10 @@ void HttpInputServer::expandTap(QQuickWindow* window, const QPointF& pos,
     if (!window)
         return;
     updateCursor(window, pos, device, InputPhase::Press, timeMs);
-    sendMouse(window, QEvent::MouseButtonPress, pos, Qt::LeftButton,
-              Qt::LeftButton, Qt::NoModifier, device, timeMs);
+    sendPointerStep(window, InputPhase::Press, pos, device, timeMs);
     updateCursor(window, pos, device, InputPhase::Release, timeMs + 40);
-    sendMouse(window, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
-              Qt::NoButton, Qt::NoModifier, device, timeMs + 40);
+    sendPointerStep(window, InputPhase::Release, pos, device, timeMs + 40,
+                    Qt::LeftButton, Qt::NoButton);
     if (router_)
         router_->flushPendingGesture();
 }
@@ -1841,30 +1925,38 @@ void HttpInputServer::expandDoubleTap(QQuickWindow* window, const QPointF& pos,
     for (int i = 0; i < 2; ++i) {
         const uint64_t t = timeMs + static_cast<uint64_t>(i) * 90;
         updateCursor(window, pos, device, InputPhase::Press, t);
-        sendMouse(window, QEvent::MouseButtonPress, pos, Qt::LeftButton,
-                  Qt::LeftButton, Qt::NoModifier, device, t);
+        sendPointerStep(window, InputPhase::Press, pos, device, t);
         updateCursor(window, pos, device, InputPhase::Release, t + 40);
-        sendMouse(window, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
-                  Qt::NoButton, Qt::NoModifier, device, t + 40);
+        sendPointerStep(window, InputPhase::Release, pos, device, t + 40,
+                        Qt::LeftButton, Qt::NoButton);
     }
     if (router_)
         router_->flushPendingGesture();
 }
 
 void HttpInputServer::expandLongPress(QQuickWindow* window, const QPointF& pos,
-                                      const QString& device, uint64_t timeMs) const {
+                                      const QString& device, uint64_t timeMs) {
     if (!window)
         return;
+    // 长按必须真的等够时间：UI 侧（QML 定时器）按墙钟判定，
+    // 一次性同步注入按下+抬起会被当成一次快速点击。
+    QVector<PointerStep> steps;
+    PointerStep press;
+    press.atMs = timeMs;
+    press.pos = pos;
+    press.press = true;
+    steps.append(press);
+    // UI 侧长按阈值是 550ms（QML longPressMs），留出首帧延迟与余量。
+    PointerStep release;
+    release.atMs = timeMs + 700;
+    release.pos = pos;
+    release.release = true;
+    steps.append(release);
+
     updateCursor(window, pos, device, InputPhase::Press, timeMs);
-    sendMouse(window, QEvent::MouseButtonPress, pos, Qt::LeftButton,
-              Qt::LeftButton, Qt::NoModifier, device, timeMs);
     if (router_)
-        router_->pump(timeMs + 520);
-    updateCursor(window, pos, device, InputPhase::Release, timeMs + 560);
-    sendMouse(window, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
-              Qt::NoButton, Qt::NoModifier, device, timeMs + 560);
-    if (router_)
-        router_->flushPendingGesture();
+        router_->pump(timeMs + 620);
+    runPointerPath(window, steps, device, true);
 }
 
 void HttpInputServer::expandDrag(QQuickWindow* window, const QPointF& from,
@@ -1966,18 +2058,18 @@ void HttpInputServer::runPointerPath(QQuickWindow* window,
             if (step.press) {
                 pressed = true;
                 updateCursor(window, pos, device, InputPhase::Press, step.atMs);
-                sendMouse(window, QEvent::MouseButtonPress, pos, Qt::LeftButton,
-                          Qt::LeftButton, Qt::NoModifier, device, step.atMs);
+                sendPointerStep(window, InputPhase::Press, pos, device, step.atMs,
+                                Qt::LeftButton, Qt::LeftButton);
             } else if (step.release) {
                 pressed = false;
                 updateCursor(window, pos, device, InputPhase::Release, step.atMs);
-                sendMouse(window, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
-                          Qt::NoButton, Qt::NoModifier, device, step.atMs);
+                sendPointerStep(window, InputPhase::Release, pos, device, step.atMs,
+                                Qt::LeftButton, Qt::NoButton);
             } else {
                 updateCursor(window, pos, device, InputPhase::Move, step.atMs);
-                sendMouse(window, QEvent::MouseMove, pos, Qt::NoButton,
-                          pressed ? Qt::LeftButton : Qt::NoButton,
-                          Qt::NoModifier, device, step.atMs);
+                sendPointerStep(window, InputPhase::Move, pos, device, step.atMs,
+                                Qt::NoButton,
+                                pressed ? Qt::LeftButton : Qt::NoButton);
             }
         }
         lastPointerPos_ = steps.last().global
@@ -2027,18 +2119,18 @@ void HttpInputServer::tickPointerPath() {
         if (step.press) {
             pathPressed_ = true;
             updateCursor(pathWindow_, pos, pathDevice_, InputPhase::Press, step.atMs);
-            sendMouse(pathWindow_, QEvent::MouseButtonPress, pos, Qt::LeftButton,
-                      Qt::LeftButton, Qt::NoModifier, pathDevice_, step.atMs);
+            sendPointerStep(pathWindow_, InputPhase::Press, pos, pathDevice_, step.atMs,
+                            Qt::LeftButton, Qt::LeftButton);
         } else if (step.release) {
             pathPressed_ = false;
             updateCursor(pathWindow_, pos, pathDevice_, InputPhase::Release, step.atMs);
-            sendMouse(pathWindow_, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
-                      Qt::NoButton, Qt::NoModifier, pathDevice_, step.atMs);
+            sendPointerStep(pathWindow_, InputPhase::Release, pos, pathDevice_, step.atMs,
+                            Qt::LeftButton, Qt::NoButton);
         } else {
             updateCursor(pathWindow_, pos, pathDevice_, InputPhase::Move, step.atMs);
-            sendMouse(pathWindow_, QEvent::MouseMove, pos, Qt::NoButton,
-                      pathPressed_ ? Qt::LeftButton : Qt::NoButton,
-                      Qt::NoModifier, pathDevice_, step.atMs);
+            sendPointerStep(pathWindow_, InputPhase::Move, pos, pathDevice_, step.atMs,
+                            Qt::NoButton,
+                            pathPressed_ ? Qt::LeftButton : Qt::NoButton);
         }
         lastPointerPos_ = pos;
         ++pathIndex_;
