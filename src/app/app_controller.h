@@ -173,6 +173,16 @@ public slots:
     Q_INVOKABLE void setWindowGeometry(QObject* windowObject, int x, int y, int width,
                                        int height);
 
+    /// 请求窗口几何，**帧内合并、渲染前提交**（拖边缩放用）。
+    /// 同一帧内的多次请求只提交最后一次，且提交点在本帧 polish/sync 之前：
+    /// 窗口的位置尺寸与本帧布局、内容在同一次合成里生效，不会出现
+    /// 「窗口已经挪到新位置、画面还是旧尺寸」的中间帧。
+    Q_INVOKABLE void requestWindowGeometry(QObject* windowObject, int x, int y, int width,
+                                           int height);
+
+    /// 立刻提交尚未应用的窗口几何（关窗前、落盘前保证状态一致）。
+    Q_INVOKABLE void flushWindowGeometry(QObject* windowObject);
+
     /// 调整窗口大小时锁定画面宽高比（设置 → 界面 → 窗口）。
     /// extraWidth/extraHeight 是客户区里不属于画面的尺寸（侧板栏、标题栏+底栏）。
     Q_INVOKABLE void setResizeAspectLock(QObject* windowObject, bool enabled, double aspect,

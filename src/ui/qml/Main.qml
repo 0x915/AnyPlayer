@@ -211,6 +211,8 @@ ApplicationWindow {
 
     /// 把模型结果写回窗口（一次设置，布局只重排一次）。
     function applyGeom(g, persist) {
+        // 先落地上一帧挂起的请求，避免它在本帧之后把新几何盖回旧值
+        app.flushWindowGeometry(window)
         window.geom = g
         // 整体设置：分次写 x/width 会先平移再缩放，中间那一帧「本该固定的边」会跑掉
         if (window.x !== g.x || window.y !== g.y || window.width !== g.w
@@ -627,10 +629,14 @@ ApplicationWindow {
         }
         window.aspectCorrecting = true
         window.resizeRect = Qt.rect(l, t, Math.max(1, r - l), Math.max(1, b - t))
-        // 一次写完整几何：Windows 一次 SetWindowPos 就同时改位置与尺寸，
-        // 不会出现「只改了位置」的中间帧（那会让固定边先飞出去再被拉回来）。
-        app.setWindowGeometry(window, window.resizeRect.x, window.resizeRect.y,
-                             window.resizeRect.width, window.resizeRect.height)
+        // 几何模型同步到拖动结果：布局（画面列、侧板栏、控制条）据此在本帧内重排，
+        // 否则拖动期间 geom 还是旧值，画面区要等松手才跳到新尺寸。
+        window.geom = UiGeometry.withWindow(window.geom, window.resizeRect.x,
+                                            window.resizeRect.y, window.resizeRect.width,
+                                            window.resizeRect.height, window.geom.work)
+        // 帧内合并 + 渲染前提交：窗口位置尺寸与本帧重排后的内容同一次合成生效。
+        app.requestWindowGeometry(window, window.resizeRect.x, window.resizeRect.y,
+                                  window.resizeRect.width, window.resizeRect.height)
         window.aspectCorrecting = false
     }
 
@@ -638,8 +644,9 @@ ApplicationWindow {
         if (!window.resizing)
             return
         window.resizing = false
-        // 收尾：把窗口真实几何同步一次（拖动中可能被 DPI 取整掉几像素），再落盘。
+        // 收尾：把这一帧挂起的几何立刻落地，再同步一次真实几何（分数 DPI 可能取整掉几像素）。
         // 这里不做等比修正 —— 拖动每帧已经算过，松手再改一次会看到「松手跳一下」。
+        app.flushWindowGeometry(window)
         window.syncGeomFromWindow()
         window.noteContentSettled()
         // 即改即写：拖完立刻落盘，崩溃也不丢

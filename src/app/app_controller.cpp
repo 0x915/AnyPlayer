@@ -14,12 +14,15 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QHash>
+#include <QQuickWindow>
 #include <QStyleHints>
 #include <QTimer>
 #include <QWindow>
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 namespace cpap {
 
@@ -368,6 +371,76 @@ void AppController::setWindowGeometry(QObject* windowObject, int x, int y, int w
     // 一次 setGeometry = 一次平台调用（Windows 上是单条 SetWindowPos），
     // 位置与尺寸同时生效，中间不会出现「只改了位置」的那一帧。
     window->setGeometry(x, y, qMax(1, width), qMax(1, height));
+}
+
+namespace {
+
+/// 待提交的窗口几何（按窗口记录；同一帧内只保留最后一次请求）
+struct PendingWindowGeometry {
+    QRect rect;
+    bool armed = false;
+};
+
+QHash<QWindow*, PendingWindowGeometry>& pendingGeometries() {
+    static QHash<QWindow*, PendingWindowGeometry> map;
+    return map;
+}
+
+} // namespace
+
+void AppController::requestWindowGeometry(QObject* windowObject, int x, int y, int width,
+                                         int height) {
+    auto* quick = qobject_cast<QQuickWindow*>(windowObject);
+    if (!quick) {
+        setWindowGeometry(windowObject, x, y, width, height);
+        return;
+    }
+
+    auto& pending = pendingGeometries()[quick];
+    pending.rect = QRect(x, y, qMax(1, width), qMax(1, height));
+
+    // 窗口不可见/不自持渲染时没有帧边界可等，直接生效，避免几何被无限期挂起。
+    if (pending.armed || !quick->isVisible() || !quick->isExposed()) {
+        flushWindowGeometry(windowObject);
+        return;
+    }
+
+    pending.armed = true;
+    auto connection = std::make_shared<QMetaObject::Connection>();
+    *connection = QObject::connect(quick, &QQuickWindow::afterAnimating, quick,
+                                   [quick, connection]() {
+                                       QObject::disconnect(*connection);
+                                       auto it = pendingGeometries().find(quick);
+                                       if (it == pendingGeometries().end())
+                                           return;
+                                       const QRect rect = it->rect;
+                                       it->armed = false;
+                                       it->rect = QRect();
+                                       // 可能已被 flushWindowGeometry 提前提交（rect 已清空），
+                                       // 此时绝不能拿空矩形去 setGeometry（那是 0×0 的窗口）。
+                                       if (rect.isValid())
+                                           quick->setGeometry(rect);
+                                   },
+                                   Qt::DirectConnection);
+    // 几何变化本身不一定触发重绘；显式要一帧，afterAnimating 才会到达。
+    quick->requestUpdate();
+}
+
+void AppController::flushWindowGeometry(QObject* windowObject) {
+    auto* window = qobject_cast<QWindow*>(windowObject);
+    if (!window)
+        return;
+    auto it = pendingGeometries().find(window);
+    if (it == pendingGeometries().end())
+        return;
+    if (it->armed) {
+        // 已挂起的连接会在下一次 afterAnimating 里发现 rect 为空、什么都不做。
+        it->armed = false;
+    }
+    const QRect rect = it->rect;
+    it->rect = QRect();
+    if (rect.isValid())
+        window->setGeometry(rect);
 }
 
 QVariantList AppController::actionCatalog() const {

@@ -204,10 +204,18 @@
   （含闭环仿真：旧算法只跟到一半、边缘卡顿，新算法逐帧精确跟随）。
 - 四角的光标按**对角线**取：`\` = 左上 / 右下（`SizeFDiag`），`/` = 右上 / 左下（`SizeBDiag`）。
   只按「是否 LeftEdge」判断会把下面两个角判反。
-- 拖动期间**暂停** 140ms 的等比兜底计时器，松手后再校正一次并记下新基准，避免它和拖动打架。
-- **几何必须一次写完整**：`app.setWindowGeometry()` → `QWindow::setGeometry()`（Windows 上
-  是单条 `SetWindowPos`）。分次写 `x` 与 `width` 会先平移再改尺寸，中间帧上「本该固定的边」
-  会先飞出去再被拉回来。窗口开关面板、最大化/还原也走同一个入口。
+- 拖动期间**暂停** 140ms 的等比兜底计时器，松手也不再补一次修正（拖动每帧已经算过，
+  松手再改一次会看到「松手跳一下」）；只有手势（跳转/长按）需要防抖。
+- **几何必须一次写完整，并在渲染前提交**：拖边用 `app.requestWindowGeometry()` ——
+  请求被记在窗口上，同一帧内多次请求只保留最后一次，提交点是 `QQuickWindow::afterAnimating`
+  （GUI 线程、本帧 polish/sync 之前），所以窗口的位置尺寸与本帧重排后的内容**在同一次合成里
+  生效**，不会出现「窗口已挪到新位置、画面还是旧尺寸」的中间帧。开关面板、最大化/还原等
+  需要同步生效的地方仍走 `app.setWindowGeometry()`（立即 `QWindow::setGeometry()`，
+  Windows 上是单条 `SetWindowPos`）。两者都禁止分次写 `x` 与 `width`。
+  挂起的请求在 `applyGeom`/`endResize` 前用 `app.flushWindowGeometry()` 落地。
+- **拖动期间布局必须跟着走**：`updateResize` 每帧把结果同步进几何模型
+  （`geom = withWindow(...)`）。否则拖动中 `geom.w` 还是旧值，侧板栏占位时
+  `playerColumn` 用的是这个旧宽度，画面区要等松手才跳到新尺寸。
 - **拖动中不回读窗口**：`syncGeomFromWindow()` 在 `resizing` 期间直接返回。逻辑↔物理像素
   取整（分数缩放尤其）会让读回的宽高与我们刚写下的差 1px，拿它当下一帧的原点，
   固定边就会每帧挪一像素。拖完再同步一次。
