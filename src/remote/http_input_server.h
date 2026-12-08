@@ -13,6 +13,7 @@
 #include <QString>
 #include <QTcpServer>
 #include <QTimer>
+#include <QVector>
 
 class QTcpSocket;
 class QQuickWindow;
@@ -68,11 +69,11 @@ private:
     /// 直接打开媒体（等价于界面里"打开文件"选中之后的那一步）。
     QJsonObject handleOpen(const QJsonObject& body, int* status) const;
     QJsonObject handleKey(const QJsonObject& body, int* status) const;
-    QJsonObject handlePointer(const QJsonObject& body, int* status) const;
+    QJsonObject handlePointer(const QJsonObject& body, int* status);
     QJsonObject handleWheel(const QJsonObject& body, int* status) const;
     QJsonObject handleGamepad(const QJsonObject& body, int* status) const;
-    QJsonObject handleGesture(const QJsonObject& body, int* status) const;
-    QJsonObject handleBatch(const QJsonObject& body, int* status) const;
+    QJsonObject handleGesture(const QJsonObject& body, int* status);
+    QJsonObject handleBatch(const QJsonObject& body, int* status);
     QJsonObject handleText(const QJsonObject& body, int* status) const;
     QJsonObject handleLock(const QJsonObject& body, int* status) const;
     QJsonObject handleUnlock(const QJsonObject& body, int* status) const;
@@ -111,11 +112,35 @@ private:
                          const QString& device, uint64_t timeMs) const;
     void expandLongPress(QQuickWindow* window, const QPointF& pos,
                          const QString& device, uint64_t timeMs) const;
-    void expandDrag(QQuickWindow* window, const QPointF& from, const QPointF& to,
-                    int durationMs, const QString& device, uint64_t timeMs) const;
+    void expandDrag(QQuickWindow* window, const QPointF& from,
+                    const QVector<QPointF>& via, const QPointF& to,
+                    int durationMs, const QString& device, uint64_t timeMs);
     void updateCursor(QQuickWindow* window, const QPointF& pos,
                       const QString& device, InputPhase phase,
                       uint64_t timeMs) const;
+
+    /// 轨迹上的一步。press/release 只出现在首尾。
+    struct PointerStep {
+        uint64_t atMs = 0;
+        QPointF pos;
+        bool press = false;
+        bool release = false;
+        /// pos 为屏幕全局坐标（拖动时窗口可能移动，需要每步重新折算）。
+        bool global = false;
+    };
+
+    /// 把折线 [from, via..., to] 按 durationMs 采样成等间隔事件序列。
+    static QVector<PointerStep> buildPath(const QPointF& from,
+                                          const QVector<QPointF>& via,
+                                          const QPointF& to, int durationMs,
+                                          bool press, bool release,
+                                          uint64_t startMs);
+    /// 沿轨迹执行：paced=false 同步一次性注入；paced=true 用 16ms 定时器播放。
+    void runPointerPath(QQuickWindow* window, const QVector<PointerStep>& steps,
+                        const QString& device, bool paced);
+    void stopPointerPath();
+    void tickPointerPath();
+    QJsonObject pointerPathJson() const;
 
     QTcpServer server_;
     QHash<QTcpSocket*, QByteArray> buffers_;
@@ -129,6 +154,19 @@ private:
     QQuickWindow* mainWindow_ = nullptr;
     QElapsedTimer rateTimer_;
     int rateCount_ = 0;
+
+    // 最近一次指针位置（轨迹起点缺省值）
+    QPointF lastPointerPos_;
+    // paced 轨迹播放状态
+    QTimer pathTimer_;
+    QVector<PointerStep> pathSteps_;
+    int pathIndex_ = 0;
+    int pathDurationMs_ = 0;
+    QElapsedTimer pathClock_;
+    QQuickWindow* pathWindow_ = nullptr;
+    QString pathDevice_;
+    bool pathActive_ = false;
+    bool pathPressed_ = false;
 };
 
 } // namespace cpap

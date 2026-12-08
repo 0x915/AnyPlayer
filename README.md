@@ -130,10 +130,10 @@ ctest --test-dir build --output-on-failure
 | `GET /v1/catalog` | 动作、键、手势、设备名 |
 | `POST /v1/action` | 语义动作，如 `{"action":"Playback.Toggle"}` |
 | `POST /v1/key` | 键盘，如 `{"key":"Space","phase":"tap"}` |
-| `POST /v1/pointer` | 指针，如 `{"op":"tap","x":500,"y":300,"device":"touch"}` |
+| `POST /v1/pointer` | 指针；`hover` 悬停轨迹（鼠标/笔）、`drag` 按下拖动（鼠标/触摸），支持 `via` 与 `paced` |
 | `POST /v1/wheel` | 滚轮 |
 | `POST /v1/gamepad` | 手柄按键 |
-| `POST /v1/gesture` | `tap / doubletap / longpress / drag / swipe / wheel` |
+| `POST /v1/gesture` | `tap / doubletap / longpress / hover / drag / swipe / wheel` |
 | `POST /v1/batch` | 虚拟时钟回放（不 sleep，适合确定性测试） |
 | `POST /v1/text` | 向焦点控件提交文本，可带 `submit: true` |
 | `GET /v1/screenshot` | 主窗口 PNG（含 Qt 场景与虚拟光标） |

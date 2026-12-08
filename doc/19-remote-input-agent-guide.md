@@ -280,14 +280,64 @@ POST /v1/pointer
 {"op":"tap","x":500,"y":300,"device":"mouse"}
 ```
 
-- `op`：`move` / `down` / `up` / `tap` / `doubletap` / `longpress` / `drag` / `swipe`
+- `op`：`move` / `down` / `up` / `tap` / `doubletap` / `longpress` / `hover` / `drag` / `swipe`
 - `device`：`mouse` / `touch` / `pen`（默认 `mouse`）
 - `button`：`primary` / `secondary` / `tertiary` / `back` / `forward`
 - `window`：目标窗口，默认 `main`
 - `t`：虚拟时间戳
-- `drag/swipe` 可用 `to: {x,y}` 或 `x2/y2` 指定终点
 
 语义化手势优先用 `/v1/gesture`，只有需要精确按下/移动/抬起时才用 `/v1/pointer`。
+
+#### 轨迹（hover / drag）
+
+**鼠标有两种轨迹，触摸只有一种**——和真实设备语义一致：
+
+| 设备 | 悬停轨迹（不按下） | 按下拖动 |
+|---|---|---|
+| `mouse` / `pen` | ✅ `op:"hover"` | ✅ `op:"drag"` |
+| `touch` | ❌ 返回 `400 no_hover_for_touch` | ✅ `op:"drag"` |
+
+悬停轨迹（鼠标从 A 浮到 B，不按下，会触发 QML 的 hover 高亮）：
+
+```http
+POST /v1/pointer
+{"op":"hover","from":{"x":100,"y":100},"to":{"x":500,"y":300},"durationMs":400}
+```
+
+按下拖动（鼠标左键拖 / 触摸滑动）：
+
+```http
+POST /v1/pointer
+{"op":"drag","x":200,"y":200,"to":{"x":600,"y":400},"durationMs":400,"device":"touch"}
+```
+
+两个 op 都支持：
+
+| 字段 | 说明 |
+|---|---|
+| `from` / `x,y` | 起点；`hover` 省略 `from` 时用上一次指针位置 |
+| `to` / `x2,y2` | 终点；`hover` 省略时用 `x,y` |
+| `via` | 途经点数组 `[{x,y}, ...]`，用于折线/曲线轨迹 |
+| `durationMs` | 轨迹时长，默认 300；采样约 16ms 一步（上限 120 步） |
+| `paced` | `false`（默认）一次性同步注入，确定但不可见过程；`true` 用 16ms 定时器实时播放，HTTP 立即返回 |
+
+`paced:true` 时用 `/v1/state` 的 `pointerPath` 观察进度：
+
+```json
+{"running":true,"device":"mouse","durationMs":600,"index":12,"count":38,"pressed":false,"progress":0.31}
+```
+
+`/v1/state` 的 `lastPointer` 是轨迹结束后的指针位置。新的指针/手势请求会立即取消仍在播放的 paced 轨迹。
+
+曲线示例（先上后右下）：
+
+```http
+POST /v1/pointer
+{"op":"hover","from":{"x":100,"y":500},"via":[{"x":300,"y":200}],"to":{"x":700,"y":450},
+ "durationMs":700,"paced":true}
+```
+
+> `move` 是单点移动；要「浮过去」请用 `hover`。`drag` 才是按下拖动。
 
 ### 5.4 手势：`POST /v1/gesture`
 
@@ -303,10 +353,13 @@ POST /v1/gesture
 | `tap` | 单击，立即派发，不等双击窗口 |
 | `doubletap` | 双击 |
 | `longpress` | 长按（默认触摸设备，触发 `LongPress/Secondary`） |
-| `drag` | 从 `from` 拖到 `to` |
+| `hover` / `glide` | 悬停轨迹（不按下）；仅 `mouse`/`pen`，`touch` 返回 `400` |
+| `drag` | 按下并沿轨迹拖到 `to`，支持 `via` / `paced` |
 | `swipe` | 同 `drag`，语义化命名 |
 | `wheel` | 滚轮，`dx/dy` 为 notch |
 | `pinch` | 暂未实现，返回 `501` |
+
+`hover` / `drag` / `swipe` 同样支持 `from`、`to`、`via`、`durationMs`、`paced`，语义与 `/v1/pointer` 一致。触摸设备只能 `drag`。
 
 `target` 可以是：
 
@@ -559,6 +612,7 @@ curl -s -X POST \
 
 | 限制 | 说明 |
 |---|---|
+| 触摸悬停 | 触摸没有 hover，`op:"hover"` 返回 `400 no_hover_for_touch`；用 `drag` |
 | 多指 pinch | 未实现，`/v1/gesture` 返回 `501` |
 | 手柄摇杆轴 | 未实现，`/v1/gamepad` 返回 `501` |
 | 文本 IME | `POST /v1/text` 为 best-effort；复杂候选词/组合输入不保证 |

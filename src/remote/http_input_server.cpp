@@ -24,6 +24,8 @@
 #include <QTcpSocket>
 #include <QWheelEvent>
 
+#include <QLineF>
+
 #include <algorithm>
 
 namespace cpap {
@@ -319,6 +321,11 @@ HttpInputServer::HttpInputServer(InputRouter* router, AppController* controller,
         }
     });
     timeoutTimer_.start();
+
+    pathTimer_.setInterval(16);
+    pathTimer_.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&pathTimer_, &QTimer::timeout,
+                     this, &HttpInputServer::tickPointerPath);
 }
 
 HttpInputServer::~HttpInputServer() {
@@ -346,6 +353,7 @@ bool HttpInputServer::start(quint16 port, const QString& token,
 }
 
 void HttpInputServer::stop() {
+    stopPointerPath();
     timeoutTimer_.stop();
     const auto sockets = buffers_.keys();
     for (QTcpSocket* socket : sockets) {
@@ -726,6 +734,12 @@ QJsonObject HttpInputServer::handleState() const {
     root.insert(QStringLiteral("windows"), windowsJson());
     root.insert(QStringLiteral("scopes"), scopesJson());
     root.insert(QStringLiteral("control"), controlJson());
+    root.insert(QStringLiteral("pointerPath"), pointerPathJson());
+
+    QJsonObject lastPointer;
+    lastPointer.insert(QStringLiteral("x"), lastPointerPos_.x());
+    lastPointer.insert(QStringLiteral("y"), lastPointerPos_.y());
+    root.insert(QStringLiteral("lastPointer"), lastPointer);
 
     if (auto* cursor = cursorFor(mainWindow_)) {
         QJsonObject state;
@@ -927,8 +941,10 @@ QJsonObject HttpInputServer::handleKey(const QJsonObject& body, int* status) con
     return reply;
 }
 
-QJsonObject HttpInputServer::handlePointer(const QJsonObject& body, int* status) const {
+QJsonObject HttpInputServer::handlePointer(const QJsonObject& body, int* status) {
     autoLockForInput(body);
+    // 新的指针请求取消尚未播放完的 paced 轨迹，避免两股指针同时移动。
+    stopPointerPath();
     if (router_)
         router_->clearLastAction();
     QQuickWindow* window = mainWindow_;
@@ -984,36 +1000,83 @@ QJsonObject HttpInputServer::handlePointer(const QJsonObject& body, int* status)
         return reply;
     }
 
+    auto parsePoint = [](const QJsonValue& value) {
+        const QJsonObject object = value.toObject();
+        return QPointF(object.value(QStringLiteral("x")).toDouble(),
+                       object.value(QStringLiteral("y")).toDouble());
+    };
+    const bool paced = body.value(QStringLiteral("paced")).toBool(false);
+    const int duration = std::max(1, body.value(QStringLiteral("durationMs")).toInt(300));
+
     if (op == QLatin1String("down") || op == QLatin1String("press")) {
+        lastPointerPos_ = pos;
         updateCursor(window, pos, deviceString(dc), InputPhase::Press, now);
         sendMouse(window, QEvent::MouseButtonPress, pos, toQtButton(button),
                   toQtButton(button), qtMods, deviceString(dc), now);
     } else if (op == QLatin1String("up") || op == QLatin1String("release")) {
+        lastPointerPos_ = pos;
         updateCursor(window, pos, deviceString(dc), InputPhase::Release, now + 30);
         sendMouse(window, QEvent::MouseButtonRelease, pos, toQtButton(button),
                   Qt::NoButton, qtMods, deviceString(dc), now + 30);
     } else if (op == QLatin1String("move")) {
+        lastPointerPos_ = pos;
         updateCursor(window, pos, deviceString(dc), InputPhase::Move, now);
         sendMouse(window, QEvent::MouseMove, pos, Qt::NoButton,
                   Qt::NoButton, qtMods, deviceString(dc), now);
     } else if (op == QLatin1String("tap")) {
+        lastPointerPos_ = pos;
         expandTap(window, pos, deviceString(dc), now);
     } else if (op == QLatin1String("doubletap")) {
+        lastPointerPos_ = pos;
         expandDoubleTap(window, pos, deviceString(dc), now);
     } else if (op == QLatin1String("longpress")) {
+        lastPointerPos_ = pos;
         expandLongPress(window, pos, deviceString(dc), now);
+    } else if (op == QLatin1String("hover") || op == QLatin1String("float")
+               || op == QLatin1String("glide") || op == QLatin1String("path")) {
+        // 悬停轨迹：不按下，只移动。触摸没有 hover，按真实设备语义拒绝。
+        if (dc == DeviceClass::Touch) {
+            *status = 400;
+            QJsonObject reply;
+            reply.insert(QStringLiteral("ok"), false);
+            reply.insert(QStringLiteral("error"),
+                         errorObject(QStringLiteral("no_hover_for_touch"),
+                                     QStringLiteral("触摸没有悬停轨迹，请用 drag/swipe")));
+            return reply;
+        }
+        QPointF from = body.contains(QStringLiteral("from"))
+            ? parsePoint(body.value(QStringLiteral("from")))
+            : (lastPointerPos_.isNull() ? pos : lastPointerPos_);
+        QPointF to = body.contains(QStringLiteral("to"))
+            ? parsePoint(body.value(QStringLiteral("to"))) : pos;
+        QVector<QPointF> via;
+        for (const QJsonValue& entry : body.value(QStringLiteral("via")).toArray())
+            via.append(parsePoint(entry));
+
+        const auto steps = buildPath(from, via, to, duration, false, false, now);
+        runPointerPath(window, steps, deviceString(dc), paced);
     } else if (op == QLatin1String("drag") || op == QLatin1String("swipe")) {
         QPointF to = pos;
         if (body.contains(QStringLiteral("to"))) {
-            const QJsonObject target = body.value(QStringLiteral("to")).toObject();
-            to = QPointF(target.value(QStringLiteral("x")).toDouble(),
-                         target.value(QStringLiteral("y")).toDouble());
+            to = parsePoint(body.value(QStringLiteral("to")));
         } else if (body.contains(QStringLiteral("x2")) && body.contains(QStringLiteral("y2"))) {
             to = QPointF(body.value(QStringLiteral("x2")).toDouble(),
                          body.value(QStringLiteral("y2")).toDouble());
         }
-        const int duration = body.value(QStringLiteral("durationMs")).toInt(300);
-        expandDrag(window, pos, to, duration, deviceString(dc), now);
+        // 按下拖动：鼠标与触摸都支持；触摸没有 hover，只能走这条。
+        QVector<QPointF> via;
+        for (const QJsonValue& entry : body.value(QStringLiteral("via")).toArray())
+            via.append(parsePoint(entry));
+        if (paced) {
+            QVector<PointerStep> steps = buildPath(pos, via, to, duration, true, true, now);
+            for (PointerStep& step : steps) {
+                step.pos += QPointF(window->position());
+                step.global = true;
+            }
+            runPointerPath(window, steps, deviceString(dc), true);
+        } else {
+            expandDrag(window, pos, via, to, duration, deviceString(dc), now);
+        }
     } else {
         *status = 400;
         QJsonObject reply;
@@ -1105,8 +1168,9 @@ QJsonObject HttpInputServer::handleGamepad(const QJsonObject& body, int* status)
     return reply;
 }
 
-QJsonObject HttpInputServer::handleGesture(const QJsonObject& body, int* status) const {
+QJsonObject HttpInputServer::handleGesture(const QJsonObject& body, int* status) {
     autoLockForInput(body);
+    stopPointerPath();
     if (router_)
         router_->clearLastAction();
     const QString type = body.value(QStringLiteral("type")).toString().toLower();
@@ -1170,15 +1234,62 @@ QJsonObject HttpInputServer::handleGesture(const QJsonObject& body, int* status)
             expandDoubleTap(targetWindow, where, device, now);
         else
             expandLongPress(targetWindow, where, device, now);
+    } else if (type == QLatin1String("hover") || type == QLatin1String("glide")) {
+        if (parseDevice(device) == DeviceClass::Touch) {
+            *status = 400;
+            QJsonObject reply;
+            reply.insert(QStringLiteral("ok"), false);
+            reply.insert(QStringLiteral("error"),
+                         errorObject(QStringLiteral("no_hover_for_touch"),
+                                     QStringLiteral("触摸没有悬停轨迹，请用 drag/swipe")));
+            return reply;
+        }
+        auto parsePoint = [](const QJsonValue& value) {
+            const QJsonObject object = value.toObject();
+            return QPointF(object.value(QStringLiteral("x")).toDouble(),
+                           object.value(QStringLiteral("y")).toDouble());
+        };
+        const QPointF to = body.contains(QStringLiteral("to"))
+            ? parsePoint(body.value(QStringLiteral("to")))
+            : QPointF(body.value(QStringLiteral("x")).toDouble(window ? window->width() / 2.0 : 0),
+                      body.value(QStringLiteral("y")).toDouble(window ? window->height() / 2.0 : 0));
+        const QPointF from = body.contains(QStringLiteral("from"))
+            ? parsePoint(body.value(QStringLiteral("from")))
+            : (lastPointerPos_.isNull() ? to : lastPointerPos_);
+        QVector<QPointF> via;
+        for (const QJsonValue& entry : body.value(QStringLiteral("via")).toArray())
+            via.append(parsePoint(entry));
+        const int duration = std::max(1, body.value(QStringLiteral("durationMs")).toInt(300));
+        const bool paced = body.value(QStringLiteral("paced")).toBool(false);
+        runPointerPath(window, buildPath(from, via, to, duration, false, false, now),
+                       device, paced);
     } else if (type == QLatin1String("drag") || type == QLatin1String("swipe")) {
-        const QJsonObject from = body.value(QStringLiteral("from")).toObject();
-        const QJsonObject to = body.value(QStringLiteral("to")).toObject();
-        const QPointF fromPoint(from.value(QStringLiteral("x")).toDouble(),
-                                from.value(QStringLiteral("y")).toDouble());
-        const QPointF toPoint(to.value(QStringLiteral("x")).toDouble(window ? window->width() / 2.0 : 0),
-                              to.value(QStringLiteral("y")).toDouble(window ? window->height() / 2.0 : 0));
-        const int duration = body.value(QStringLiteral("durationMs")).toInt(300);
-        expandDrag(window, fromPoint, toPoint, duration, device, now);
+        auto parsePoint = [](const QJsonValue& value) {
+            const QJsonObject object = value.toObject();
+            return QPointF(object.value(QStringLiteral("x")).toDouble(),
+                           object.value(QStringLiteral("y")).toDouble());
+        };
+        const QPointF fromPoint = parsePoint(body.value(QStringLiteral("from")));
+        const QPointF toPoint = body.contains(QStringLiteral("to"))
+            ? parsePoint(body.value(QStringLiteral("to")))
+            : QPointF(window ? window->width() / 2.0 : 0,
+                      window ? window->height() / 2.0 : 0);
+        QVector<QPointF> via;
+        for (const QJsonValue& entry : body.value(QStringLiteral("via")).toArray())
+            via.append(parsePoint(entry));
+        const int duration = std::max(1, body.value(QStringLiteral("durationMs")).toInt(300));
+        const bool paced = body.value(QStringLiteral("paced")).toBool(false);
+        if (paced && window) {
+            QVector<PointerStep> steps =
+                buildPath(fromPoint, via, toPoint, duration, true, true, now);
+            for (PointerStep& step : steps) {
+                step.pos += QPointF(window->position());
+                step.global = true;
+            }
+            runPointerPath(window, steps, device, true);
+        } else {
+            expandDrag(window, fromPoint, via, toPoint, duration, device, now);
+        }
     } else if (type == QLatin1String("wheel")) {
         const int dx = body.value(QStringLiteral("dx")).toInt(0);
         const int dy = body.value(QStringLiteral("dy")).toInt(0);
@@ -1210,8 +1321,9 @@ QJsonObject HttpInputServer::handleGesture(const QJsonObject& body, int* status)
     return reply;
 }
 
-QJsonObject HttpInputServer::handleBatch(const QJsonObject& body, int* status) const {
+QJsonObject HttpInputServer::handleBatch(const QJsonObject& body, int* status) {
     autoLockForInput(body);
+    stopPointerPath();
     const QString mode = body.value(QStringLiteral("mode"))
                              .toString(QStringLiteral("replay")).toLower();
     if (mode == QLatin1String("realtime")) {
@@ -1291,6 +1403,7 @@ QJsonObject HttpInputServer::handleBatch(const QJsonObject& body, int* status) c
             const DeviceClass dc = parseDevice(dev);
             const QPointF pos(step.value(QStringLiteral("x")).toDouble(),
                               step.value(QStringLiteral("y")).toDouble());
+            lastPointerPos_ = pos;
             if (phase == QLatin1String("release")) {
                 updateCursor(window, pos, deviceString(dc), InputPhase::Release,
                              virtualTime);
@@ -1755,39 +1868,199 @@ void HttpInputServer::expandLongPress(QQuickWindow* window, const QPointF& pos,
 }
 
 void HttpInputServer::expandDrag(QQuickWindow* window, const QPointF& from,
-                                 const QPointF& to, int durationMs,
-                                 const QString& device, uint64_t timeMs) const {
+                                 const QVector<QPointF>& via, const QPointF& to,
+                                 int durationMs, const QString& device,
+                                 uint64_t timeMs) {
     if (!window)
         return;
-    const int steps = std::clamp(durationMs / 16, 2, 60);
     // 指针在**屏幕**上是沿直线匀速移动的；窗口可能在中途被拖动/缩放，
     // 所以每步都要把「屏幕坐标」重新折算成「当前窗口内的场景坐标」。
     // 不这样做的话，窗口一移动，注入的固定场景坐标就会越算越偏
     // （表现为拖动被放大数倍，和真实鼠标完全不同）。
-    const QPointF startGlobal = QPointF(window->position()) + from;
-    const QPointF endGlobal = QPointF(window->position()) + to;
-    const auto scenePos = [window](const QPointF& global) {
-        return global - QPointF(window->position());
-    };
+    QVector<PointerStep> steps = buildPath(from, via, to, durationMs, true, true, timeMs);
+    if (steps.isEmpty())
+        return;
 
-    updateCursor(window, from, device, InputPhase::Press, timeMs);
-    sendMouse(window, QEvent::MouseButtonPress, from, Qt::LeftButton,
-              Qt::LeftButton, Qt::NoModifier, device, timeMs);
+    const QPointF origin = QPointF(window->position());
+    for (PointerStep& step : steps) {
+        step.pos += origin;
+        step.global = true;
+    }
+    runPointerPath(window, steps, device, false);
+}
 
-    for (int i = 1; i <= steps; ++i) {
-        const qreal ratio = static_cast<qreal>(i) / steps;
-        const QPointF pos = scenePos(startGlobal + (endGlobal - startGlobal) * ratio);
-        const uint64_t t = timeMs
-            + static_cast<uint64_t>(durationMs * ratio);
-        updateCursor(window, pos, device, InputPhase::Move, t);
-        sendMouse(window, QEvent::MouseMove, pos, Qt::NoButton,
-                  Qt::LeftButton, Qt::NoModifier, device, t);
+QVector<HttpInputServer::PointerStep> HttpInputServer::buildPath(
+    const QPointF& from, const QVector<QPointF>& via, const QPointF& to,
+    int durationMs, bool press, bool release, uint64_t startMs) {
+    QVector<QPointF> points;
+    points.append(from);
+    for (const QPointF& p : via)
+        points.append(p);
+    points.append(to);
+
+    QVector<qreal> cumulative;
+    cumulative.append(0.0);
+    qreal total = 0.0;
+    for (int i = 1; i < points.size(); ++i) {
+        total += QLineF(points.at(i - 1), points.at(i)).length();
+        cumulative.append(total);
     }
 
-    const QPointF releasePos = scenePos(endGlobal);
-    updateCursor(window, releasePos, device, InputPhase::Release, timeMs + durationMs);
-    sendMouse(window, QEvent::MouseButtonRelease, releasePos, Qt::LeftButton,
-              Qt::NoButton, Qt::NoModifier, device, timeMs + durationMs);
+    const auto pointAt = [&](qreal distance) {
+        if (total <= 0.0)
+            return points.last();
+        distance = std::clamp(distance, 0.0, total);
+        for (int i = 1; i < points.size(); ++i) {
+            if (distance <= cumulative.at(i)) {
+                const qreal segment = cumulative.at(i) - cumulative.at(i - 1);
+                if (segment <= 0.0)
+                    return points.at(i);
+                const qreal t = (distance - cumulative.at(i - 1)) / segment;
+                return points.at(i - 1) + (points.at(i) - points.at(i - 1)) * t;
+            }
+        }
+        return points.last();
+    };
+
+    durationMs = std::max(1, durationMs);
+    const int count = std::clamp(durationMs / 16, 2, 120);
+    QVector<PointerStep> steps;
+    steps.reserve(count + 2);
+
+    if (press) {
+        PointerStep step;
+        step.atMs = startMs;
+        step.pos = from;
+        step.press = true;
+        steps.append(step);
+    }
+    for (int i = 1; i <= count; ++i) {
+        PointerStep step;
+        step.atMs = startMs
+            + static_cast<uint64_t>(durationMs * (static_cast<double>(i) / count));
+        step.pos = pointAt(total * i / count);
+        steps.append(step);
+    }
+    if (release) {
+        PointerStep step;
+        step.atMs = startMs + static_cast<uint64_t>(durationMs);
+        step.pos = to;
+        step.release = true;
+        steps.append(step);
+    }
+    return steps;
+}
+
+void HttpInputServer::runPointerPath(QQuickWindow* window,
+                                     const QVector<PointerStep>& steps,
+                                     const QString& device, bool paced) {
+    stopPointerPath();
+    if (!window || steps.isEmpty())
+        return;
+
+    if (!paced) {
+        bool pressed = false;
+        for (const PointerStep& step : steps) {
+            const QPointF pos = step.global
+                ? step.pos - QPointF(window->position()) : step.pos;
+            if (step.press) {
+                pressed = true;
+                updateCursor(window, pos, device, InputPhase::Press, step.atMs);
+                sendMouse(window, QEvent::MouseButtonPress, pos, Qt::LeftButton,
+                          Qt::LeftButton, Qt::NoModifier, device, step.atMs);
+            } else if (step.release) {
+                pressed = false;
+                updateCursor(window, pos, device, InputPhase::Release, step.atMs);
+                sendMouse(window, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
+                          Qt::NoButton, Qt::NoModifier, device, step.atMs);
+            } else {
+                updateCursor(window, pos, device, InputPhase::Move, step.atMs);
+                sendMouse(window, QEvent::MouseMove, pos, Qt::NoButton,
+                          pressed ? Qt::LeftButton : Qt::NoButton,
+                          Qt::NoModifier, device, step.atMs);
+            }
+        }
+        lastPointerPos_ = steps.last().global
+            ? steps.last().pos - QPointF(window->position()) : steps.last().pos;
+        return;
+    }
+
+    pathSteps_ = steps;
+    pathIndex_ = 0;
+    pathPressed_ = false;
+    pathWindow_ = window;
+    pathDevice_ = device;
+    pathDurationMs_ = static_cast<int>(steps.last().atMs - steps.first().atMs);
+    pathActive_ = true;
+    pathClock_.start();
+    pathTimer_.start(16);
+}
+
+void HttpInputServer::stopPointerPath() {
+    pathTimer_.stop();
+    pathActive_ = false;
+    pathWindow_ = nullptr;
+    pathDevice_.clear();
+    pathDurationMs_ = 0;
+    pathIndex_ = 0;
+    pathPressed_ = false;
+    pathSteps_.clear();
+}
+
+void HttpInputServer::tickPointerPath() {
+    if (!pathActive_ || !pathWindow_) {
+        stopPointerPath();
+        return;
+    }
+
+    const qint64 elapsed = pathClock_.elapsed();
+    const uint64_t start = pathSteps_.isEmpty() ? 0 : pathSteps_.first().atMs;
+
+    while (pathIndex_ < pathSteps_.size()) {
+        const PointerStep& step = pathSteps_.at(pathIndex_);
+        const qint64 at = static_cast<qint64>(step.atMs) - static_cast<qint64>(start);
+        if (at > elapsed)
+            break;
+
+        const QPointF pos = step.global
+            ? step.pos - QPointF(pathWindow_->position()) : step.pos;
+        if (step.press) {
+            pathPressed_ = true;
+            updateCursor(pathWindow_, pos, pathDevice_, InputPhase::Press, step.atMs);
+            sendMouse(pathWindow_, QEvent::MouseButtonPress, pos, Qt::LeftButton,
+                      Qt::LeftButton, Qt::NoModifier, pathDevice_, step.atMs);
+        } else if (step.release) {
+            pathPressed_ = false;
+            updateCursor(pathWindow_, pos, pathDevice_, InputPhase::Release, step.atMs);
+            sendMouse(pathWindow_, QEvent::MouseButtonRelease, pos, Qt::LeftButton,
+                      Qt::NoButton, Qt::NoModifier, pathDevice_, step.atMs);
+        } else {
+            updateCursor(pathWindow_, pos, pathDevice_, InputPhase::Move, step.atMs);
+            sendMouse(pathWindow_, QEvent::MouseMove, pos, Qt::NoButton,
+                      pathPressed_ ? Qt::LeftButton : Qt::NoButton,
+                      Qt::NoModifier, pathDevice_, step.atMs);
+        }
+        lastPointerPos_ = pos;
+        ++pathIndex_;
+    }
+
+    if (pathIndex_ >= pathSteps_.size())
+        stopPointerPath();
+}
+
+QJsonObject HttpInputServer::pointerPathJson() const {
+    QJsonObject object;
+    object.insert(QStringLiteral("running"), pathActive_);
+    object.insert(QStringLiteral("device"), pathDevice_);
+    object.insert(QStringLiteral("durationMs"), pathDurationMs_);
+    object.insert(QStringLiteral("index"), pathIndex_);
+    object.insert(QStringLiteral("count"), pathSteps_.size());
+    object.insert(QStringLiteral("pressed"), pathPressed_);
+    const qreal progress = pathDurationMs_ > 0
+        ? std::clamp(static_cast<qreal>(pathClock_.elapsed()) / pathDurationMs_, 0.0, 1.0)
+        : (pathActive_ ? 0.0 : 1.0);
+    object.insert(QStringLiteral("progress"), progress);
+    return object;
 }
 
 } // namespace cpap
