@@ -11,7 +11,18 @@
     * 每帧按窗口实际位置把全局坐标折算成窗口内坐标（与 QML 运行时一致）；
     * 把算出的矩形应用到窗口，下一帧继续。
 
-    于是 old_* 会失败（这就是当前 bug 的数值复现），new_* 必须通过全部不变量。
+位移原点的三种取法（见 _simulate_offset / _simulate_events）：
+    anchored      原点 = 自己写下的「固定边」（拖左边时用右边缘 = 宽）。不读窗口位置，
+                  但**要求锚点里的宽高就是已经落地的那一份**。
+    global        原点 = 窗口位置 + 窗口内坐标（两者必须来自同一时刻）。
+    global_*      平台读不到窗口位置 / 读回落后一帧时的失效形态。
+
+    关键：一帧里可能来多个指针事件，而几何是「一帧提交一次」（requestWindowGeometry +
+    afterAnimating）。同一帧的第二个事件到来时，窗口原点还是**落地值**，而 anchored 读的
+    是**已经请求、还没落地**的宽度 —— 两者差一个「这一帧已经走了多远」。于是拖左/上边时
+    边缘每帧多走一帧的位移（拖得越快抖得越夸张），拖右/下边时锚点恒为 0 所以从来没抖过。
+    这就是旧实现的真实故障；_simulate_events 复现它，并验证「窗口位置 + 窗口内坐标」
+    在同样条件下逐帧精确。
 
 不变量（对每次单方向/单角落的拖动都成立）：
     1. 被拖动的那条边最终与指针重合（误差 = 0）；
@@ -245,6 +256,59 @@ def check(name: str, cond: bool, detail: str = "") -> None:
     print(f"  {name} OK {detail}".rstrip())
 
 
+def _simulate_events(mode: str, edges: int, start: Rect,
+                     p0: tuple[float, float], p1: tuple[float, float],
+                     steps: int = 30, events_per_frame: int = 3,
+                     min_w: float = 640, min_h: float = 400,
+                     aspect: float = 0.0, extra_w: float = 0.0, extra_h: float = 0.0):
+    """一帧多个事件 + 几何「一帧提交一次」的仿真（真实运行时就是这样）。
+
+    win     = 已经落地（窗口真正生效）的矩形；
+    pending = 最近一次请求的矩形。
+
+    提交策略与 Main.qml / AppController 一致（requestWindowGeometry）：
+    每帧第一个请求挂起到 afterAnimating（帧末）才落地，同一帧里后续请求**立即**落地。
+
+    "anchored_pending" 复刻旧实现：锚点（固定边）取 pending 的宽高，
+                       而窗口内坐标是相对 win 折算的 —— 同一帧内两套基准。
+    "global_applied"   复刻现实现：位移 = (win 原点 + 窗口内坐标) − 按下时的屏幕坐标。
+    """
+    win = start.copy()
+    pending = start.copy()
+    armed = False
+    press_offset = ((p0[0] - start.x) - ((start.w) if edges & LEFT else 0.0),
+                    (p0[1] - start.y) - ((start.h) if edges & TOP else 0.0))
+    press_global = p0
+    frames = [win.copy()]
+
+    for i in range(1, steps + 1):
+        t = i / steps
+        gx = p0[0] + (p1[0] - p0[0]) * t
+        gy = p0[1] + (p1[1] - p0[1]) * t
+        scene = (gx - win.x, gy - win.y)          # 引擎用**已落地**的窗口位置折算
+
+        if mode == "anchored_pending":
+            anchor_x = pending.w if edges & LEFT else 0.0
+            anchor_y = pending.h if edges & TOP else 0.0
+            dx = scene[0] - anchor_x - press_offset[0]
+            dy = scene[1] - anchor_y - press_offset[1]
+        else:                                      # global_applied
+            dx = (win.x + scene[0]) - press_global[0]
+            dy = (win.y + scene[1]) - press_global[1]
+
+        pending = new_resize(start, edges, dx, dy, min_w, min_h, aspect, extra_w, extra_h)
+        if armed:                                  # 同帧的后续请求：立即落地
+            win = pending.copy()
+            armed = False                          # flushWindowGeometry 会清掉 armed
+        else:
+            armed = True                           # 挂起到 afterAnimating
+        if i % events_per_frame == 0:              # 帧末 afterAnimating：落地挂起的请求
+            win = pending.copy()
+            armed = False
+            frames.append(win.copy())
+    return win, frames
+
+
 def main() -> int:
     start = Rect(200, 120, 1280, 720)
     min_w, min_h = 640, 400
@@ -334,7 +398,8 @@ def main() -> int:
                         aspect=aspect, extra_w=extra_w, extra_h=extra_h)
     check("宽度不小于最小宽度", final.w >= 640 - 1, f"w={final.w:.0f}")
 
-    print("\n== 7. 位移原点：固定边（当前实现）vs 窗口位置")
+    print("\n== 7. 一帧只有一个事件时：两种原点结果一致")
+    print("   （旧模型只覆盖了这种情况，所以没暴露「同一帧内待落地宽度」的问题）")
     cases7 = [
         ("左边缘", LEFT, (start.x, start.y + 300), (start.x + 120, start.y + 300)),
         ("右边缘", RIGHT, (start.right, start.y + 300), (start.right - 120, start.y + 300)),
@@ -364,6 +429,97 @@ def main() -> int:
         print(f"  {label}：全局原点停在 {bad.x:.0f}（应在 {p1[0]:.0f}）"
               f"，固定边原点 {good.x:.0f}")
         check(f"{label} 时全局原点明显失效", abs(bad.x - p1[0]) > 20)
+
+    # 现实现的前提是「窗口位置与窗口内坐标同一时刻」，运行时两者都来自已落地的窗口，
+    # 所以只要平台能报位置（Windows / X11 / Android）就是精确的；Wayland 的 toplevel
+    # 位置恒为 0，那类平台本来也不允许客户端定位窗口，左/上边缩放只能靠合成器。
+    print("\n== 9. 一帧多个事件 + 几何「一帧提交一次」（旧实现的真实故障）")
+    # 现场抓到的节奏：一帧两个指针事件，交替「挂起到帧末」和「立即落地」。
+    steps = 18                     # 200px 的拖动，每事件 11.1px
+    epf = 2
+    p0 = (start.x, start.y + 300)
+    p1 = (start.x + 200, start.y + 300)
+    per_event = (p1[0] - p0[0]) / steps
+    stale, stale_frames = _simulate_events("anchored_pending", LEFT, start, p0, p1,
+                                           steps=steps, events_per_frame=epf)
+    fixed, fixed_frames = _simulate_events("global_applied", LEFT, start, p0, p1,
+                                           steps=steps, events_per_frame=epf)
+    print(f"  指针 {per_event:.1f}px/事件、{epf} 事件/帧")
+    print(f"  待落地宽度当锚点：最终 x={stale.x:.1f}（应在 {p1[0]:.0f}，多走 "
+          f"{stale.x - p1[0]:.1f}px = 一个事件的位移）")
+    print(f"  窗口坐标当原点  ：最终 x={fixed.x:.1f}（应在 {p1[0]:.0f}）")
+    stale_x = [f.x for f in stale_frames]
+    fixed_x = [f.x for f in fixed_frames]
+    stale_step = [round(b - a, 1) for a, b in zip(stale_x, stale_x[1:])]
+    check("锚点取待落地宽度时每帧多走一个事件的位移（拖得越快越夸张）",
+          abs((stale.x - p1[0]) - per_event) < 0.51)
+    check("该误差让帧间步长忽大忽小（3 倍差）＝ 高频抖动",
+          max(stale_step) > 2.5 * min(stale_step), str(stale_step))
+    check("现实现逐帧精确跟随指针", abs(fixed.x - p1[0]) < 0.51, f"x={fixed.x:.1f}")
+    check("现实现逐帧单调、步长均匀（无抖动）",
+          all(b >= a for a, b in zip(fixed_x, fixed_x[1:])))
+    # 拖右边/下边时锚点是 0，所以旧实现从来不抖 —— 与现场表现一致
+    stale_r, _ = _simulate_events("anchored_pending", RIGHT, start,
+                                  (start.right, start.y + 300),
+                                  (start.right + 120, start.y + 300),
+                                  steps=30, events_per_frame=3)
+    check("同样条件下拖右边，旧实现精确（锚点恒为 0，所以只有左/上边抖）",
+          abs(stale_r.right - (start.right + 120)) < 0.51, f"right={stale_r.right:.0f}")
+
+    print("\n== 10. 分数缩放：固定边必须钉在整数物理像素上（150%）")
+    # Qt 按 qRound(逻辑 × 生效缩放) 分别换算位置与尺寸，所以物理边 = round(x·s) + round(w·s)。
+    # 只把逻辑边取整再交给平台换算，固定边会在这两个物理像素之间来回跳。
+    s = 1.5
+
+    def hitting(n: int):
+        k = round(n / s)          # Python 的 round 是银行家舍入，这里手工改成四舍五入
+        for cand in (k, k + 1, k - 1):
+            if int(cand * s + 0.5) == n:
+                return cand
+        return None
+
+    def old_native_right(left_px: float) -> int:
+        l = round(left_px + 0.5)
+        w = round((start.right * s - l * s) / s + 0.5)   # 旧补偿
+        return int(l * s + 0.5) + int(w * s + 0.5)
+
+    def snapped_rect(left_px: float):
+        pinned = int(start.x * s + 0.5) + int(start.w * s + 0.5)
+        target = int(left_px * s + 0.5)
+        for d in range(0, 4):
+            for mn in ((target,) if d == 0 else (target - d, target + d)):
+                size_n = pinned - mn
+                if size_n < 1:
+                    continue
+                mk, sk = hitting(mn), hitting(size_n)
+                if mk is not None and sk is not None:
+                    return mk, sk, mk + sk
+        return None, None, None
+
+    olds, news = set(), set()
+    prev_l = None
+    monotone = True
+    worst_err = 0.0
+    steps_hist: dict[int, int] = {}
+    for px in [x * 0.5 for x in range(0, 401)]:        # 很慢的拖动：每帧 0.5 逻辑像素
+        olds.add(old_native_right(px))
+        l, w, r = snapped_rect(px)
+        if l is None:
+            raise AssertionError(f"吸附失败 px={px}")
+        news.add(int(l * s + 0.5) + int(w * s + 0.5))
+        worst_err = max(worst_err, abs(l - px))
+        if prev_l is not None:
+            if l < prev_l:
+                monotone = False
+            steps_hist[l - prev_l] = steps_hist.get(l - prev_l, 0) + 1
+        prev_l = l
+    print(f"  固定边物理坐标：旧={sorted(olds)}  新={sorted(news)}")
+    print(f"  被拖边步长分布（每帧 0.5 逻辑像素的慢速拖动）：{steps_hist}")
+    print(f"  被拖边与指针的最大偏差：{worst_err:.2f} 逻辑像素")
+    check("旧实现固定边在相邻物理像素间来回跳", len(olds) > 1)
+    check("吸附后固定边物理坐标恒定", len(news) == 1, str(sorted(news)))
+    check("被拖边只前进不回退", monotone)
+    check("被拖边与指针的偏差不超过 1 逻辑像素", worst_err <= 1.01, f"{worst_err:.2f}")
 
     print("\n全部通过。")
     return 0

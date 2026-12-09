@@ -17,10 +17,9 @@ UiProperties::UiProperties(SettingsStore* store, QObject* parent)
       factor_(std::make_shared<ScaleFactor>(1.0)) {
     connect(factor_.get(), &ScaleFactor::changed, this, &UiProperties::scaleChanged);
 
+    // 侧板栏只有一条（左右由 ui/dockSide 决定），所以只有一份宽度
     sidePanelWidth_ = std::make_unique<UiValue<int>>(storage_, QStringLiteral("ui/sidePanelWidth"),
                                                      320, factor_);
-    leftPanelWidth_ = std::make_unique<UiValue<int>>(storage_, QStringLiteral("ui/leftPanelWidth"),
-                                                     240, factor_);
     windowPosition_ = std::make_unique<UiValue<QPoint>>(storage_, QStringLiteral("ui/windowPos"),
                                                         QPoint(0, 0), factor_);
     windowSize_ = std::make_unique<UiValue<QSize>>(storage_, QStringLiteral("ui/windowSize"),

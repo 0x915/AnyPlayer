@@ -1,0 +1,30 @@
+#ifndef CPAP_TASN1_CONFIG_H
+#define CPAP_TASN1_CONFIG_H
+#define _GL_CONFIG_H_INCLUDED 1
+#define _GL_INLINE_HEADER_BEGIN
+#define _GL_INLINE_HEADER_END
+#define _GL_INLINE static inline
+#define _GL_EXTERN_INLINE static inline
+#define _GL_ATTRIBUTE_PURE
+#define _GL_ATTRIBUTE_CONST
+#define _GL_ATTRIBUTE_MALLOC
+#define _GL_ATTRIBUTE_ALLOC_SIZE(args)
+#define _GL_ATTRIBUTE_NONNULL(args)
+#define _GL_ATTRIBUTE_FORMAT(args)
+#define _GL_ATTRIBUTE_DEPRECATED
+#define _GL_UNUSED
+#define PACKAGE "libtasn1"
+#define ASN1_VERSION "4.19.0"
+#define HAVE_STDINT_H 1
+#define HAVE_INTTYPES_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRING_H 1
+#define HAVE_STRINGS_H 1
+#define HAVE_SYS_TYPES_H 1
+#define HAVE_LIMITS_H 1
+#define SIZEOF_UNSIGNED_INT 4
+#define SIZEOF_UNSIGNED_LONG_INT 4
+#define SIZEOF_UNSIGNED_LONG_LONG_INT 8
+#define WORD_BIT 32
+#define LONG_BIT 32
+#endif

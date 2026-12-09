@@ -2,7 +2,7 @@
 
 // 工具栏按钮目录（MPC-HC 风格的可调工具栏）
 var items = [
-    { id: "panelLeft",  label: "左侧板栏",            icon: "qrc:/icons/panel-left.svg", kind: "icon", action: "panelLeft",    core: true },
+    { id: "panelLeft",  label: "侧板栏（左端）",      icon: "qrc:/icons/panel-left.svg",  kind: "icon", action: "panelLeft",    core: true },
     { id: "open",       label: "打开文件",           icon: "qrc:/icons/folder.svg",     kind: "icon", action: "open",         core: true },
     { id: "rewind",     label: "后退 30 秒",          icon: "qrc:/icons/rewind.svg",     kind: "icon", action: "seekLargeBack", compactHidden: true },
     { id: "prev",       label: "后退 5 秒",           icon: "qrc:/icons/prev.svg",       kind: "icon", action: "seekSmallBack", compactHidden: true },
@@ -14,7 +14,7 @@ var items = [
     { id: "mute",       label: "静音",                icon: "qrc:/icons/volume.svg",     kind: "icon", action: "mute",         core: true },
     { id: "volume",     label: "音量滑块",            kind: "volume", compactHidden: true },
     { id: "percent",    label: "音量百分比",          kind: "percent", compactHidden: true },
-    { id: "playlist",   label: "右侧板栏",            icon: "qrc:/icons/playlist.svg",   kind: "icon", action: "panel",        core: true },
+    { id: "playlist",   label: "侧板栏（右端）",      icon: "qrc:/icons/panel-right.svg", kind: "icon", action: "panel",       core: true },
     { id: "fullscreen", label: "全屏",                icon: "qrc:/icons/fullscreen.svg", kind: "icon", action: "fullscreen",   core: true },
     { id: "settings",   label: "选项",                icon: "qrc:/icons/settings.svg",   kind: "icon", action: "settings",     core: true },
     { id: "spacer",     label: "弹性空白",            kind: "spacer" },

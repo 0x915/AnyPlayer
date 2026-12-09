@@ -25,7 +25,6 @@ class UiProperties : public QObject {
     /// 生效缩放（共享系数）：覆盖值 > 窗口 DPR > 1
     Q_PROPERTY(qreal scale READ scale NOTIFY scaleChanged)
     Q_PROPERTY(cpap::ui::UiValueBase* sidePanelWidth READ sidePanelWidth CONSTANT)
-    Q_PROPERTY(cpap::ui::UiValueBase* leftPanelWidth READ leftPanelWidth CONSTANT)
     Q_PROPERTY(cpap::ui::UiValueBase* windowPosition READ windowPosition CONSTANT)
     Q_PROPERTY(cpap::ui::UiValueBase* windowSize READ windowSize CONSTANT)
     Q_PROPERTY(cpap::ui::UiValueBase* cornerRadius READ cornerRadius CONSTANT)
@@ -40,7 +39,6 @@ public:
     qreal scale() const;
 
     UiValueBase* sidePanelWidth() const { return sidePanelWidth_.get(); }
-    UiValueBase* leftPanelWidth() const { return leftPanelWidth_.get(); }
     UiValueBase* windowPosition() const { return windowPosition_.get(); }
     UiValueBase* windowSize() const { return windowSize_.get(); }
     UiValueBase* cornerRadius() const { return cornerRadius_.get(); }
@@ -76,7 +74,6 @@ private:
     PersistenceManager storage_;
     ScaleFactorPtr factor_;
     std::unique_ptr<UiValue<int>> sidePanelWidth_;
-    std::unique_ptr<UiValue<int>> leftPanelWidth_;
     std::unique_ptr<UiValue<QPoint>> windowPosition_;
     std::unique_ptr<UiValue<QSize>> windowSize_;
     /// 圆角半径：不随缩放变化（8dp 就是 8dp），所以传空缩放指针

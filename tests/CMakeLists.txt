@@ -10,6 +10,28 @@ target_link_libraries(cpap_scope_tests PRIVATE cpap_input_qt Qt6::Gui Qt6::Quick
 cpap_set_warnings(cpap_scope_tests)
 add_test(NAME scope_tests COMMAND cpap_scope_tests)
 
+# 文件管理器薄模型（纯 Qt Core：QDir + QFileSystemWatcher + QDirIterator）
+find_package(Qt6 REQUIRED COMPONENTS Test)
+add_executable(cpap_file_manager_tests
+    test_file_list_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/file_list_model.cpp
+    ${CMAKE_SOURCE_DIR}/src/pipeline/net/net_file.cpp)
+target_include_directories(cpap_file_manager_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/app
+    ${CMAKE_SOURCE_DIR}/src/pipeline/include)
+target_link_libraries(cpap_file_manager_tests PRIVATE Qt6::Core Qt6::Test)
+cpap_set_warnings(cpap_file_manager_tests)
+add_test(NAME file_manager_tests COMMAND cpap_file_manager_tests)
+
+# 自带网络共享客户端：URI / 凭据（不依赖 libsmb2/libcurl 后端）
+add_executable(cpap_net_tests
+    test_net_file.cpp
+    ${CMAKE_SOURCE_DIR}/src/pipeline/net/net_file.cpp)
+target_include_directories(cpap_net_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/pipeline/include)
+target_link_libraries(cpap_net_tests PRIVATE Qt6::Core Qt6::Test)
+cpap_set_warnings(cpap_net_tests)
+add_test(NAME net_tests COMMAND cpap_net_tests)
+
 # S1 验收工具：单帧解码 + libplacebo/Vulkan 渲染 → PNG（不注册为 ctest：
 # 需要真实样本与可用 GPU，无法在无人值守环境稳定运行）。
 if (TARGET cpap_pipeline_vulkan)
@@ -69,11 +91,11 @@ foreach(_prefix IN LISTS CMAKE_PREFIX_PATH)
 endforeach()
 
 if (_cpap_qt_bin)
-    set_tests_properties(scope_tests PROPERTIES
+    set_tests_properties(scope_tests file_manager_tests net_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_cpap_qt_bin}")
 else()
-    set_tests_properties(scope_tests PROPERTIES
+    set_tests_properties(scope_tests file_manager_tests net_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 

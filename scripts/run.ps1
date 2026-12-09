@@ -160,7 +160,7 @@ if ($qtRoot) {
 
 # Native pipeline runtime (FFmpeg / libplacebo / libass) may live in third_party\deps.
 foreach ($sub in @('third_party\deps\ffmpeg\bin', 'third_party\deps\libplacebo\bin',
-                   'third_party\deps\subtitle\bin')) {
+                   'third_party\deps\subtitle\bin', 'third_party\deps\netshare\bin')) {
     $d = Join-Path $root $sub
     if (Test-Path $d) { $paths += $d }
 }

@@ -87,6 +87,38 @@ QStringList Platform::storageRoots() const {
     return roots;
 }
 
+QVariantList Platform::storageVolumes() const {
+    QVariantList out;
+    const auto infos = QStorageInfo::mountedVolumes();
+    for (const QStorageInfo& info : infos) {
+        if (!info.isValid() || !info.isReady())
+            continue;
+        const QString root = info.rootPath();
+        if (root.isEmpty())
+            continue;
+        bool known = false;
+        for (const QVariant& existing : out) {
+            if (existing.toMap().value(QStringLiteral("path")).toString() == root) {
+                known = true;
+                break;
+            }
+        }
+        if (known)
+            continue;
+        QVariantMap entry;
+        entry.insert(QStringLiteral("path"), root);
+        entry.insert(QStringLiteral("label"), info.displayName());
+        entry.insert(QStringLiteral("total"), info.bytesTotal());
+        entry.insert(QStringLiteral("free"), info.bytesAvailable());
+        out.append(entry);
+    }
+    std::sort(out.begin(), out.end(), [](const QVariant& a, const QVariant& b) {
+        return a.toMap().value(QStringLiteral("path")).toString()
+               < b.toMap().value(QStringLiteral("path")).toString();
+    });
+    return out;
+}
+
 QString Platform::configDirectory() const {
     return QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
 }

@@ -72,40 +72,27 @@ function setRightVisible(g, on) {
     return with_(g, { w: g.w + d, right: target })
 }
 
-/// 拖左板栏中缝：左边缘（固定边）永不动。
-/// 加宽时右边缘先跟着右移；右边缘贴住工作区后，多出来的宽度从画面里让出
-/// （画面不小于 MIN_VIDEO）—— 中缝永远跟着指针，固定边也不会被推动。
+/// 拖左板栏中缝：左边缘（固定边）永不动，右边缘等距移动。
+/// 加宽时窗口整条向右长出去：画面/控制条/右板栏整体右移，宽度一点不变。
+/// 窗口允许越过工作区右边界 —— 这是「中缝拖到屏幕边上之后还能继续加宽」的唯一办法，
+/// 否则只能压缩画面（旧实现就是这样：贴边后向右拖只会把画面压小、右侧组件原地不动，
+/// 看起来像「拖不动」）。收窄时右边缘左移，画面宽度同样不变；窗口不小于 MIN_WINDOW。
 function resizeLeftTo(g, target) {
     var d = Math.max(MIN_LEFT, target) - g.left
     if (d === 0)
         return g
-    if (d > 0) {
-        var grow = Math.min(d, Math.max(0, g.work.x + g.work.width - (g.x + g.w)))
-        var squeeze = Math.min(d - grow, Math.max(0, video(g) - MIN_VIDEO))
-        var applied = grow + squeeze
-        if (applied === 0)
-            return g
-        return with_(g, { w: g.w + grow, left: g.left + applied })
-    }
     d = Math.max(d, Math.min(MIN_WINDOW - g.w, 0))
     if (d === 0)
         return g
     return with_(g, { w: g.w + d, left: g.left + d })
 }
 
-/// 拖右板栏中缝：右边缘（固定边）永不动。
+/// 拖右板栏中缝：右边缘（固定边）永不动，左边缘等距移动。
+/// 同样允许越过工作区左边界（理由同上）。
 function resizeRightTo(g, target) {
     var d = Math.max(MIN_RIGHT, target) - g.right
     if (d === 0)
         return g
-    if (d > 0) {
-        var grow = Math.min(d, Math.max(0, g.x - g.work.x))
-        var squeeze = Math.min(d - grow, Math.max(0, video(g) - MIN_VIDEO))
-        var applied = grow + squeeze
-        if (applied === 0)
-            return g
-        return with_(g, { x: g.x - grow, w: g.w + grow, right: g.right + applied })
-    }
     d = Math.max(d, Math.min(MIN_WINDOW - g.w, 0))
     if (d === 0)
         return g
@@ -122,12 +109,12 @@ function setRightVisibleFixed(g, on) {
 }
 
 function resizeLeftFixed(g, target) {
-    target = Math.max(MIN_LEFT, Math.min(target, g.w - g.right - 160))
+    target = Math.max(MIN_LEFT, Math.min(target, g.w - g.right - MIN_VIDEO))
     return with_(g, { left: target })
 }
 
 function resizeRightFixed(g, target) {
-    target = Math.max(MIN_RIGHT, Math.min(target, g.w - g.left - 160))
+    target = Math.max(MIN_RIGHT, Math.min(target, g.w - g.left - MIN_VIDEO))
     return with_(g, { right: target })
 }
 

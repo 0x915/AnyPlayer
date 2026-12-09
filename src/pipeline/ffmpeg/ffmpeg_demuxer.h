@@ -7,8 +7,10 @@
 #include <string>
 
 #include "cpap/pipeline/demuxer.h"
+#include "cpap/pipeline/net_file.h"
 
 struct AVFormatContext;
+struct AVIOContext;
 struct AVStream;
 
 namespace cpap::pipeline {
@@ -44,6 +46,10 @@ public:
 
 private:
     AVFormatContext* fmt_ = nullptr;
+    /// SMB 等 FFmpeg 原生不支持的协议：自定义 AVIOContext + 读取源。
+    AVIOContext* netIo_ = nullptr;
+    std::unique_ptr<cpap::net::IFileSource> netSource_;
+    bool customIo_ = false;
     MediaInfo info_;
     std::string err_;
     bool eof_ = false;

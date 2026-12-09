@@ -14,6 +14,13 @@
 | HarfBuzz | 1x.x | MIT | 动态链接 | 保留版权声明 |
 | FriBidi | 1.x | LGPL-2.1-or-later | 动态链接 | 动态链接、可替换 |
 | libunibreak | 6.x | MIT（zlib 可选） | 静态链接进 libass | 保留版权声明 |
+| libsmb2 | 6.3.2 | LGPL-2.1-or-later | 动态链接（`smb2.dll`） | 允许用户替换；随包提供许可文本 |
+| libdsm | 0.4.3 | LGPL-2.1-or-later | 动态链接（`dsm.dll`） | 允许用户替换；随包提供许可文本 |
+| libtasn1 | 4.19.0 | LGPL-2.1-or-later | 静态链接进 `dsm.dll` | 随包提供许可文本 |
+| libcurl | 8.11.1 | MIT | 动态链接（`libcurl.dll`） | 保留版权声明 |
+| libssh2 | 1.11.1 | BSD-3-Clause | 动态链接（`libssh2.dll`） | 保留版权声明 |
+| mbedTLS | 3.6.2 | Apache-2.0 | 静态链接进 `libssh2.dll` / `libcurl.dll` | 保留版权与 NOTICE |
+| CA 证书包 | curl.se `cacert.pem` | MPL-2.0（数据） | 运行时文件 | 保留来源说明 |
 | Vulkan-Loader | 1.4.x | Apache-2.0 | 动态链接（随驱动/系统） | 保留版权声明 |
 | SDL3 | 3.2.x | zlib | 可选，动态链接 | 保留版权声明 |
 
@@ -30,4 +37,5 @@
 - [ ] `licenses/` 目录包含上述全部许可文本
 - [ ] Qt 为动态链接（不静态链接）
 - [ ] FFmpeg / libplacebo / libass 等依赖均为动态链接，且未启用 GPL-only 功能
+- [ ] 网络共享运行库（`smb2.dll` / `dsm.dll` / `libcurl.dll` / `libssh2.dll` / `cacert.pem`）随包分发
 - [ ] 关于页展示版本与第三方组件

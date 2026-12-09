@@ -5,11 +5,14 @@
 #include <cstdint>
 
 #include "pipeline/ffmpeg/ffmpeg_common.h"
+#include "cpap/pipeline/net_file.h"
 
 extern "C" {
 #include <libavformat/avformat.h>
+#include <libavformat/avio.h>
 #include <libavutil/dict.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/mem.h>
 }
 
 namespace cpap::pipeline {
@@ -41,6 +44,27 @@ int streamBitDepth(const AVCodecParameters* par)
     return 8;
 }
 
+int netReadCallback(void* opaque, uint8_t* buffer, int size)
+{
+    auto* source = static_cast<cpap::net::IFileSource*>(opaque);
+    const int read = source->read(buffer, size);
+    if (read < 0)
+        return AVERROR(EIO);
+    if (read == 0 && source->eof())
+        return AVERROR_EOF;
+    return read;
+}
+
+int64_t netSeekCallback(void* opaque, int64_t offset, int whence)
+{
+    auto* source = static_cast<cpap::net::IFileSource*>(opaque);
+    if (whence & AVSEEK_SIZE)
+        return source->size();
+    whence &= ~AVSEEK_FORCE;
+    const int64_t position = source->seek(offset, whence);
+    return position < 0 ? AVERROR(EIO) : position;
+}
+
 } // namespace
 
 FfmpegDemuxer::FfmpegDemuxer() = default;
@@ -55,11 +79,63 @@ bool FfmpegDemuxer::open(const std::string& url, std::string* err)
     close();
     err_.clear();
 
-    int rc = avformat_open_input(&fmt_, url.c_str(), nullptr, nullptr);
+    int rc = 0;
+    if (cpap::net::needsCustomIo(url)) {
+        std::string netError;
+        const cpap::net::Url parsed = cpap::net::Url::parse(url, &netError);
+        if (!parsed.valid) {
+            err_ = "网络地址无效：" + netError;
+            if (err)
+                *err = err_;
+            return false;
+        }
+        netSource_ = cpap::net::openSource(parsed, &netError);
+        if (!netSource_) {
+            err_ = "无法打开网络文件：" + netError;
+            if (err)
+                *err = err_;
+            return false;
+        }
+
+        constexpr int kIoBufferSize = 256 * 1024;
+        auto* ioBuffer = static_cast<uint8_t*>(av_malloc(kIoBufferSize));
+        if (!ioBuffer) {
+            err_ = "内存不足（网络 IO 缓冲）";
+            if (err)
+                *err = err_;
+            netSource_.reset();
+            return false;
+        }
+        netIo_ = avio_alloc_context(ioBuffer, kIoBufferSize, 0, netSource_.get(),
+                                    netReadCallback, nullptr, netSeekCallback);
+        if (!netIo_) {
+            av_free(ioBuffer);
+            netSource_.reset();
+            err_ = "无法创建网络 IO 上下文";
+            if (err)
+                *err = err_;
+            return false;
+        }
+        customIo_ = true;
+        fmt_ = avformat_alloc_context();
+        if (!fmt_) {
+            err_ = "内存不足（解封装上下文）";
+            if (err)
+                *err = err_;
+            close();
+            return false;
+        }
+        fmt_->pb = netIo_;
+        fmt_->flags |= AVFMT_FLAG_CUSTOM_IO;
+        rc = avformat_open_input(&fmt_, nullptr, nullptr, nullptr);
+    } else {
+        rc = avformat_open_input(&fmt_, url.c_str(), nullptr, nullptr);
+    }
     if (rc < 0) {
         err_ = "无法打开媒体：" + ffmpeg::avErrorString(rc);
         if (err)
             *err = err_;
+        close();
         return false;
     }
 
@@ -287,6 +363,14 @@ void FfmpegDemuxer::close()
         avformat_close_input(&fmt_);
         fmt_ = nullptr;
     }
+    if (netIo_) {
+        if (netIo_->buffer)
+            av_freep(&netIo_->buffer);
+        avio_context_free(&netIo_);
+        netIo_ = nullptr;
+    }
+    netSource_.reset();
+    customIo_ = false;
     info_ = MediaInfo{};
     eof_ = false;
     selectedVideo_ = selectedAudio_ = selectedSubtitle_ = -1;
