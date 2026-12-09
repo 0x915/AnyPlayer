@@ -25,7 +25,7 @@ Rectangle {
     height: Math.round(thumbHeight)
     // 直角矩形框（不用圆角，与 MPC-HC 的预览窗一致）
     radius: app.ui.radius
-    color: "#E6000000"
+    color: Mpc.lin("#E6000000")
     clip: true
 
     Image {
@@ -65,7 +65,7 @@ Rectangle {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: Math.min(18, Math.round(bubble.height / 6))
-        color: "#99000000"
+        color: Mpc.lin("#99000000")
 
         Text {
             id: labelLeft
@@ -97,7 +97,7 @@ Rectangle {
         color: "transparent"
         radius: app.ui.radius
         border.width: 1
-        border.color: "#B4B4B4"
+        border.color: Mpc.lin("#B4B4B4")
         z: 100
     }
 }

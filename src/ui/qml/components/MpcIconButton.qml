@@ -34,7 +34,7 @@ Button {
         color: {
             if (root.down) return Mpc.facePressed
             if (root.hovered) return Mpc.faceHover
-            if (root.active) return "#22364D"
+            if (root.active) return Mpc.lin("#22364D")
             return "transparent"
         }
     }

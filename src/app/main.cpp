@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "app_controller.h"
+#include "file_list_model.h"
+#include "file_places_model.h"
+#include "screen_capture.h"
 #include "ui_property.h"
 #include "platform/platform.h"
 
@@ -7,6 +10,7 @@
 #include "cpap/core/log.h"
 #include "cpap/input/input_router.h"
 #include "cpap/input/input_scope.h"
+#include "cpap/pipeline/net_file.h"
 #include "cpap/player/player_service.h"
 
 #include "remote/http_input_server.h"
@@ -104,6 +108,10 @@ int main(int argc, char** argv) {
     app.setOrganizationName(QStringLiteral("cpap"));
     app.setApplicationVersion(QStringLiteral(CPAP_VERSION));
     app.setWindowIcon(QIcon(QStringLiteral(":/app.png")));
+
+    // 自带网络客户端的 HTTPS CA 证书包（运行库里随 exe 分发）。
+    cpap::net::setCaBundle(
+        (QCoreApplication::applicationDirPath() + QStringLiteral("/cacert.pem")).toStdString());
 
     // 发行版没有控制台，日志默认写文件，便于用户回报“CPU 高/画面异常”一类问题。
     // 目录由平台类给出（各平台的应用数据目录不同）。
@@ -267,10 +275,17 @@ int main(int argc, char** argv) {
     qmlRegisterUncreatableType<cpap::TranslationManager>("Cpap", 1, 0, "TranslationManager",
                                                          QStringLiteral("由 AppController 提供"));
     qmlRegisterType<cpap::InputScope>("Cpap", 1, 0, "InputScope");
+    // 文件管理器薄模型（doc/20 §5）：QML 里每个文件浏览器各持一份。
+    qmlRegisterType<cpap::files::FileListModel>("Cpap.Files", 1, 0, "FileListModel");
+    qmlRegisterType<cpap::files::FilePlacesModel>("Cpap.Files", 1, 0, "FilePlacesModel");
     // 平台提供的 QML 类型（视频输出项：零拷贝/回读由平台实现决定）
     cpap::platform().registerQmlTypes();
 
     QQmlApplicationEngine engine;
+    // QML 主题（.pragma library）读不到上下文属性，把 SDR→scRGB 的换算系数
+    // 放进引擎全局对象，见 theme/MpcTheme.js 的 lin()。
+    engine.globalObject().setProperty(QStringLiteral("cpapHdrWhiteScale"),
+                                      controller.hdrWhiteScale());
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
     // 零拷贝：把窗口交给播放器，让它在首个渲染拍里用 Qt 的 D3D11 设备建 GPU 上下文。
     if (nativePlayer) {
@@ -418,19 +433,39 @@ int main(int argc, char** argv) {
         });
     }
 
-    // 诊断：把 Qt 场景渲染成 PNG（原生视频子窗口不在其中）
+    // 诊断：把窗口当前帧（含 HDR 交换链）保存成 PNG。
+    // grabWindow() 在 scRGB(HDR) 交换链上会把 FP16 数据当 8 位解释，必须用
+    // HDR 感知的回读（见 app/screen_capture.*）。fp16 线性原始数据另存为 .pfm。
     const int grabIndex = args.indexOf(QStringLiteral("--grab"));
     if (grabIndex >= 0 && grabIndex + 1 < args.size()) {
         const QString path = args.at(grabIndex + 1);
-        QTimer::singleShot(2000, &app, [&engine, path] {
-            if (auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().first())) {
-                const QImage image = w->grabWindow();
-                if (!image.save(path)) {
-                    qWarning() << "[cpap] grab failed" << path;
-                } else {
-                    qInfo() << "[cpap] grabbed" << path << image.size();
+        const bool quitWhenDone = args.contains(QStringLiteral("--grab-exit"));
+        QTimer::singleShot(2000, &app, [&engine, &app, path, quitWhenDone] {
+            auto* w = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            if (!w) {
+                qWarning() << "[cpap] grab: no window";
+                if (quitWhenDone) app.quit();
+                return;
+            }
+            const cpap::WindowCapture cap = cpap::grabWindowHdrAware(w);
+            qInfo().noquote() << "[cpap] capture\n" + cpap::describeCapture(cap);
+            if (!cap.ok || !cap.image.save(path)) {
+                qWarning() << "[cpap] grab failed" << path << cap.error;
+            } else {
+                qInfo() << "[cpap] grabbed" << path << cap.image.size();
+                if (cap.hasLinear()) {
+                    QString pfm = path;
+                    const int dot = pfm.lastIndexOf(QLatin1Char('.'));
+                    if (dot > 0)
+                        pfm.truncate(dot);
+                    pfm += QStringLiteral(".pfm");
+                    if (cpap::writeLinearPfm(cap, pfm))
+                        qInfo() << "[cpap] linear dump" << pfm;
+                    else
+                        qWarning() << "[cpap] linear dump failed" << pfm;
                 }
             }
+            if (quitWhenDone) app.quit();
         });
     }
 

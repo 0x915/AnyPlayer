@@ -9,17 +9,17 @@ ComboBox {
     implicitWidth: 180
     font.pixelSize: Mpc.fontPx
 
-    palette.window: "#1A1A1A"
+    palette.window: Mpc.lin("#1A1A1A")
     palette.windowText: Mpc.text
     palette.text: Mpc.text
     palette.buttonText: Mpc.text
-    palette.button: "#1A1A1A"
+    palette.button: Mpc.lin("#1A1A1A")
     palette.mid: Mpc.border
     palette.highlight: Mpc.highlight
     palette.highlightedText: Mpc.highlightText
 
     background: Rectangle {
-        color: "#1A1A1A"
+        color: Mpc.lin("#1A1A1A")
         radius: app.ui.radius
         border.width: 1
         border.color: root.activeFocus ? Mpc.accent : Mpc.border

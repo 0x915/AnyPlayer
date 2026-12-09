@@ -37,7 +37,8 @@ class AppController : public QObject {
     Q_PROPERTY(QString toast READ toast NOTIFY toastChanged)
     Q_PROPERTY(bool reduceMotion READ reduceMotion CONSTANT)
     Q_PROPERTY(bool sidePanelVisible READ sidePanelVisible WRITE setSidePanelVisible NOTIFY sidePanelVisibleChanged)
-    Q_PROPERTY(bool leftPanelVisible READ leftPanelVisible WRITE setLeftPanelVisible NOTIFY leftPanelVisibleChanged)
+    /// 侧板栏停靠在哪一侧："left" / "right"。只会启用一边，另一侧完全不占位、也不可见。
+    Q_PROPERTY(QString dockSide READ dockSide WRITE setDockSide NOTIFY dockSideChanged)
     /// 调试用：覆盖「生效的 UI 缩放值」（0 = 跟随系统 DPR）。用于验证尺寸持久化与缩放相关设计。
     Q_PROPERTY(double uiScaleOverride READ uiScaleOverride WRITE setUiScaleOverride
                NOTIFY uiScaleOverrideChanged)
@@ -51,6 +52,9 @@ class AppController : public QObject {
     /// 远程控制锁生效时，窗口标题显示“远程控制中”。
     Q_PROPERTY(bool remoteControlled READ remoteControlled NOTIFY remoteControlledChanged)
     Q_PROPERTY(bool nativeVideo READ nativeVideo CONSTANT)
+    /// SDR 内容在 HDR(scRGB) 交换链上要乘的白点系数（SDR 白点 / 80nits）。
+    /// 1.0 表示当前没有线性（HDR）交换链，QML 颜色不需要换算。
+    Q_PROPERTY(double hdrWhiteScale READ hdrWhiteScale CONSTANT)
     /// 使用 NativePipeline（FFmpeg + libplacebo）：视频层由场景纹理承载。
     Q_PROPERTY(bool nativePipeline READ nativePipeline CONSTANT)
     /// 视频纹理零拷贝（D3D11 直通场景图，不经过 CPU）。
@@ -85,8 +89,8 @@ public:
     bool reduceMotion() const;
     bool sidePanelVisible() const;
     void setSidePanelVisible(bool visible);
-    bool leftPanelVisible() const;
-    void setLeftPanelVisible(bool visible);
+    QString dockSide() const;
+    void setDockSide(const QString& side);
     cpap::ui::UiProperties* ui() const { return ui_; }
     TranslationManager* i18n() const { return i18n_; }
     double uiScaleOverride() const;
@@ -107,6 +111,7 @@ public:
         emit gpuZeroCopyChanged();
     }
     bool windowChromeAvailable() const;
+    double hdrWhiteScale() const;
     QString uiMode() const;
     void setUiMode(const QString& mode);
     bool embeddedUi() const;
@@ -196,13 +201,20 @@ public slots:
     Q_INVOKABLE bool pathIsDir(const QString& path) const;
     Q_INVOKABLE bool pathExists(const QString& path) const;
     Q_INVOKABLE QString parentPath(const QString& path) const;
-    /// 本地路径 → file: URL（文件夹列表模型要 URL）
+    /// 本地路径 → file: URL；`scheme://` 网络位置原样转成 URL。
     Q_INVOKABLE QUrl pathToUrl(const QString& path) const;
     /// file: URL → 本地路径（系统文件对话框返回的是 URL）
     Q_INVOKABLE QString localPath(const QUrl& url) const;
     /// 把 smb://host/share/path 规范成当前平台可用的路径
     /// （Windows → \\host\share\path；其他平台原样返回，由后续后端处理）。
     Q_INVOKABLE QString normalizeSharePath(const QString& path) const;
+    /// 是否是自带客户端处理的 scheme:// 网络位置（smb/sftp/ftp/ftps/http/https）。
+    Q_INVOKABLE bool isNetworkPath(const QString& path) const;
+    /// 把凭据放进内存表（按 scheme://host:port 索引），不落盘。
+    Q_INVOKABLE bool setNetworkCredentials(const QString& url, const QString& user,
+                                           const QString& password,
+                                           const QString& domain = QString());
+    Q_INVOKABLE void clearNetworkCredentials(const QString& url);
 
 signals:
     void screenChanged();
@@ -229,7 +241,7 @@ signals:
     void autohideMsChanged();
     void pointerPosChanged();
     void sidePanelVisibleChanged();
-    void leftPanelVisibleChanged();
+    void dockSideChanged();
     void uiScaleOverrideChanged();
     void uiModeChanged();
     void remoteControlledChanged();

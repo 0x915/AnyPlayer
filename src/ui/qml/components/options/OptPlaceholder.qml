@@ -12,9 +12,9 @@ Rectangle {
     width: parent ? parent.width : 0
     implicitHeight: layout.implicitHeight + 20
     radius: app.ui.radius
-    color: "#181818"
+    color: Mpc.lin("#181818")
     border.width: 1
-    border.color: "#3D3D3D"
+    border.color: Mpc.lin("#3D3D3D")
 
     Column {
         id: layout
@@ -31,14 +31,14 @@ Rectangle {
                 width: 58
                 height: 18
                 radius: app.ui.radius
-                color: "#4A3A10"
+                color: Mpc.lin("#4A3A10")
                 border.width: 1
-                border.color: "#8A6D1F"
+                border.color: Mpc.lin("#8A6D1F")
 
                 Text {
                     anchors.centerIn: parent
                     text: qsTr("未实现")
-                    color: "#E8C46A"
+                    color: Mpc.lin("#E8C46A")
                     font.pixelSize: 10
                 }
             }
@@ -64,7 +64,7 @@ Rectangle {
             visible: root.detail.length > 0
             text: root.detail
             wrapMode: Text.WordWrap
-            color: "#7A7A7A"
+            color: Mpc.lin("#7A7A7A")
             font.pixelSize: Mpc.fontSmallPx
         }
     }

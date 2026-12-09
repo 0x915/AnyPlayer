@@ -8,6 +8,41 @@ cpap_set_warnings(cpap_core)
 # ---- pipeline：管线契约（纯头文件，三平台一致，不含 Vulkan/FFmpeg/平台类型） ----
 add_library(cpap_pipeline_contract INTERFACE)
 target_include_directories(cpap_pipeline_contract INTERFACE pipeline/include)
+
+# ---- pipeline：网络共享客户端（libsmb2 + libcurl，动态库随包分发） ----
+# net_file.cpp 总是编译（URL/凭据/factory）；后端在依赖齐全时才接进来。
+add_library(cpap_pipeline_net STATIC pipeline/net/net_file.cpp)
+target_include_directories(cpap_pipeline_net PUBLIC pipeline/include)
+cpap_set_warnings(cpap_pipeline_net)
+
+set(CPAP_NETSHARE_ENABLED OFF)
+if (CPAP_NETSHARE_FOUND)
+    target_sources(cpap_pipeline_net PRIVATE
+        pipeline/net/smb_backend.cpp
+        pipeline/net/curl_backend.cpp
+    )
+    target_include_directories(cpap_pipeline_net SYSTEM PRIVATE "${CPAP_NETSHARE_INCLUDE_DIR}")
+    target_link_libraries(cpap_pipeline_net PRIVATE ${CPAP_NETSHARE_LIBRARIES})
+    if (WIN32)
+        # libdsm 的解析代码在 net 静态库里直接调用 winsock。
+        target_link_libraries(cpap_pipeline_net PUBLIC ws2_32)
+    elseif (ANDROID)
+        # libdsm / 日志垫片。
+        target_link_libraries(cpap_pipeline_net PUBLIC log)
+    endif()
+    target_compile_definitions(cpap_pipeline_net PUBLIC
+        CPAP_NET_HAS_SMB=1
+        CPAP_NET_HAS_CURL=1
+        ASN1_STATIC=1)
+    if (CPAP_NETSHARE_HAS_SMB1)
+        target_sources(cpap_pipeline_net PRIVATE pipeline/net/smb1_backend.cpp)
+        target_compile_definitions(cpap_pipeline_net PUBLIC CPAP_NET_HAS_SMB1=1)
+    endif()
+    set(CPAP_NETSHARE_ENABLED ON)
+    message(STATUS "NetShare: enabled (libsmb2 + libcurl)")
+else()
+    message(STATUS "NetShare: 依赖不完整，跳过（运行 scripts/build-netshare-deps.ps1）")
+endif()
 target_link_libraries(cpap_pipeline_contract INTERFACE Qt6::Core)
 
 # ---- pipeline：FFmpeg 解码 + libplacebo/Vulkan 渲染（三平台同一套） ----
@@ -77,6 +112,7 @@ if (CPAP_WITH_FFMPEG_PIPELINE AND CPAP_NATIVE_DEPS_READY)
     target_link_libraries(cpap_pipeline_ffmpeg
         PUBLIC cpap_pipeline_contract cpap_pipeline_platform
         PRIVATE ${CPAP_FFMPEG_LIBRARIES})
+    target_link_libraries(cpap_pipeline_ffmpeg PRIVATE cpap_pipeline_net)
     cpap_set_warnings(cpap_pipeline_ffmpeg)
 
     add_library(cpap_pipeline_vulkan STATIC
@@ -234,11 +270,17 @@ qt_add_executable(cpap_app
     app/settings_store.h
     app/persistence_manager.cpp
     app/persistence_manager.h
+    app/file_list_model.cpp
+    app/file_list_model.h
+    app/file_places_model.cpp
+    app/file_places_model.h
     app/ui_properties.cpp
     app/ui_properties.h
     app/ui_property.h
     app/translation_manager.cpp
     app/translation_manager.h
+    app/screen_capture.cpp
+    app/screen_capture.h
     remote/http_input_server.cpp
     remote/http_input_server.h
     remote/remote_control.cpp
@@ -247,7 +289,7 @@ qt_add_executable(cpap_app
     remote/remote_cursor.h
 )
 
-target_include_directories(cpap_app PRIVATE platform platform/readback app
+target_include_directories(cpap_app PRIVATE platform platform/readback app pipeline/include
     ${CMAKE_CURRENT_SOURCE_DIR} ${Qt6Gui_PRIVATE_INCLUDE_DIRS})
 # 平台类：共享部分不含任何平台宏；每个平台一份实现，由 CMake 选择。
 target_sources(cpap_app PRIVATE
@@ -288,6 +330,7 @@ target_link_libraries(cpap_app PRIVATE
     cpap_input_qt
     cpap_player
     cpap_backend_null
+    cpap_pipeline_net
     Qt6::Core Qt6::Gui Qt6::Quick Qt6::QuickControls2 Qt6::Network
 )
 
@@ -379,6 +422,12 @@ qt_add_resources(cpap_app "qml"
         ui/qml/components/SidePanel.qml
         ui/qml/components/PanelTabBar.qml
         ui/qml/components/PanelFileBrowser.qml
+        ui/qml/components/FileBrowser.qml
+        ui/qml/components/filebrowser/ToolChip.qml
+        ui/qml/components/filebrowser/PathBar.qml
+        ui/qml/components/filebrowser/PlaceList.qml
+        ui/qml/components/filebrowser/FileRow.qml
+        ui/qml/components/filebrowser/FileListHeader.qml
         ui/qml/components/PreviewBubble.qml
         ui/qml/components/RemoteCursor.qml
         ui/qml/components/VideoSurface.qml
@@ -408,6 +457,7 @@ qt_add_resources(cpap_app "icons"
         ui/icons/pause.svg
         ui/icons/play.svg
         ui/icons/panel-left.svg
+        ui/icons/panel-right.svg
         ui/icons/playlist.svg
         ui/icons/prev.svg
         ui/icons/rewind.svg
@@ -453,6 +503,14 @@ if (WIN32 AND NOT ANDROID)
     else()
         message(WARNING "windeployqt not found: running cpap_app.exe will require Qt bin on PATH")
     endif()
+endif()
+
+# 网络共享运行库（libsmb2/libcurl/libssh2 + cacert.pem）跟着 exe 走。
+if (CPAP_NETSHARE_ENABLED AND CPAP_NETSHARE_RUNTIME_FILES)
+    add_custom_command(TARGET cpap_app POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${CPAP_NETSHARE_RUNTIME_FILES} $<TARGET_FILE_DIR:cpap_app>
+        COMMENT "Copying network share runtime")
 endif()
 
 # ---- 发行版目录（bin/）：结构与发布包完全一致 ----

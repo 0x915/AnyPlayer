@@ -22,6 +22,34 @@ namespace cpap::pipeline {
 
 namespace {
 
+/// 硬解/软解帧上的色彩信息可能只有部分字段（硬解往往不带 VUI），
+/// 缺的部分用码流级信息兜底；码流也没标（很常见）就按 HD 惯例猜 BT.709。
+void applyColorFallback(ColorInfo* color, const ColorInfo& fallback)
+{
+    if (color->transfer == int(AVCOL_TRC_UNSPECIFIED))
+        color->transfer = fallback.transfer;
+    if (color->primaries == int(AVCOL_PRI_UNSPECIFIED))
+        color->primaries = fallback.primaries;
+    if (color->matrix == int(AVCOL_SPC_UNSPECIFIED))
+        color->matrix = fallback.matrix;
+    color->fullRange = color->fullRange || fallback.fullRange;
+    if (!color->hasHdrMetadata && fallback.hasHdrMetadata) {
+        color->hasHdrMetadata = true;
+        color->maxContentLightLevel = fallback.maxContentLightLevel;
+        color->maxFrameAverageLightLevel = fallback.maxFrameAverageLightLevel;
+        color->maxLuminance = fallback.maxLuminance;
+        color->minLuminance = fallback.minLuminance;
+    }
+    // 完全未标注：BT.709 是最安全的猜测（libplacebo 的 UNKNOWN 会退化成
+    // 无标注处理，色彩转换/色调映射都拿不到正确的输入特性）。
+    if (color->transfer == int(AVCOL_TRC_UNSPECIFIED))
+        color->transfer = AVCOL_TRC_BT709;
+    if (color->primaries == int(AVCOL_PRI_UNSPECIFIED))
+        color->primaries = AVCOL_PRI_BT709;
+    if (color->matrix == int(AVCOL_SPC_UNSPECIFIED))
+        color->matrix = AVCOL_SPC_BT709;
+}
+
 int hwTypeFor(ffmpeg::PlatformHw hw)
 {
     switch (hw) {
@@ -203,6 +231,11 @@ bool FfmpegDecoder::tryOpen(AVStream* stream, const AVCodec* codec, int hwType,
     if (cfg.maxBitDepth > 0 && ctx_->bits_per_raw_sample > cfg.maxBitDepth)
         ctx_->bits_per_raw_sample = cfg.maxBitDepth;
 
+    // 码流级色彩信息（含 HDR10 静态元数据）：硬解帧上通常没有 VUI，用它兜底，
+    // 否则渲染器会把 PQ/BT.2020 的 10bit 画面当 SDR 处理（发灰、暗、饱和度低）。
+    streamColor_ = ffmpeg::colorInfoFromCodecParameters(stream->codecpar);
+    ffmpeg::mergeHdrMetadataFromCodecParameters(stream->codecpar, &streamColor_);
+
     if (hwType != AV_HWDEVICE_TYPE_NONE) {
         if (!codecSupportsHwDevice(codec, hwType)) {
             *detail = "解码器不支持该 hwaccel";
@@ -383,6 +416,8 @@ bool FfmpegDecoder::decodeToOutput(AVFrame* src, DecodedFrame* out)
         out->height = src->height;
         out->bitDepth = out->native.bitDepth;
         out->bitShift = swFormat == AV_PIX_FMT_P010 ? 6 : 0;
+        out->color = ffmpeg::colorInfoFromFrame(src);
+        applyColorFallback(&out->color, streamColor_);
         out->ptsMs = src->pts != AV_NOPTS_VALUE
                          ? av_rescale_q(src->pts, AVRational{tbNum_, tbDen_}, AVRational{1, 1000})
                          : 0;
@@ -416,6 +451,7 @@ bool FfmpegDecoder::decodeToOutput(AVFrame* src, DecodedFrame* out)
                               : 0;
 
     ffmpeg::fillDecodedFrame(resolved, ptsMs, durMs, out);
+    applyColorFallback(&out->color, streamColor_);
     out->bitDepth = frameBitDepth(resolved);
     return true;
 }

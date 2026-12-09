@@ -216,3 +216,20 @@ outHdr hdr10
 | HDR10+ | 动态元数据透传，不做解析 |
 | 非 Windows 无 HDR | FBO 路径固定 SDR |
 | 子窗口不在 Qt 场景内 | 截图工具需抓屏，`PrintWindow` 可能缺失视频层 |
+
+## 8. NativePipeline（FFmpeg + libplacebo + Qt scRGB）HDR 直通检查表
+
+自研管线把画面渲染进 Qt 的 FP16 场景纹理，再由 Qt 合成到 scRGB 交换链。
+下面三条缺一条就会「发灰、发暗、饱和度低」，实测（`samples/hdr-hevc.mkv`，
+930nits 显示器，SDR 白点 160nits）：
+
+| 要点 | 做法 | 漏掉的后果 |
+|---|---|---|
+| 源的色彩信息必须到渲染器 | `FfmpegDecoder::decodeToOutput()` 里硬解帧也要填 `DecodedFrame::color`，帧上没有 VUI 时用 `codecpar`（`streamColor_`）兜底，再没标注才按 BT.709 猜 | 源被当 SDR：PQ 数据当 gamma 处理，输出峰值卡在 1.0（≈80nits），画面灰暗 |
+| 目标要有峰值亮度 | `RenderTarget::peakNits`（DXGI `MaxLuminance`，930）→ `fillTargetFrame()` 写 `dst.color.hdr.max_luma` | `max_luma=0` 时 libplacebo 把 scRGB 目标当 SDR，全部高光压到 1.0 |
+| UI 颜色要线性化 | 见 `doc/09` §7.1（`Mpc.lin()`） | QML 的 sRGB 值被当线性光，深色亮约 9 倍，UI 发白发灰 |
+
+验证手段：`cpap_app.exe <媒体> --grab out.png --grab-exit` 会打印回读格式、SDR 白点、
+显示器峰值与采样点线性值，并另存 `out.pfm`（线性 scRGB 浮点）。拿
+`ffmpeg -i in.mkv -frames:v 1 -vf "zscale=t=linear:npl=80,format=gbrpf32le" ref.raw`
+的峰值/均值对照即可判断 HDR 是否真的直通（正确时峰值远大于 1.0）。

@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstring>
 
+#include <QDebug>
+
 #include <libplacebo/dither.h>
 #include <libplacebo/filters.h>
 #include <libplacebo/options.h>
@@ -159,7 +161,7 @@ const pl_filter_config* pickFilter(const std::string& name, pl_filter_usage usag
 
 /// 目标帧必须显式声明每个平面的分量数，否则 libplacebo 会断言失败
 /// （target->planes[i].components > 0）。
-void fillTargetFrame(pl_frame* dst, pl_tex tex, OutputColorSpace space)
+void fillTargetFrame(pl_frame* dst, pl_tex tex, OutputColorSpace space, double peakNits)
 {
     *dst = pl_frame{};
     dst->num_planes = 1;
@@ -177,6 +179,14 @@ void fillTargetFrame(pl_frame* dst, pl_tex tex, OutputColorSpace space)
                          ? pl_bit_encoding{16, 16, 0}
                          : pl_bit_encoding{8, 8, 0};
     dst->color = targetSpace(space);
+
+    // HDR 目标必须告诉 libplacebo 显示器的峰值亮度：留 0 会被当成 SDR 目标，
+    // 整幅 HDR 画面被压到 SDR 白点以内（表现为发灰、发暗、饱和度低）。
+    if (space != OutputColorSpace::SdrRec709) {
+        dst->color.hdr.min_luma = PL_COLOR_HDR_BLACK;
+        dst->color.hdr.max_luma = peakNits > 1.0 ? float(peakNits) : 1000.0f;
+    }
+
     dst->crop = pl_rect2df{0, 0, float(tex->params.w), float(tex->params.h)};
 }
 
@@ -611,7 +621,16 @@ bool PlaceboRenderer::render(const DecodedFrame& frame, void* imported,
         return false;
 
     pl_frame dst = {};
-    fillTargetFrame(&dst, nativeTex ? nativeTex : ownTex, space);
+    fillTargetFrame(&dst, nativeTex ? nativeTex : ownTex, space, target.peakNits);
+
+    static bool loggedColor = false;
+    if (!loggedColor) {
+        loggedColor = true;
+        qInfo("[cpap] 渲染色彩：src trc=%d prim=%d max_luma=%.1f → dst trc=%d max_luma=%.1f"
+              " (来自 target.peakNits=%.1f)",
+              int(src.color.transfer), int(src.color.primaries), src.color.hdr.max_luma,
+              int(dst.color.transfer), dst.color.hdr.max_luma, target.peakNits);
+    }
 
     // ① 视频：VK 滤镜（缩放/色度/去色带/抖动/色调映射/锐化/抖动）只作用在这一步。
     //    叠加层不挂在源帧上——否则 libplacebo 会把它们合成进「滤镜后的中间帧」，
@@ -685,7 +704,7 @@ void PlaceboRenderer::clear(const RenderTarget& target)
         return;
 
     pl_frame dst = {};
-    fillTargetFrame(&dst, target_, actualSpace_);
+    fillTargetFrame(&dst, target_, actualSpace_, target.peakNits);
     const float black[3] = {0.0f, 0.0f, 0.0f};
     pl_frame_clear(vk_->gpu(), &dst, black);
 }

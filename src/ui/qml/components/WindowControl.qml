@@ -18,13 +18,13 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: area.pressed
-               ? (root.danger ? "#A02015" : Mpc.facePressed)
-               : (hover.hovered ? (root.danger ? "#C42B1C" : Mpc.faceHover) : "transparent")
+               ? (root.danger ? Mpc.lin("#A02015") : Mpc.facePressed)
+               : (hover.hovered ? (root.danger ? Mpc.lin("#C42B1C") : Mpc.faceHover) : "transparent")
 
         Text {
             anchors.centerIn: parent
             text: root.glyph
-            color: (hover.hovered && root.danger) ? "#FFFFFF" : Mpc.text
+            color: (hover.hovered && root.danger) ? Mpc.lin("#FFFFFF") : Mpc.text
             font.pixelSize: 13
             font.family: "Segoe UI Symbol"
         }

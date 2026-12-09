@@ -25,6 +25,7 @@ public:
 
     bool displayHdrActive() const override;
     double displaySdrWhiteNits() const override;
+    double displayPeakNits() const override;
 
     QString hardwareDecoderName() const override { return QStringLiteral("d3d11va"); }
     QString hardwareDecoderLabel() const override { return QStringLiteral("D3D11VA"); }

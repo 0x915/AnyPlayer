@@ -120,12 +120,12 @@ Item {
         width: remoteLabel.implicitWidth + 10
         height: 18
         radius: app.ui.radius
-        color: "#CC1F3A5F"
+        color: Mpc.lin("#CC1F3A5F")
         Text {
             id: remoteLabel
             anchors.centerIn: parent
             text: "REMOTE"
-            color: "#B8D8FF"
+            color: Mpc.lin("#B8D8FF")
             font.pixelSize: 9
             font.bold: true
         }

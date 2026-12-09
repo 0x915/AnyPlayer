@@ -2,6 +2,7 @@
 #include "app_controller.h"
 
 #include "cpap/input/input_router.h"
+#include "cpap/pipeline/net_file.h"
 #include "cpap/player/player_service.h"
 
 #include "platform/platform.h"
@@ -16,6 +17,7 @@
 #include <QGuiApplication>
 #include <QHash>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QStyleHints>
 #include <QTimer>
 #include <QWindow>
@@ -158,14 +160,20 @@ void AppController::setSidePanelVisible(bool visible) {
     emit sidePanelVisibleChanged();
 }
 
-bool AppController::leftPanelVisible() const {
-    return settings_->get(QStringLiteral("ui/leftPanel"), false).toBool();
+QString AppController::dockSide() const {
+    // 只启用左右其中一边；非法值一律回落到 right（历史默认）。
+    const QString side = settings_->get(QStringLiteral("ui/dockSide"), QStringLiteral("right"))
+                             .toString();
+    return side == QLatin1String("left") ? side : QStringLiteral("right");
 }
 
-void AppController::setLeftPanelVisible(bool visible) {
-    if (leftPanelVisible() == visible) return;
-    settings_->set(QStringLiteral("ui/leftPanel"), visible);
-    emit leftPanelVisibleChanged();
+void AppController::setDockSide(const QString& side) {
+    const QString normalized = side == QLatin1String("left") ? side : QStringLiteral("right");
+    const bool stored = settings_->contains(QStringLiteral("ui/dockSide"));
+    // 值与默认相同也可能需要落盘（首次迁移时 dockSide() 已经返回默认值）
+    if (stored && dockSide() == normalized) return;
+    settings_->set(QStringLiteral("ui/dockSide"), normalized);
+    emit dockSideChanged();
 }
 
 void AppController::setUiScaleOverride(double scale) {
@@ -190,6 +198,16 @@ bool AppController::nativeVideo() const {
 
 bool AppController::windowChromeAvailable() const {
     return cpap::platform().hasDesktopWindowChrome();
+}
+
+double AppController::hdrWhiteScale() const {
+    // 平台层在创建窗口之前算好（见 WinPlatform::configureGraphics），
+    // QML 主题用它把 sRGB 颜色换算到 scRGB 线性空间。
+    const QVariant v = QCoreApplication::instance()
+                           ? QCoreApplication::instance()->property("cpapHdrWhiteScale")
+                           : QVariant();
+    const double scale = v.isValid() ? v.toDouble() : 1.0;
+    return scale > 0.0 ? scale : 1.0;
 }
 
 QString AppController::uiMode() const {
@@ -228,7 +246,18 @@ void AppController::openUrl(const QUrl& url) {
     saveResumePosition();
     currentUrl_ = url.toString();
 
-    const cpap::PlayableTarget playable = cpap::platform().resolvePlayable(url);
+    // 网络协议：把内存里的凭据拼进交给 FFmpeg 的 URL（SMB 由我们自己的读取源处理）。
+    QUrl networkPlayUrl = url;
+    const std::string rawUrl = url.toString().toStdString();
+    if (cpap::net::isNetworkUrl(rawUrl)) {
+        const cpap::net::Url parsed = cpap::net::Url::parse(rawUrl);
+        if (parsed.valid && parsed.scheme != "smb" && parsed.scheme != "smb1") {
+            const cpap::net::Url authed = cpap::net::CredentialStore::instance().withCredentials(parsed);
+            networkPlayUrl = QUrl(QString::fromStdString(authed.str(true)));
+        }
+    }
+
+    const cpap::PlayableTarget playable = cpap::platform().resolvePlayable(networkPlayUrl);
     if (playable.path.isEmpty()) {
         showToast(tr("无法读取该文件（权限或格式）"));
         return;
@@ -250,7 +279,7 @@ void AppController::openUrl(const QUrl& url) {
     player_->setMuted(settings_->get(QStringLiteral("audio/muted"), false).toBool());
     pushSubtitleOptions();
 
-    qInfo() << "[cpap] open" << url.toString() << "->" << target
+    qInfo() << "[cpap] open" << url.toString()
             << "backend=" << player_->backendName()
             << "resume=" << pendingResumeMs_;
     const QUrl playUrl = target.contains(QStringLiteral("://"))
@@ -748,13 +777,48 @@ QString AppController::parentPath(const QString& path) const {
 }
 
 QString AppController::normalizeSharePath(const QString& path) const {
+    // 自带网络客户端处理 scheme://（不再翻译成系统 UNC / 挂载点）。
+    if (cpap::net::isNetworkUrl(path.toStdString()))
+        return path;
     // 平台差异（smb:// → UNC）留在 src/platform。
     return cpap::platform().normalizeNetworkPath(path);
+}
+
+bool AppController::isNetworkPath(const QString& path) const {
+    return cpap::net::isNetworkUrl(path.toStdString());
+}
+
+bool AppController::setNetworkCredentials(const QString& url, const QString& user,
+                                          const QString& password, const QString& domain) {
+    std::string error;
+    const cpap::net::Url parsed =
+        cpap::net::Url::parse(url.toStdString(), &error);
+    if (!parsed.valid)
+        return false;
+    cpap::net::Credentials credentials;
+    credentials.user = user.toStdString();
+    credentials.password = password.toStdString();
+    credentials.domain = domain.toStdString();
+    cpap::net::CredentialStore::instance().set(parsed.hostKey(), credentials);
+    return true;
+}
+
+void AppController::clearNetworkCredentials(const QString& url) {
+    std::string error;
+    const cpap::net::Url parsed =
+        cpap::net::Url::parse(url.toStdString(), &error);
+    if (parsed.valid)
+        cpap::net::CredentialStore::instance().remove(parsed.hostKey());
 }
 
 QUrl AppController::pathToUrl(const QString& path) const {
     if (path.isEmpty())
         return {};
+    // scheme://：网络位置原样交给播放/浏览管线。
+    static const QRegularExpression scheme(
+        QStringLiteral("^[A-Za-z][A-Za-z0-9+.-]*://"));
+    if (scheme.match(path).hasMatch())
+        return QUrl(path, QUrl::TolerantMode);
     return QUrl::fromLocalFile(QDir::fromNativeSeparators(path));
 }
 

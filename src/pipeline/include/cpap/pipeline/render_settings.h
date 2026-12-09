@@ -58,6 +58,7 @@ struct OutputSpec {
     int bitDepth = 8;                 ///< 8 / 10 / 16
     bool hdrSupported = false;        ///< 显示器当前是否处于 HDR 模式
     double sdrWhiteNits = 203.0;      ///< SDR 白点映射到 HDR 的参考亮度
+    double peakNits = 0.0;            ///< 显示器峰值亮度（0 = 未知，按 1000 处理）
 };
 
 /// 完整渲染设置（UI 唯一的算法入口）。

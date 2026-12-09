@@ -33,7 +33,7 @@ Rectangle {
     radius: isFloating ? app.ui.radius : 0
     color: Mpc.face
     border.width: isFloating ? 1 : 0
-    border.color: "#4A4A4A"
+    border.color: Mpc.lin("#4A4A4A")
     clip: true
 
     // 停靠模式的左侧分隔线
@@ -168,7 +168,7 @@ Rectangle {
             anchors.fill: parent
             color: "transparent"
             border.width: 2
-            border.color: "#5A5A5A"
+            border.color: Mpc.lin("#5A5A5A")
             radius: app.ui.radius
         }
     }

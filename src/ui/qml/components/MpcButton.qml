@@ -38,7 +38,7 @@ Button {
             if (!root.enabled) return "transparent"
             if (root.down) return Mpc.facePressed
             if (root.hovered) return Mpc.faceHover
-            return root.tool ? "transparent" : "#2A2A2A"
+            return root.tool ? "transparent" : Mpc.lin("#2A2A2A")
         }
         border.width: root.tool ? 0 : 1
         border.color: root.tool ? "transparent" : Mpc.border

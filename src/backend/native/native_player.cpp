@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include "backend/native/native_player.h"
+#include "platform/platform.h"
 
 #include <QDebug>
 #include <QMetaObject>
@@ -130,6 +131,7 @@ void NativePlayer::attachPresentTarget(quintptr d3d11Texture, int width, int hei
     target_.height = height;
     target_.colorSpace = hdr ? pipeline::OutputColorSpace::ScRgbLinear
                              : pipeline::OutputColorSpace::SdrRec709;
+    target_.peakNits = cpap::platform().displayPeakNits();
 
     // 渲染改由场景图的渲染线程驱动：libplacebo 与 Qt RHI 共用同一 D3D11 设备时，
     // 必须在同一个线程里串行使用，否则会争用立即上下文而卡死。
@@ -987,7 +989,8 @@ bool NativePlayer::startRendering(std::string* err)
                                 : pipeline::OutputColorSpace::SdrRec709;
     out.bitDepth = hdrOutput_ ? 16 : 8;
     out.hdrSupported = hdrOutput_;
-    out.sdrWhiteNits = 203.0;
+    out.sdrWhiteNits = cpap::platform().displaySdrWhiteNits();
+    out.peakNits = cpap::platform().displayPeakNits();
 
     if (!gpuContext_) {
         vk_ = std::make_unique<pipeline::VkContext>();
@@ -1011,6 +1014,7 @@ bool NativePlayer::startRendering(std::string* err)
     target_.height = out.height;
     target_.bitDepth = out.bitDepth;
     target_.colorSpace = out.colorSpace;
+    target_.peakNits = out.peakNits;
 
 #if defined(Q_OS_WIN)
     if (zeroCopy_ && presentTarget_) {

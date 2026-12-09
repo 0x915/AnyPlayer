@@ -213,7 +213,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         height: 4
         radius: app.ui.radius
-        color: "#3A3A3A"
+        color: Mpc.lin("#3A3A3A")
 
         Rectangle {
             width: root.shownFraction * parent.width
@@ -233,7 +233,7 @@ Item {
                 y: (track.height - height) / 2
                 width: 1
                 height: track.height + 6
-                color: "#E8E8E8"
+                color: Mpc.lin("#E8E8E8")
                 opacity: 0.55
             }
         }
@@ -246,7 +246,7 @@ Item {
             y: (track.height - height) / 2
             width: 2
             height: track.height + 6
-            color: "#FFFFFF"
+            color: Mpc.lin("#FFFFFF")
             opacity: 0.75
         }
     }

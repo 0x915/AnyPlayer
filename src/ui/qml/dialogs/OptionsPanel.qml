@@ -151,6 +151,8 @@ Item {
         property bool keepAspectOnResize: false
         // 侧板栏呈现方式：docked（分屏）/ overlay（悬浮，失焦自动隐藏）
         property string sidePanelMode: "docked"
+        // 侧板栏停靠侧：left（左侧）/ right（右侧）。只会启用其中一边。
+        property string dockSide: "right"
 
         // 工具栏
         property string toolbarLayout: ""
@@ -201,8 +203,8 @@ Item {
         property bool subtitleVisible: true
         property int subtitleFontSize: 55
         property string subtitleFontFamily: "sans-serif"
-        property string subtitlePrimaryColor: "#FFFFFF"
-        property string subtitleOutlineColor: "#000000"
+        property string subtitlePrimaryColor: Mpc.lin("#FFFFFF")
+        property string subtitleOutlineColor: Mpc.lin("#000000")
         property int subtitleOutlineWidth: 2
         property int subtitleShadow: 0
         property bool subtitleBold: false
@@ -227,6 +229,7 @@ Item {
         draft.titleBarFileName = app.settings.get("ui/titleBarFileName", true)
         draft.keepAspectOnResize = app.settings.get("ui/keepAspectOnResize", false)
         draft.sidePanelMode = app.settings.get("ui/sidePanelMode", "docked")
+        draft.dockSide = app.dockSide
 
         draft.toolbarLayout = app.settings.get("ui/toolbar/layout", Toolbar.defaultLayout)
 
@@ -269,8 +272,8 @@ Item {
         draft.subtitleVisible = app.settings.get("subtitles/visible", true)
         draft.subtitleFontSize = app.settings.get("subtitles/fontSize", 55)
         draft.subtitleFontFamily = app.settings.get("subtitles/fontFamily", "sans-serif")
-        draft.subtitlePrimaryColor = app.settings.get("subtitles/primaryColor", "#FFFFFF")
-        draft.subtitleOutlineColor = app.settings.get("subtitles/outlineColor", "#000000")
+        draft.subtitlePrimaryColor = app.settings.get("subtitles/primaryColor", Mpc.lin("#FFFFFF"))
+        draft.subtitleOutlineColor = app.settings.get("subtitles/outlineColor", Mpc.lin("#000000"))
         draft.subtitleOutlineWidth = app.settings.get("subtitles/outlineWidth", 2)
         draft.subtitleShadow = app.settings.get("subtitles/shadow", 0)
         draft.subtitleBold = app.settings.get("subtitles/bold", false)
@@ -293,6 +296,8 @@ Item {
         app.settings.set("ui/titleBarFileName", draft.titleBarFileName)
         app.settings.set("ui/keepAspectOnResize", draft.keepAspectOnResize)
         app.settings.set("ui/sidePanelMode", draft.sidePanelMode)
+        // 停靠侧走 app.dockSide：它会立刻通知主窗体重排面板占位
+        app.dockSide = draft.dockSide
 
         app.settings.set("ui/toolbar/layout",
                           draft.toolbarLayout.length > 0 ? draft.toolbarLayout : Toolbar.defaultLayout)
@@ -394,7 +399,7 @@ Item {
                 Layout.fillWidth: panel.narrow
                 Layout.fillHeight: true
                 visible: !panel.narrow || !panel.showPageOnly
-                color: "#171717"
+                color: Mpc.lin("#171717")
                 radius: app.ui.radius
                 border.width: 1
                 border.color: Mpc.border
@@ -414,7 +419,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 visible: !panel.narrow || panel.showPageOnly
-                color: "#1B1B1B"
+                color: Mpc.lin("#1B1B1B")
                 radius: app.ui.radius
                 border.width: 1
                 border.color: Mpc.border
@@ -611,6 +616,22 @@ Item {
                                         }
 
                                         OptRow {
+                                            label: qsTr("侧板栏位置")
+                                            OptCombo {
+                                                draft: panel.draftRef
+                                                key: "dockSide"
+                                                values: ["left", "right"]
+                                                labels: [qsTr("左侧"), qsTr("右侧")]
+                                                Layout.preferredWidth: 200
+                                            }
+                                            Text {
+                                                text: qsTr("另一侧不显示")
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+
+                                        OptRow {
                                             label: qsTr("侧板栏显示")
                                             OptCombo {
                                                 draft: panel.draftRef
@@ -624,7 +645,7 @@ Item {
                                         Text {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
-                                            text: qsTr("分屏：动态模式下窗口向右变宽，画面尺寸不变；"
+                                            text: qsTr("分屏：动态模式下窗口向该侧变宽，画面尺寸不变；"
                                                        + "固定模式下窗口改不了，面板只能挤占画面。"
                                                        + "悬浮：面板浮在画面之上，点面板以外的地方即收起。")
                                             color: Mpc.textDim
@@ -659,15 +680,15 @@ Item {
                                                 displayText: app.i18n.displayName(currentText)
                                                 onActivated: app.i18n.language = app.i18n.availableLanguages[index]
 
-                                                palette.window: "#1A1A1A"
+                                                palette.window: Mpc.lin("#1A1A1A")
                                                 palette.text: Mpc.text
                                                 palette.buttonText: Mpc.text
-                                                palette.button: "#1A1A1A"
+                                                palette.button: Mpc.lin("#1A1A1A")
                                                 palette.mid: Mpc.border
                                                 palette.highlight: Mpc.highlight
                                                 palette.highlightedText: Mpc.highlightText
                                                 background: Rectangle {
-                                                    color: "#1A1A1A"
+                                                    color: Mpc.lin("#1A1A1A")
                                                     radius: app.ui.radius
                                                     border.width: 1
                                                     border.color: languageCombo.activeFocus ? Mpc.accent : Mpc.border
@@ -879,7 +900,7 @@ Item {
                                     Rectangle {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        color: "#171717"
+                                        color: Mpc.lin("#171717")
                                         radius: app.ui.radius
                                         border.width: 1
                                         border.color: Mpc.border
@@ -902,7 +923,7 @@ Item {
                                                 height: app.hasTouch ? 36 : 28
                                                 radius: app.ui.radius
                                                 color: ListView.isCurrentItem ? Mpc.highlight
-                                                                              : (availableHover.hovered ? "#262626" : "transparent")
+                                                                              : (availableHover.hovered ? Mpc.lin("#262626") : "transparent")
 
                                                 HoverHandler { id: availableHover }
 
@@ -965,7 +986,7 @@ Item {
                                     Rectangle {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
-                                        color: "#171717"
+                                        color: Mpc.lin("#171717")
                                         radius: app.ui.radius
                                         border.width: 1
                                         border.color: Mpc.border
@@ -988,7 +1009,7 @@ Item {
                                                 height: app.hasTouch ? 36 : 28
                                                 radius: app.ui.radius
                                                 color: ListView.isCurrentItem ? Mpc.highlight
-                                                                              : (currentHover.hovered ? "#262626" : "transparent")
+                                                                              : (currentHover.hovered ? Mpc.lin("#262626") : "transparent")
 
                                                 HoverHandler { id: currentHover }
 
@@ -1118,7 +1139,7 @@ Item {
                                 Rectangle {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
-                                    color: "#171717"
+                                    color: Mpc.lin("#171717")
                                     radius: app.ui.radius
                                     border.width: 1
                                     border.color: Mpc.border
@@ -1136,7 +1157,7 @@ Item {
                                             width: ListView.view.width
                                             height: 26
                                             radius: app.ui.radius
-                                            color: index % 2 === 0 ? "#1D1D1D" : "transparent"
+                                            color: index % 2 === 0 ? Mpc.lin("#1D1D1D") : "transparent"
 
                                             Text {
                                                 anchors.left: parent.left
@@ -2062,7 +2083,7 @@ Item {
                                             MpcTextField {
                                                 Layout.fillWidth: true
                                                 text: draft.subtitlePrimaryColor
-                                                placeholderText: "#FFFFFF"
+                                                placeholderText: Mpc.lin("#FFFFFF")
                                                 onEditingFinished: {
                                                     draft.subtitlePrimaryColor = text
                                                     draft.touch()
@@ -2074,7 +2095,7 @@ Item {
                                             MpcTextField {
                                                 Layout.fillWidth: true
                                                 text: draft.subtitleOutlineColor
-                                                placeholderText: "#000000"
+                                                placeholderText: Mpc.lin("#000000")
                                                 onEditingFinished: {
                                                     draft.subtitleOutlineColor = text
                                                     draft.touch()

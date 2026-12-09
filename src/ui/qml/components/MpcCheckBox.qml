@@ -23,15 +23,15 @@ CheckBox {
         width: 15
         height: 15
         radius: app.ui.radius
-        color: root.checked ? Mpc.accent : "#1A1A1A"
+        color: root.checked ? Mpc.accent : Mpc.lin("#1A1A1A")
         border.width: 1
-        border.color: root.activeFocus ? Mpc.accent : "#4A4A4A"
+        border.color: root.activeFocus ? Mpc.accent : Mpc.lin("#4A4A4A")
 
         Text {
             anchors.centerIn: parent
             text: "✓"
             visible: root.checked
-            color: "#101010"
+            color: Mpc.lin("#101010")
             font.pixelSize: 12
             font.bold: true
         }

@@ -28,10 +28,9 @@ ApplicationWindow {
     property rect normalGeometry: Qt.rect(0, 0, 1200, 720)
     // 内嵌 UI 模式（Android 默认）：子窗口全部嵌入主窗口，变成浮动面板 + 侧板栏。
     readonly property bool embedded: app.embeddedUi
+    /// 侧板栏页签（只有一条侧板栏；停靠在哪一侧由设置 ui/dockSide 决定）
     property int dockTabIndex: 0
-    property int leftDockTabIndex: 0
-    readonly property var leftDockTabs: [{ label: qsTr("文件管理器") }]
-    readonly property var dockTabs: [qsTr("播放列表"), qsTr("信息"), qsTr("字幕")]
+    readonly property var dockTabs: [qsTr("文件管理器"), qsTr("播放列表"), qsTr("信息"), qsTr("字幕")]
 
     // ---------- UI 布局模式（手动切换，用于测试） ----------
     // 自动切换（按窗口短边/宽度判定桌面/平板/手机）已移除，规则待补；
@@ -53,8 +52,10 @@ ApplicationWindow {
         if (app.windowChromeAvailable && window.width >= 1000) return "floating"
         return "docked"
     }
-    // 设置变更后重新求值（settings.get 不是可绑定属性）
+    /// 设置变更后重新求值（settings.get 不是可绑定属性）
     property int settingsRevision: 0
+    /// Component.onCompleted 之前 geom 还是占位值：这期间不要让面板几何同步/写窗口
+    property bool geometryReady: false
 
     // 进度条帧预览的采样网格（设置 → 播放 → 进度条帧预览）
     readonly property string previewMode: {
@@ -104,7 +105,6 @@ ApplicationWindow {
     }
     function panelLengthItem(key) {
         if (key === "ui/sidePanelWidth") return app.ui.sidePanelWidth
-        if (key === "ui/leftPanelWidth") return app.ui.leftPanelWidth
         return null
     }
     /// 老配置里的尺寸是「当时的逻辑像素」，首次升级时按当前 DPR 换算一次；
@@ -113,7 +113,7 @@ ApplicationWindow {
         if (app.settings.get("ui/sizeUnit", 0) < 1) {
             const dpr = window.uiScale
             const keys = ["ui/windowWidth", "ui/windowHeight", "ui/windowX", "ui/windowY",
-                          "ui/sidePanelWidth", "ui/leftPanelWidth"]
+                          "ui/sidePanelWidth"]
             for (var i = 0; i < keys.length; ++i) {
                 if (app.settings.contains(keys[i]))
                     app.settings.set(keys[i], Math.round(app.settings.get(keys[i], 0) * dpr))
@@ -133,11 +133,25 @@ ApplicationWindow {
         }
     }
     /// 侧板栏宽度写回（UI 数值属性内部即改即写），同时更新几何模型里的期望宽度
-    function savePanelWidth(key, value) {
-        const item = window.panelLengthItem(key)
-        if (item)
-            item.value = Math.round(value)
+    function savePanelWidth(value) {
+        app.ui.sidePanelWidth.value = Math.round(value)
         window.rememberPanelWidths()
+    }
+    /// 老配置迁移：以前左右两条侧板栏各有开关与宽度，现在只有一条（`ui/dockSide`）。
+    /// 只在 `ui/dockSide` 缺失时跑一次：原来独用左侧板栏 → 迁到左边并沿用它的宽度。
+    function migrateDockSide() {
+        if (app.settings.contains("ui/dockSide"))
+            return
+        const leftWasOn = app.settings.get("ui/leftPanel", false)
+        const rightWasOn = app.settings.get("ui/sidePanel", true)
+        if (leftWasOn && !rightWasOn) {
+            app.dockSide = "left"
+            const old = app.settings.get("ui/leftPanelWidth", 0)
+            if (old > 0 && window.uiScale > 0)
+                app.ui.sidePanelWidth.value = Math.round(old / window.uiScale)
+        } else {
+            app.dockSide = "right"
+        }
     }
     readonly property bool windowResizable:
         app.windowChromeAvailable && !window.maximized && !app.fullscreen
@@ -172,26 +186,45 @@ ApplicationWindow {
         ? "dynamic" : "fixed"
     readonly property bool dynamicWindow: windowSizeMode === "dynamic"
 
+    // ---------- 侧板栏（单实例） ----------
+    // 左右只是「停靠位置」：由设置 ui/dockSide 决定；没启用的那一侧完全不占位、不可见。
+    readonly property bool dockOnLeft: app.dockSide === "left"
     // 侧板栏呈现：docked（分屏占位）/ overlay（悬浮在画面上，失焦自动隐藏）
     readonly property string sidePanelMode: {
         settingsRevision
         return app.settings.get("ui/sidePanelMode", "docked")
     }
     readonly property bool sidePanelOverlay: sidePanelMode === "overlay"
+    /// 面板是否可见（等价于以前的 sidecarVisible）
+    readonly property bool dockVisible: app.sidePanelVisible && !window.phoneLayout
+                                        && (!app.fullscreen || window.sidePanelOverlay)
+    /// 面板占用的宽度（用哪边就是哪边的已生效宽度；0 = 收起 / 悬浮不占位）。
+    /// 换边过程中有一帧「新那一侧还是 0、旧那一侧还没收回」，这里回落到另一侧的宽度，
+    /// 避免面板先缩到最小再弹回（那会让内容区多做一次无意义的布局/重绘）。
+    readonly property int dockSpan: {
+        const own = window.dockOnLeft ? window.geom.left : window.geom.right
+        if (own > 0)
+            return own
+        return window.dockVisible ? Math.max(window.geom.left, window.geom.right) : 0
+    }
+    /// 面板期望宽度（存盘值，按当前停靠侧取；收起时也保留）
+    readonly property int dockDesiredWidth: window.dockOnLeft ? window.geom.dockLeft
+                                                              : window.geom.dockRight
     /// 悬浮模式的宽度：不超过期望宽度，且始终给画面留出 160
-    readonly property int sidecarOverlayWidth:
-        Math.max(160, Math.min(window.geom.dockRight, window.width - 160))
-    /// 侧板栏上边界：标题栏归主窗体所有、横跨整窗，两侧板栏都在它下面
+    readonly property int dockOverlayWidth:
+        Math.max(160, Math.min(window.dockDesiredWidth, window.width - 160))
+    /// 侧板栏上边界：标题栏归主窗体所有、横跨整窗，面板都在它下面
     readonly property int sidecarTop:
         (app.windowChromeAvailable && !app.fullscreen) ? window.chromeTop : 0
 
     /// 几何状态：**唯一状态源**（规则与自检见 scripts/ui-geometry-model.py 与
     /// theme/UiGeometry.js）。面板宽度、窗口尺寸全部由它推导，不再各自维护计数器。
     /// 初始值只是占位，Component.onCompleted → restoreWindowGeometry() 会用真实工作区重建。
+    /// 只启用一条侧板栏：停靠的那一侧拿宽度，另一侧恒为 0。
     property var geom: UiGeometry.make({ x: 0, y: 0, width: 1920, height: 1080 },
                                        1200, 0,
-                                       app.ui.leftPanelWidth.value,
-                                       app.ui.sidePanelWidth.value,
+                                       window.dockOnLeft ? app.ui.sidePanelWidth.value : 0,
+                                       window.dockOnLeft ? 0 : app.ui.sidePanelWidth.value,
                                        false, false, 720)
 
     /// 窗口几何被其它途径（缩放手柄 / 最大化 / 外部移动）改动后同步进模型。
@@ -223,48 +256,80 @@ ApplicationWindow {
             window.saveWindowGeometry()
     }
 
+    /// 面板只能「从画面里挖」的路径（窗口外侧贴边 / 固定窗口 / 初始化兜底）：
+    /// 面板保持期望宽度，但至少给画面留 160；窗口比面板还窄时才继续压面板。
+    function dockWithoutGrowing(g, on) {
+        if (window.dockOnLeft) {
+            g = UiGeometry.setLeftVisibleFixed(g, on)
+            return on ? UiGeometry.resizeLeftFixed(g, g.left) : g
+        }
+        g = UiGeometry.setRightVisibleFixed(g, on)
+        return on ? UiGeometry.resizeRightFixed(g, g.right) : g
+    }
+
     /// 开关面板（同步应用：显隐与几何同一帧完成，避免一帧闪移）。
+    /// 只有一条侧板栏：启用的那一侧占位，另一侧恒为 0。
+    /// 窗口外侧已经贴住（或越过）工作区边界、根本长不出宽度时，退化成「从画面里挖」——
+    /// 否则 geom 里那一侧仍然是 0、而面板又必须显示，就会被画在画面上面（看起来像浮动面板）。
     function syncPanelWindowWidth() {
+        window.rememberPanelWidths()   // 期望宽度跟着停靠侧走（另一侧清零）
         var g = UiGeometry.withWork(window.geom, app.workArea(window))
         const dynamic = window.dynamicWindow
-        const leftOn = app.leftPanelVisible && !window.phoneLayout
-        const rightOn = app.sidePanelVisible && !window.phoneLayout && !window.sidePanelOverlay
-        g = dynamic ? UiGeometry.setLeftVisible(g, leftOn)
-                    : UiGeometry.setLeftVisibleFixed(g, leftOn)
-        g = dynamic ? UiGeometry.setRightVisible(g, rightOn)
-                    : UiGeometry.setRightVisibleFixed(g, rightOn)
+        const on = window.dockVisible && !window.sidePanelOverlay
+        if (window.dockOnLeft) {
+            g = dynamic ? UiGeometry.setLeftVisible(g, on)
+                        : window.dockWithoutGrowing(g, on)
+            if (on && g.left < g.dockLeft)
+                g = window.dockWithoutGrowing(g, on)
+            g = dynamic ? UiGeometry.setRightVisible(g, false)
+                        : UiGeometry.setRightVisibleFixed(g, false)
+        } else {
+            g = dynamic ? UiGeometry.setRightVisible(g, on)
+                        : window.dockWithoutGrowing(g, on)
+            if (on && g.right < g.dockRight)
+                g = window.dockWithoutGrowing(g, on)
+            g = dynamic ? UiGeometry.setLeftVisible(g, false)
+                        : UiGeometry.setLeftVisibleFixed(g, false)
+        }
         window.applyGeom(g, true)
     }
 
-    /// 中缝拖动（左板栏）：返回实际生效宽度。
-    function resizeLeftDockTo(w) {
+    /// 中缝拖动：按当前停靠侧改对应那条边。返回实际生效宽度。
+    function resizeDockTo(w) {
         var g = UiGeometry.withWork(window.geom, app.workArea(window))
-        g = window.dynamicWindow ? UiGeometry.resizeLeftTo(g, Math.round(w))
-                                 : UiGeometry.resizeLeftFixed(g, Math.round(w))
+        if (window.dockOnLeft)
+            g = window.dynamicWindow ? UiGeometry.resizeLeftTo(g, Math.round(w))
+                                     : UiGeometry.resizeLeftFixed(g, Math.round(w))
+        else
+            g = window.dynamicWindow ? UiGeometry.resizeRightTo(g, Math.round(w))
+                                     : UiGeometry.resizeRightFixed(g, Math.round(w))
         window.applyGeom(g, false)
-        return window.geom.left
+        return window.dockSpan
     }
 
-    /// 中缝拖动（右板栏）：返回实际生效宽度。
-    function resizeSidecarTo(w) {
-        var g = UiGeometry.withWork(window.geom, app.workArea(window))
-        g = window.dynamicWindow ? UiGeometry.resizeRightTo(g, Math.round(w))
-                                 : UiGeometry.resizeRightFixed(g, Math.round(w))
-        window.applyGeom(g, false)
-        return window.geom.right
-    }
-
-    /// 保存期望宽度（开关面板时不清零，下次打开沿用）。
+    /// 保存期望宽度（收起时不清零，下次打开沿用）。
     function rememberPanelWidths() {
+        const w = app.ui.sidePanelWidth.value
         window.geom = UiGeometry.withDocks(window.geom,
-                                           app.ui.leftPanelWidth.value,
-                                           app.ui.sidePanelWidth.value)
+                                           window.dockOnLeft ? w : 0,
+                                           window.dockOnLeft ? 0 : w)
+    }
+
+    /// 把侧板栏挪到另一侧（面板标签栏右端的快捷按钮；等价于设置 → 界面 → 侧板栏位置）。
+    /// 真正的位移由 dockSideChanged 的同一条同步路径完成（窗口总宽不变、画面整列平移）。
+    function toggleDockSide() {
+        app.dockSide = window.dockOnLeft ? "right" : "left"
     }
 
     Connections {
         target: app
-        function onSidePanelVisibleChanged() { window.syncPanelWindowWidth() }
-        function onLeftPanelVisibleChanged() { window.syncPanelWindowWidth() }
+        function onSidePanelVisibleChanged() {
+            if (window.geometryReady) window.syncPanelWindowWidth()
+        }
+        function onDockSideChanged() {
+            // 换边：期望宽度搬到新那一侧，再按新那一侧展开/收起（同一帧内完成）
+            if (window.geometryReady) window.syncPanelWindowWidth()
+        }
         function onFullscreenChanged() {
             window.applyWindowShape()
             window.syncPanelWindowWidth()
@@ -292,9 +357,10 @@ ApplicationWindow {
                 window.syncPanelWindowWidth()
             }
         } else {
+            // 记的是**主窗体**几何（不是视频列宽）：还原时必须一次给回同样的窗口尺寸，
+            // 否则面板宽度会被当成视频列宽度重新加一遍，视频区直接被挤到下限。
             window.normalGeometry = Qt.rect(window.x, window.y,
-                                            Math.max(1, UiGeometry.video(window.geom)),
-                                            window.height)
+                                            Math.max(1, window.width), window.height)
             const wa = app.workArea(window)
             if (wa.width > 0) {
                 window.maximized = true
@@ -320,14 +386,22 @@ ApplicationWindow {
                                                     : wa.x + Math.max(0, (wa.width - vw) / 2)
         const vy = (rememberPos && posProp.present) ? Math.round(posProp.value.y)
                                                     : wa.y + Math.max(0, (wa.height - vh) / 2)
-        const dockL = app.ui.leftPanelWidth.value
-        const dockR = app.ui.sidePanelWidth.value
-        const leftOn = app.leftPanelVisible && !window.phoneLayout
-        const rightOn = app.sidePanelVisible && !window.phoneLayout && !window.sidePanelOverlay
+        const dockWidth = app.ui.sidePanelWidth.value
+        const dockL = window.dockOnLeft ? dockWidth : 0
+        const dockR = window.dockOnLeft ? 0 : dockWidth
+        const leftOn = window.dockVisible && window.dockOnLeft && !window.sidePanelOverlay
+        const rightOn = window.dockVisible && !window.dockOnLeft && !window.sidePanelOverlay
         // 初始状态一次性由模型构造（含面板宽度与工作区限制），只做一次布局。
-        window.applyGeom(UiGeometry.make(wa, vw, vx, dockL, dockR,
-                                         leftOn && window.dynamicWindow,
-                                         rightOn && window.dynamicWindow, vh), false)
+        var g = UiGeometry.make(wa, vw, vx, dockL, dockR,
+                                leftOn && window.dynamicWindow,
+                                rightOn && window.dynamicWindow, vh)
+        // 外侧贴住工作区、面板没能拿到宽度时同样退化成「从画面里挖」，避免启动后
+        // 面板浮在画面上（与 syncPanelWindowWidth 的兜底一致）
+        if (rightOn && g.right < g.dockRight)
+            g = window.dockWithoutGrowing(g, true)
+        if (leftOn && g.left < g.dockLeft)
+            g = window.dockWithoutGrowing(g, true)
+        window.applyGeom(g, false)
     }
 
     function saveWindowGeometry() {
@@ -349,19 +423,10 @@ ApplicationWindow {
     //   动态窗口 + 分屏 → 窗口变宽，内容区尺寸与位置完全不变；
     //   固定窗口 + 分屏 → 系统不给 App 改窗口，面板只能从内容区里挖，画面随之变小；
     //   悬浮          → 面板浮在画面之上，不占位（失焦自动隐藏）。
-    readonly property bool sidecarVisible: app.sidePanelVisible && !window.phoneLayout
-                                           && (!app.fullscreen || window.sidePanelOverlay)
-    /// 面板以「撑宽窗口」的方式获得宽度
-    readonly property bool sidecarExpanded: window.sidecarVisible && !window.sidePanelOverlay
-                                            && window.dynamicWindow
-    /// 面板在布局里占据的宽度（悬浮模式 / 关闭时为 0）—— 由几何模型给出
-    readonly property int sidecarWidth: window.geom.right
+    // 面板宽度 / 可见 / 停靠侧见上方「侧板栏（单实例）」一节。
     /// 播放器内容区（标题栏 + 画面 + 进度条 + 工具栏）的宽度
     readonly property int playerContentWidth:
         Math.max(160, window.geom.w - window.geom.right - window.geom.left)
-    /// 左侧板栏（预留，默认关闭；开关状态与宽度都持久化在设置里）
-    readonly property bool leftDockVisible: window.geom.left > 0
-    readonly property int leftDockSpan: window.geom.left
 
     // 调整窗口大小时锁定画面宽高比（设置 → 界面 → 窗口）
     // 只在动态窗口模式下成立：固定窗口模式下尺寸不由 App 决定，只能做画面内留黑边适配。
@@ -377,14 +442,14 @@ ApplicationWindow {
     /// 重新分配时不会被误判成窗口缩放，而内容区真的变了（被最小宽度/工作区余量夹住、
     /// 左侧板栏开关、分屏↔悬浮切换等）就会被立刻修正回来。
     readonly property int contentWidth:
-        Math.max(1, window.width - window.sidecarWidth - window.leftDockSpan)
+        Math.max(1, window.width - window.geom.right - window.geom.left)
     readonly property int contentHeight:
         Math.max(1, window.height - window.videoChromeHeight)
 
     /// 把当前的等比缩放参数推给平台层（Windows 用 WM_SIZING 钩子实现）。
     function syncResizeAspectLock() {
         app.setResizeAspectLock(window, window.keepAspectOnResize && window.videoAspect > 0,
-                                window.videoAspect, window.sidecarWidth,
+                                window.videoAspect, window.dockSpan,
                                 window.videoChromeHeight)
     }
     onKeepAspectOnResizeChanged: {
@@ -394,9 +459,9 @@ ApplicationWindow {
         window.noteContentSettled()
     }
     onVideoAspectChanged: syncResizeAspectLock()
-    // 延迟一拍：同步调用会在 sidecarWidth 自己的求值链里首次创建原生窗口并回写尺寸，
+    // 延迟一拍：同步调用会在 dockSpan 自己的求值链里首次创建原生窗口并回写尺寸，
     // 从而在属性求值过程中再次触发该属性，Qt 会报 binding loop。
-    onSidecarWidthChanged: Qt.callLater(window.syncResizeAspectLock)
+    onDockSpanChanged: Qt.callLater(window.syncResizeAspectLock)
     onVideoChromeHeightChanged: syncResizeAspectLock()
 
     // 平台无关的兜底：尺寸稳定后把「画面区」拉回视频宽高比。
@@ -494,7 +559,7 @@ ApplicationWindow {
             // 纵向变化：宽度跟随高度（右边伸展，左边与顶边不动）
             newW = Math.max(window.minimumWidth,
                             Math.round(contentH * window.videoAspect)
-                            + window.sidecarWidth + window.leftDockSpan)
+                            + window.geom.right + window.geom.left)
         } else {
             // 横向变化：高度跟随宽度（顶边不动）
             newH = Math.round(contentW / window.videoAspect) + window.videoChromeHeight
@@ -516,19 +581,61 @@ ApplicationWindow {
     property int resizeEdges: 0
     property bool resizing: false
     property rect resizeStartRect: Qt.rect(0, 0, 0, 0)
-    /// 拖动中「我们自己请求的几何」：固定边原点与下一帧的比较都以它为准，
-    /// 不用窗口读回值（见 syncGeomFromWindow 的说明）
+    /// 本次拖动算出的矩形（当前请求值）：只用来同步布局与提交，
+    /// **不作为下一次计算的基准**（那会把「已请求还没落地」的值带回给指针坐标）。
     property rect resizeRect: Qt.rect(0, 0, 0, 0)
-    /// 按下时指针相对「固定边」的偏移（固定边 = 被拖动边的对侧边）
-    property point resizePressOffset: Qt.point(0, 0)
+    /// 按下时的指针**屏幕**坐标（逻辑像素，= 当时生效的窗口原点 + 窗口内坐标）。
+    /// 拖动位移一律用屏幕坐标算，绝不能用窗口内坐标去对「固定边」求差：
+    ///   · `centroid.scenePosition` 是相对**已经落地**的窗口原点的；
+    ///   · 窗口几何在本帧里是「已请求、等 afterAnimating 才落地」的（requestWindowGeometry）。
+    /// 拿本帧已请求的宽度当锚点（旧实现读 `resizeRect.width`），同一帧内两套坐标差一个
+    /// 请求量 —— 而拖左边/上边时窗口原点正好在这一帧里移动，误差就等于「这一帧的指针位移」，
+    /// 事件越多、拖得越快抖得越夸张；拖右边/下边时锚点恒为 0，所以从来没抖过。
+    /// 屏幕坐标 = `window.x/y`（生效值）+ `scenePos`（相对同一个生效值），两者的时间基准一致，
+    /// 于是「已请求还没落地」的那一帧也不会被带偏。
+    property point resizePressGlobal: Qt.point(0, 0)
+    /// 生效缩放（逻辑↔物理的换算因子，与 Qt 的 `toNativePixels` 用的是同一个）
+    readonly property real resizeScale: window.uiScale > 0 ? window.uiScale : 1
+    /// 按下时四条边各自的**物理**坐标（整数）。拖动中被固定的那两条边的物理坐标必须
+    /// 逐帧保持这个值 —— 逻辑像素只是「1/scale 网格」，光靠 round 逻辑边保不住物理边。
+    property int resizeNativeLeft: -1
+    property int resizeNativeTop: -1
+    property int resizeNativeRight: -1
+    property int resizeNativeBottom: -1
 
-    /// 固定边在窗口内的坐标：拖左边时固定的是右边缘（= 当前宽度），拖右边时是左边缘（0）。
-    /// 纵向同理。宽高取**我们自己写下的值**（resizeRect），不回读窗口。
-    function resizeAnchorX(edges) {
-        return (edges & Qt.LeftEdge) ? window.resizeRect.width : 0
+    /// 物理值 `n` 能否由某个整数逻辑值精确命中（Qt 按 `qRound(逻辑 × 生效缩放)` 换算，
+    /// 分数缩放下并非每个整数都取得到：150% 时 ≡1 (mod 3) 的那些会被跳过）。
+    /// 命中返回该逻辑值，否则返回 -1。
+    function logicalHittingNative(n) {
+        const s = window.resizeScale
+        const k = Math.round(n / s)
+        if (Math.round(k * s) === n)
+            return k
+        if (Math.round((k + 1) * s) === n)
+            return k + 1
+        if (Math.round((k - 1) * s) === n)
+            return k - 1
+        return -1
     }
-    function resizeAnchorY(edges) {
-        return (edges & Qt.TopEdge) ? window.resizeRect.height : 0
+
+    /// 把「被拖动的那条边」放到整数物理像素上，同时保证尺寸也能被整数逻辑值命中，
+    /// 于是**固定边**的物理位置逐帧恒定。返回 { moving, size }（逻辑值）；
+    /// 移动边最多少走 3 个物理像素（藏在指针底下，肉眼不可见）。
+    function snapAxis(movingNative, pinnedNative, movingIsStart) {
+        for (var d = 0; d <= 3; ++d) {
+            const cands = (d === 0) ? [movingNative] : [movingNative - d, movingNative + d]
+            for (var i = 0; i < cands.length; ++i) {
+                const mn = cands[i]
+                const sizeN = movingIsStart ? (pinnedNative - mn) : (mn - pinnedNative)
+                if (sizeN < 1)
+                    continue
+                const moving = window.logicalHittingNative(mn)
+                const size = window.logicalHittingNative(sizeN)
+                if (moving >= 0 && size >= 0)
+                    return { moving: moving, size: size }
+            }
+        }
+        return null
     }
 
     function beginResize(edges, scenePos) {
@@ -537,8 +644,12 @@ ApplicationWindow {
         window.resizeEdges = edges
         window.resizeStartRect = Qt.rect(window.x, window.y, window.width, window.height)
         window.resizeRect = window.resizeStartRect
-        window.resizePressOffset = Qt.point(scenePos.x - window.resizeAnchorX(edges),
-                                            scenePos.y - window.resizeAnchorY(edges))
+        window.resizePressGlobal = Qt.point(window.x + scenePos.x, window.y + scenePos.y)
+        const s = window.resizeScale
+        window.resizeNativeLeft = Math.round(window.x * s)
+        window.resizeNativeTop = Math.round(window.y * s)
+        window.resizeNativeRight = window.resizeNativeLeft + Math.round(window.width * s)
+        window.resizeNativeBottom = window.resizeNativeTop + Math.round(window.height * s)
         // 缩放期间不做等比兜底：那是给系统缩放循环写的防抖，这里每帧都在算几何
         aspectSettleTimer.stop()
         window.resizing = true
@@ -552,17 +663,17 @@ ApplicationWindow {
     ///   · 等比时被拖动边落到指针位置，另一维度伸展、其外侧边保持不动。
     /// 「画面」= 客户区减掉侧板栏宽度与标题栏/进度条/工具栏高度。
     ///
-    /// 位移的原点是**固定边**，不是窗口原点：固定边在屏幕上不动，指针相对它的偏移也
-    /// 就不动，于是整段计算只用到窗口内坐标（`scenePos` 减去固定边），完全不回读
-    /// `window.x/y` —— 既不会因为窗口自己在移动而漂移（旧实现的抖动来源），也不受
-    /// 窗口位置回读取整的影响。
+    /// 位移的原点是**按下时的屏幕坐标**：整段计算 = 按下时的窗口矩形 + 指针的屏幕位移，
+    /// 是个纯函数（不回读拖动中的窗口宽高、也不读本帧还没落地的请求值），
+    /// 所以无论一帧里有多少个指针事件、窗口有没有跟上，结果都一样 —— 不会自我激励。
     function updateResize(scenePos) {
         if (!window.resizing)
             return
         const edges = window.resizeEdges
         const s = window.resizeStartRect
-        const dx = (scenePos.x - window.resizeAnchorX(edges)) - window.resizePressOffset.x
-        const dy = (scenePos.y - window.resizeAnchorY(edges)) - window.resizePressOffset.y
+        // 屏幕位移 = (生效窗口原点 + 窗口内坐标) − 按下时的屏幕坐标
+        const dx = (window.x + scenePos.x) - window.resizePressGlobal.x
+        const dy = (window.y + scenePos.y) - window.resizePressGlobal.y
 
         var left = s.x
         var top = s.y
@@ -584,7 +695,7 @@ ApplicationWindow {
         }
 
         if (window.keepAspectOnResize && window.videoAspect > 0) {
-            const extraW = window.sidecarWidth + window.leftDockSpan
+            const extraW = window.geom.right + window.geom.left
             const extraH = window.videoChromeHeight
             const horizontal = (edges & (Qt.LeftEdge | Qt.RightEdge)) !== 0
             const vertical = (edges & (Qt.TopEdge | Qt.BottomEdge)) !== 0
@@ -610,22 +721,45 @@ ApplicationWindow {
             }
         }
 
-        // 取整到整数边（先定两条边再算宽高），保证不动的那条边像素级精确
-        const l = Math.round(left)
-        const t = Math.round(top)
+        // 取整到整数边（先定两条边再算宽高）
+        var l = Math.round(left)
+        var t = Math.round(top)
         var r = Math.round(right)
         var b = Math.round(bottom)
-        // 分数缩放下（125% / 150%），逻辑边各自乘 scale 再取整，会让「不该动的那条边」
-        // 每帧跳 1 个物理像素。这里把固定边的**物理**坐标当目标、反解出拖动边到它的
-        // 逻辑距离（宽/高因此可能差 1 逻辑像素，肉眼无差），把误差压到半格以内。
-        // 注：逻辑宽度只能取整数，物理落点无法做到 100% 恒定（1 物理像素的余数是
-        // 分数 DPI 的固有量化），但不会再出现成倍跳动。
-        const scale = window.screen ? window.screen.devicePixelRatio : 1
+        // 分数缩放下（125% / 150%）光把逻辑边取整不够：平台按 qRound(逻辑 × 缩放) 换算
+        // 位置与尺寸，1150 → 1725、1161 → 1742 这种跳法会让「本该固定」的那条边每帧在
+        // 两个物理像素之间来回（实测 1874 / 1875 / 1876 交替）。
+        // 这里改成：**固定边**直接钉在按下时的物理坐标上，被拖动的那条边在指针附近找
+        // 「位置与尺寸都能精确命中整数物理像素」的逻辑值 —— 固定边因此逐帧恒定。
+        const scale = window.resizeScale
         if (scale > 1.001) {
-            if (edges & Qt.LeftEdge)
-                r = l + Math.round((Math.round(right * scale) - Math.round(l * scale)) / scale)
-            if (edges & Qt.TopEdge)
-                b = t + Math.round((Math.round(bottom * scale) - Math.round(t * scale)) / scale)
+            if (edges & Qt.LeftEdge) {
+                const hit = window.snapAxis(Math.round(left * scale),
+                                            window.resizeNativeRight, true)
+                if (hit) { l = hit.moving; r = l + hit.size }
+            } else if (edges & Qt.RightEdge) {
+                const hit = window.snapAxis(Math.round(right * scale),
+                                            window.resizeNativeLeft, false)
+                if (hit) r = l + hit.size
+            }
+            if (edges & Qt.TopEdge) {
+                const hit = window.snapAxis(Math.round(top * scale),
+                                            window.resizeNativeBottom, true)
+                if (hit) { t = hit.moving; b = t + hit.size }
+            } else if (edges & Qt.BottomEdge) {
+                const hit = window.snapAxis(Math.round(bottom * scale),
+                                            window.resizeNativeTop, false)
+                if (hit) b = t + hit.size
+            }
+            // 吸附后仍要满足最小尺寸：只回推被拖动的那条边，固定边保持不动
+            if ((edges & Qt.LeftEdge) && r - l < window.minimumWidth)
+                l = r - window.minimumWidth
+            if ((edges & Qt.RightEdge) && r - l < window.minimumWidth)
+                r = l + window.minimumWidth
+            if ((edges & Qt.TopEdge) && b - t < window.minimumHeight)
+                t = b - window.minimumHeight
+            if ((edges & Qt.BottomEdge) && b - t < window.minimumHeight)
+                b = t + window.minimumHeight
         }
         window.aspectCorrecting = true
         window.resizeRect = Qt.rect(l, t, Math.max(1, r - l), Math.max(1, b - t))
@@ -826,12 +960,12 @@ ApplicationWindow {
                     Layout.preferredWidth: titleRemote.implicitWidth + 12
                     Layout.preferredHeight: 18
                     radius: app.ui.radius
-                    color: "#33FF6B6B"
+                    color: Mpc.lin("#33FF6B6B")
                     Text {
                         id: titleRemote
                         anchors.centerIn: parent
                         text: "REMOTE"
-                        color: "#FF8A8A"
+                        color: Mpc.lin("#FF8A8A")
                         font.pixelSize: 10
                         font.bold: true
                     }
@@ -863,7 +997,7 @@ ApplicationWindow {
                                 anchors.centerIn: parent
                                 text: modelData.label
                                 color: window.currentView === modelData.id
-                                       ? "#08131F" : Mpc.text
+                                       ? Mpc.lin("#08131F") : Mpc.text
                                 font.pixelSize: 12
                             }
                             MouseArea {
@@ -915,65 +1049,25 @@ ApplicationWindow {
             }
         }
 
-        // 内容区：左侧板栏 | 播放组件（视频 + 控制条） | 右侧板栏
+        // 内容区：侧板栏占位 | 播放组件（视频 + 控制条） | 侧板栏占位
+        // 面板本体是浮在窗口上的单实例（见下方「侧板栏（单实例）」），这里只留两队占位。
         RowLayout {
             id: shellRow
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
 
-        // 左侧板栏（预留）：宽度为 0 时完全不占位、不绘制。
-        // 打开时从画面里让出宽度（窗口尺寸不变），中缝在它的右边缘。
-        SidePanel {
-            id: leftDock
-            Layout.preferredWidth: window.leftDockSpan
+        // 停靠在左侧时给面板留出的位置（0 = 不占位）
+        Item {
+            Layout.preferredWidth: window.dockOnLeft ? window.dockSpan : 0
             Layout.fillHeight: true
-            visible: window.leftDockVisible
-            separatorOnRight: true
-            separatorWidth: window.windowBorderWidth
-            separatorColor: window.windowBorderColor
-            // 面板贴着窗口左边缘 → 左下角跟着主窗体圆角走
-            bottomLeftRadius: window.maximized ? 0 : window.windowRadius
-            bottomRightRadius: 0
-            topLeftRadius: 0
-            topRightRadius: 0
-            cornerInset: window.maximized ? 0 : window.windowRadius
-
-            ColumnLayout {
-                anchors.fill: parent
-                spacing: 0
-
-                StackLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    currentIndex: window.leftDockTabIndex
-
-                    PanelFileBrowser {
-                        id: leftFileBrowser
-                        onFileActivated: function (path) {
-                            app.openUrl(app.pathToUrl(path))
-                            window.setView("player")
-                        }
-                    }
-                }
-
-                // 标签栏固定在面板底部；只有一个标签时整条隐藏
-                PanelTabBar {
-                    Layout.fillWidth: true
-                    model: window.leftDockTabs
-                    currentIndex: window.leftDockTabIndex
-                    separatorWidth: window.windowBorderWidth
-                    separatorColor: window.windowBorderColor
-                    onTabClicked: function (index) { window.leftDockTabIndex = index }
-                }
-            }
         }
 
         ColumnLayout {
             id: playerColumn
             Layout.fillHeight: true
             Layout.preferredWidth: window.playerContentWidth
-            Layout.fillWidth: window.sidecarWidth === 0
+            Layout.fillWidth: true
             spacing: 0
 
         RowLayout {
@@ -1113,7 +1207,7 @@ ApplicationWindow {
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
                         text: "cpAnyPlayer"
-                        color: "#D8D8D8"
+                        color: Mpc.lin("#D8D8D8")
                         font.pixelSize: 32
                         font.bold: true
                     }
@@ -1134,7 +1228,7 @@ ApplicationWindow {
                         anchors.horizontalCenter: parent.horizontalCenter
                         visible: app.windowChromeAvailable
                         text: qsTr("右键查看更多命令")
-                        color: "#6E6E6E"
+                        color: Mpc.lin("#6E6E6E")
                         font.pixelSize: Mpc.fontSmallPx
                     }
                 }
@@ -1228,35 +1322,36 @@ ApplicationWindow {
         }
         }   // playerColumn（视频输出 + 底部控制条；标题栏已归主窗体）
 
-        // 侧板栏占位：分屏模式占据内容区右侧宽度（动态窗口下由窗口外扩补偿）；
-        // 悬浮模式为 0，面板浮在画面上、不挤压画面。
+        // 侧板栏占位：停靠在右侧时给面板留出的位置（0 = 不占位）
         Item {
-            Layout.preferredWidth: window.sidecarWidth
+            Layout.preferredWidth: window.dockOnLeft ? 0 : window.dockSpan
             Layout.fillHeight: true
         }
     }   // shellRow
     }   // rootColumn
 
     // ---------- 侧板栏（单实例） ----------
-    // 分屏：贴在播放器内容区右侧。动态窗口下这块宽度由窗口外扩补偿，画面尺寸与位置不变；
+    // 只有一条面板：停靠在哪一侧由设置 ui/dockSide 决定（另一侧完全不占位）。
+    // 分屏：贴住窗口的停靠侧。动态窗口下这块宽度由窗口外扩补偿，画面尺寸与位置不变；
     //        固定窗口下系统不给 App 改窗口，面板只能从内容区里挖，画面随之变小。
     // 悬浮：浮在画面之上，点面板以外的地方即收起（相当于失焦自动隐藏）。
     SidePanel {
         id: sidePanel
-        x: window.sidecarWidth > 0 ? (window.width - window.sidecarWidth)
-                                    : (window.width - window.sidecarOverlayWidth)
+        x: window.dockOnLeft ? 0 : window.width - width
         // 标题栏由主窗体持有，面板从标题栏下方开始
         y: window.sidecarTop
-        width: window.sidecarWidth > 0 ? window.sidecarWidth : window.sidecarOverlayWidth
+        width: window.dockSpan > 0 ? window.dockSpan : window.dockOverlayWidth
         height: window.height - window.sidecarTop
-        visible: window.sidecarVisible
+        visible: window.dockVisible
         z: window.sidePanelOverlay ? 900 : 5
 
-        // 中缝（面板左边缘）拖动调宽由主窗体的窗口级覆盖层处理（见下方 seamGrips）。
-        // 分屏时贴着窗口右边缘 → 右下角跟着主窗体圆角走（悬浮时四角都圆）
-        separatorOnRight: false
-        bottomRightRadius: window.maximized ? 0 : window.windowRadius
-        bottomLeftRadius: window.sidePanelOverlay ? window.windowRadius : 0
+        // 中缝拖动调宽由主窗体的窗口级覆盖层处理（见下方 seamGrips）。
+        // 停靠在左边 → 中缝在右边缘、左下角跟着主窗体圆角；停靠在右边则相反。
+        separatorOnRight: window.dockOnLeft
+        bottomLeftRadius: (window.dockOnLeft || window.sidePanelOverlay)
+                          && !window.maximized ? window.windowRadius : 0
+        bottomRightRadius: (!window.dockOnLeft || window.sidePanelOverlay)
+                           && !window.maximized ? window.windowRadius : 0
         topRightRadius: 0
         topLeftRadius: 0
         cornerInset: window.maximized ? 0 : window.windowRadius
@@ -1268,9 +1363,19 @@ ApplicationWindow {
             spacing: 0
 
             StackLayout {
+                id: dockStack
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 currentIndex: window.dockTabIndex
+
+                // 文件管理器
+                PanelFileBrowser {
+                    id: dockFileBrowser
+                    onFileActivated: function (path) {
+                        app.openUrl(app.pathToUrl(path))
+                        window.setView("player")
+                    }
+                }
 
                 // 播放列表
                 Item {
@@ -1287,7 +1392,7 @@ ApplicationWindow {
                         Text {
                             width: parent.width
                             wrapMode: Text.WordWrap
-                            text: qsTr("把文件拖到左侧画面即可播放。这里可扩展为完整播放列表。")
+                            text: qsTr("把文件拖到画面里即可播放。这里可扩展为完整播放列表。")
                             color: Mpc.textDim
                             font.pixelSize: Mpc.fontSmallPx
                         }
@@ -1369,38 +1474,46 @@ ApplicationWindow {
                 }
             }
 
-            // 标签栏固定在面板底部；只有一个标签时整条隐藏
+            // 标签栏固定在面板底部；只有一个标签时整条隐藏。
+            // 右端的切换按钮把面板挪到另一侧（等同于设置里的「侧板栏位置」）。
             PanelTabBar {
+                id: dockTabBar
                 Layout.fillWidth: true
                 model: window.dockTabs
                 currentIndex: window.dockTabIndex
                 separatorWidth: window.windowBorderWidth
                 separatorColor: window.windowBorderColor
                 onTabClicked: function (index) { window.dockTabIndex = index }
+                onSideToggleRequested: window.toggleDockSide()
             }
         }
     }
 
-    // 悬浮模式的投影与「点外面即收起」的点击捕获层
+    // 悬浮模式的投影与「点外面即收起」的点击捕获层（按停靠侧镜像）
     Rectangle {
-        visible: window.sidecarVisible && window.sidePanelOverlay
-        x: Math.max(0, sidePanel.x - 12)
+        visible: window.dockVisible && window.sidePanelOverlay
+        x: window.dockOnLeft ? sidePanel.width
+                             : Math.max(0, sidePanel.x - 12)
         y: sidePanel.y
-        width: Math.min(12, sidePanel.x)
+        width: window.dockOnLeft ? Math.min(12, window.width - sidePanel.width)
+                                 : Math.min(12, sidePanel.x)
         height: sidePanel.height
         z: 899
         gradient: Gradient {
             orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: "#00000000" }
-            GradientStop { position: 1.0; color: "#66000000" }
+            GradientStop { position: 0.0; color: window.dockOnLeft ? Mpc.lin("#66000000")
+                                                                    : Mpc.lin("#00000000") }
+            GradientStop { position: 1.0; color: window.dockOnLeft ? Mpc.lin("#00000000")
+                                                                    : Mpc.lin("#66000000") }
         }
     }
 
     MouseArea {
-        visible: window.sidecarVisible && window.sidePanelOverlay
-        x: 0
+        visible: window.dockVisible && window.sidePanelOverlay
+        x: window.dockOnLeft ? sidePanel.width : 0
         y: sidePanel.y
-        width: Math.max(0, sidePanel.x)
+        width: window.dockOnLeft ? Math.max(0, window.width - sidePanel.width)
+                                 : Math.max(0, sidePanel.x)
         height: sidePanel.height
         z: 890
         onClicked: app.sidePanelVisible = false
@@ -1480,22 +1593,18 @@ ApplicationWindow {
     readonly property int seamGripInPanel: 11
 
     Repeater {
-        model: [true, false]   // true = 左侧板栏的中缝（在面板右边缘）
+        model: [true, false]   // true = 面板停靠在左侧（中缝在它的右边缘）
 
         delegate: Item {
             id: seamGripItem
             required property var modelData
 
             readonly property bool leftSide: modelData === true
-            readonly property int panelWidth: leftSide
-                ? window.leftDockSpan
-                : (window.sidecarWidth > 0 ? window.sidecarWidth
-                                           : window.sidecarOverlayWidth)
-            readonly property int seamX: leftSide ? window.leftDockSpan
-                                                  : window.width - panelWidth
-            readonly property bool seamVisible: !window.phoneLayout
-                && (leftSide ? window.leftDockVisible
-                             : (window.sidecarVisible && window.sidecarWidth > 0))
+            // 只有停靠侧才有中缝：另一侧宽度恒为 0
+            readonly property int panelWidth: window.dockSpan
+            readonly property int seamX: leftSide ? panelWidth : window.width - panelWidth
+            readonly property bool seamVisible: !window.phoneLayout && window.dockSpan > 0
+                && leftSide === window.dockOnLeft
 
             z: 910
             visible: seamVisible
@@ -1540,20 +1649,16 @@ ApplicationWindow {
                     const dx = seamArea.seamOffset(mouse.x) - seamArea.startOffset
                     const raw = seamGripItem.leftSide ? (seamArea.startWidth + dx)
                                                       : (seamArea.startWidth - dx)
-                    const minW = seamGripItem.leftSide ? 160 : 200
+                    const minW = 160
                     // 上限跟随可用空间，不能被一个比当前宽度还小的常数卡住
-                    const maxW = Math.max(220, window.width - 160 - (seamGripItem.leftSide
-                                        ? window.sidecarWidth : window.leftDockSpan))
+                    const maxW = Math.max(220, window.width - 160)
                     const want = Math.round(Math.max(minW, Math.min(maxW, raw)))
                     if (want !== Math.round(seamArea.lastWidth)) {
                         seamArea.lastWidth = want
                         window.seamAdjusting = true
                         seamIdleTimer.restart()
                         // 内边线跟随指针：画面整体平移、尺寸不变，只改主窗体尺寸
-                        if (seamGripItem.leftSide)
-                            window.resizeLeftDockTo(want)
-                        else
-                            window.resizeSidecarTo(want)
+                        window.resizeDockTo(want)
                     }
                 }
 
@@ -1561,10 +1666,7 @@ ApplicationWindow {
                     seamIdleTimer.stop()
                     window.seamAdjusting = false
                     window.noteContentSettled()
-                    window.savePanelWidth(seamGripItem.leftSide ? "ui/leftPanelWidth"
-                                                                : "ui/sidePanelWidth",
-                                          seamGripItem.leftSide ? window.geom.left
-                                                                : window.geom.right)
+                    window.savePanelWidth(window.dockSpan)
                     window.saveWindowGeometry()
                 }
                 onReleased: seamArea.commit()
@@ -1701,7 +1803,7 @@ ApplicationWindow {
         }
         function onBackRequested() {
             // 悬浮侧板栏优先收起（相当于弹层失焦/Esc 关闭）
-            if (window.sidecarVisible && window.sidePanelOverlay) {
+            if (window.dockVisible && window.sidePanelOverlay) {
                 app.sidePanelVisible = false
                 return
             }
@@ -1867,7 +1969,7 @@ ApplicationWindow {
         width: toastText.implicitWidth + 28
         height: toastText.implicitHeight + 16
         radius: app.ui.radius
-        color: "#E6202020"
+        color: Mpc.lin("#E6202020")
         border.width: 1
         border.color: Mpc.border
         Text {
@@ -1894,20 +1996,20 @@ ApplicationWindow {
         visible: app.remoteControlled && (!app.windowChromeAvailable || app.fullscreen)
         anchors.top: parent.top
         anchors.right: parent.right
-        // 悬浮侧板栏盖住右上角时让开
-        anchors.rightMargin: 10 + (window.sidecarVisible && window.sidePanelOverlay
-                                   ? window.sidecarOverlayWidth : 0)
+        // 悬浮侧板栏盖住右上角时让开（只有停靠在右侧才会盖住）
+        anchors.rightMargin: 10 + (window.dockVisible && window.sidePanelOverlay
+                                   && !window.dockOnLeft ? window.dockOverlayWidth : 0)
         anchors.margins: 10
         z: 100001
         width: 74
         height: 20
         radius: app.ui.radius
-        color: "#CC7A1F1F"
+        color: Mpc.lin("#CC7A1F1F")
         enabled: false
         Text {
             anchors.centerIn: parent
             text: "REMOTE"
-            color: "#FFB4B4"
+            color: Mpc.lin("#FFB4B4")
             font.pixelSize: 10
             font.bold: true
         }
@@ -1916,11 +2018,13 @@ ApplicationWindow {
     Component.onCompleted: {
         app.ui.attach(window)               // 绑定窗口：跟随屏幕 DPR
         window.migrateSizeUnits()           // 老配置的逻辑像素 → 100% 缩放标度（一次性）
+        window.migrateDockSide()            // 旧的左右两条侧板栏 → 单条 + 停靠侧（一次性）
         window.applyWindowShape()
         if (app.windowChromeAvailable)
             window.restoreWindowGeometry()
         else
             app.sidePanelVisible = false   // 手机首屏优先显示画面
+        window.geometryReady = true
         if (app.fullscreen)
             hideTimer.restart()
         window.syncResizeAspectLock()

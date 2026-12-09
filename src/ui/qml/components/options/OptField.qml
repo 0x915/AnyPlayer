@@ -30,10 +30,10 @@ TextField {
     }
 
     background: Rectangle {
-        color: "#161616"
+        color: Mpc.lin("#161616")
         radius: app.ui.radius
         border.width: 1
-        border.color: root.activeFocus ? Mpc.accent : "#3A3A3A"
+        border.color: root.activeFocus ? Mpc.accent : Mpc.lin("#3A3A3A")
     }
 
     onActiveFocusChanged: app.setTextInputActive(activeFocus)

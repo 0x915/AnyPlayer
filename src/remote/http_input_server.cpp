@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "http_input_server.h"
-
+#include "app/screen_capture.h"
 #include "app_controller.h"
 #include "remote_control.h"
 #include "remote_cursor.h"
@@ -562,11 +562,19 @@ void HttpInputServer::handleRequest(QTcpSocket* socket, const HttpRequest& reque
             return;
         }
         // 只抓目标窗口的 Qt 场景，不做桌面全局截图；不会被其他窗口遮挡。
-        const QImage image = target->grabWindow();
+        // HDR(scRGB) 交换链是 FP16，grabWindow() 会按 8 位解释成垃圾数据，
+        // 统一走 HDR 感知回读（见 app/screen_capture.*）；回读失败就直接报错，
+        // 不能退回 grabWindow()，否则 HDR 下会返回一张颜色错乱的图。
+        const cpap::WindowCapture capture = cpap::grabWindowHdrAware(target);
+        if (!capture.ok) {
+            sendError(socket, 500, QStringLiteral("capture_failed"),
+                      QStringLiteral("截图失败：%1").arg(capture.error));
+            return;
+        }
         QByteArray png;
         QBuffer buffer(&png);
         buffer.open(QIODevice::WriteOnly);
-        image.save(&buffer, "PNG");
+        capture.image.save(&buffer, "PNG");
         sendBinary(socket, 200, "image/png", png);
         return;
     } else {
@@ -701,7 +709,7 @@ QJsonObject HttpInputServer::handleState() const {
         ui.insert(QStringLiteral("contextMenuOpen"), controller_->contextMenuOpen());
         ui.insert(QStringLiteral("dialogOpen"), controller_->dialogOpen());
         ui.insert(QStringLiteral("sidePanelVisible"), controller_->sidePanelVisible());
-        ui.insert(QStringLiteral("leftPanelVisible"), controller_->leftPanelVisible());
+        ui.insert(QStringLiteral("dockSide"), controller_->dockSide());
         ui.insert(QStringLiteral("uiScaleOverride"), controller_->uiScaleOverride());
         ui.insert(QStringLiteral("language"),
                   controller_->i18n() ? controller_->i18n()->language() : QString());

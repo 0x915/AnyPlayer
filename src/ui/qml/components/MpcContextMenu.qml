@@ -227,7 +227,7 @@ MpcMenu {
 
     MpcMenuItem {
         id: ctxPanel
-        text: qsTr("播放列表")
+        text: qsTr("侧板栏")
         checkable: true
         onTriggered: app.sidePanelVisible = !app.sidePanelVisible
     }

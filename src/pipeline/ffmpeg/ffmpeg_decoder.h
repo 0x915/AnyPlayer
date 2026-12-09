@@ -72,6 +72,8 @@ private:
     /// 输入队列满（EAGAIN）时先排空的已解码帧：绝不能丢包，否则会缺参考帧。
     std::deque<AVFrame*> pending_;
     bool passthroughHw_ = false;   ///< 硬件帧直通（不拷回 CPU）
+    /// 码流级色彩信息（硬解帧常常不在 AVFrame 上重复 VUI，需要它兜底）
+    ColorInfo streamColor_;
     int streamIndex_ = -1;  ///< 只解码这个流；其他流的包直接忽略
     int hwPixFmt_ = -1;     ///< 硬件像素格式（AV_PIX_FMT_D3D11 等）
     int tbNum_ = 1;   ///< 码流时间基（避免在头文件里出现 FFmpeg 的 AVRational）

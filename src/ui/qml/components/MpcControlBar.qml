@@ -21,8 +21,9 @@ Rectangle {
     readonly property var shellWindow: Window.window
     readonly property int shellRadius:
         (shellWindow && shellWindow.windowRadius !== undefined) ? shellWindow.windowRadius : 0
-    bottomLeftRadius: (shellWindow && shellWindow.leftDockVisible) ? 0 : shellRadius
-    bottomRightRadius: (shellWindow && shellWindow.sidecarVisible) ? 0 : shellRadius
+    readonly property bool dockOpen: !!shellWindow && shellWindow.dockSpan > 0
+    bottomLeftRadius: (dockOpen && shellWindow.dockOnLeft) ? 0 : shellRadius
+    bottomRightRadius: (dockOpen && !shellWindow.dockOnLeft) ? 0 : shellRadius
     antialiasing: true
 
     readonly property var layoutModel: {
@@ -67,7 +68,8 @@ Rectangle {
         case "stop": app.player.stop(); break
         case "mute": app.player.setMuted(!app.player.muted); break
         case "panel": app.sidePanelVisible = !app.sidePanelVisible; break
-        case "panelLeft": app.leftPanelVisible = !app.leftPanelVisible; break
+        // 只有一条侧板栏：两个端点按钮都在开关它（只会显示与停靠侧匹配的那个）
+        case "panelLeft": app.sidePanelVisible = !app.sidePanelVisible; break
         case "fullscreen": app.toggleFullscreen(); break
         case "settings": app.requestOptions(); break
         }
@@ -98,6 +100,9 @@ Rectangle {
 
                 visible: !!cfg && (!root.compact || !cfg.compactHidden)
                          && !(cfg.id === "playlist" && root.width < 520)
+                         // 侧板栏只有一个按钮：只显示与停靠侧匹配的那一端
+                         && !(cfg.id === "panelLeft" && app.dockSide !== "left")
+                         && !(cfg.id === "playlist" && app.dockSide !== "right")
                 Layout.alignment: Qt.AlignVCenter
                 Layout.fillWidth: cfg && cfg.kind === "spacer"
                 Layout.preferredWidth: !cfg ? 0
@@ -137,8 +142,8 @@ Rectangle {
                           ? (app.player.muted ? "qrc:/icons/mute.svg" : "qrc:/icons/volume.svg")
                           : (cfg ? cfg.icon : "")
             toolTip: cfg ? cfg.label : ""
-            active: !!cfg && ((cfg.id === "playlist" && app.sidePanelVisible)
-                              || (cfg.id === "panelLeft" && app.leftPanelVisible)
+            active: !!cfg && (((cfg.id === "playlist" || cfg.id === "panelLeft")
+                               && app.sidePanelVisible)
                               || (cfg.id === "fullscreen" && app.fullscreen))
             onClicked: root.run(button.cfg)
         }

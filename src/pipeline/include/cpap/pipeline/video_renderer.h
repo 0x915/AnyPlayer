@@ -27,6 +27,9 @@ struct RenderTarget {
     int bitDepth = 8;                 ///< 8 / 10(FP16 时为 16)
     OutputColorSpace colorSpace = OutputColorSpace::SdrRec709;
     bool hdrMetadata = false;
+    /// 显示器峰值亮度（nits）。HDR 目标必须给出，否则 libplacebo 会把目标当成
+    /// SDR（≈80nits）从而把所有高光压平，画面发灰发暗。
+    double peakNits = 0.0;
     /// 不透明的后端资源（VkImage / VkSwapchain 由 sink 解释）
     void* native = nullptr;
 };

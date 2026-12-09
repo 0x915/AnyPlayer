@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <vector>
 
 namespace cpap {
 namespace {
@@ -97,6 +98,32 @@ struct HdrDesc {
     UINT bits = 8;
 };
 
+/// 系统 SDR 白点（nits）。Windows 把它当「SDR 100% 白应该显示多亮」，
+/// DISPLAYCONFIG_SDR_WHITE_LEVEL 以 1/1000 的 80nits 为单位。
+double querySdrWhiteLevelNits()
+{
+    UINT32 pathCount = 0;
+    UINT32 modeCount = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS)
+        return 0.0;
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathCount);
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes(modeCount);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount,
+                           modes.data(), nullptr)
+        != ERROR_SUCCESS)
+        return 0.0;
+    for (UINT32 i = 0; i < pathCount; ++i) {
+        DISPLAYCONFIG_SDR_WHITE_LEVEL white{};
+        white.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
+        white.header.size = sizeof(white);
+        white.header.adapterId = paths[i].targetInfo.adapterId;
+        white.header.id = paths[i].targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&white.header) == ERROR_SUCCESS && white.SDRWhiteLevel > 0)
+            return double(white.SDRWhiteLevel) * 80.0 / 1000.0;
+    }
+    return 0.0;
+}
+
 bool queryHdrDesc(HdrDesc* out)
 {
     IDXGIFactory1* factory = nullptr;
@@ -141,8 +168,21 @@ void WinPlatform::configureGraphics() {
     // HDR 交给 Qt 的 HDR 交换链（Qt 6.8 只在 D3D11 后端实现），
     // 必须在任何窗口创建之前设置。
     qputenv("QSG_RHI_BACKEND", "d3d11");
-    if (!qEnvironmentVariableIsSet("QSG_RHI_HDR") && !qEnvironmentVariableIsSet("CPAP_FORCE_SDR"))
+    const bool forceSdr = qEnvironmentVariableIsSet("CPAP_FORCE_SDR");
+    if (!qEnvironmentVariableIsSet("QSG_RHI_HDR") && !forceSdr)
         qputenv("QSG_RHI_HDR", "scrgb");
+
+    // Qt Quick 不做 SDR 内容管理：scRGB 交换链要做 sRGB→线性 + SDR 白点校正，
+    // 否则主题里的 #1E1E1E 会当成线性值直接进线性缓冲，整块 UI 发白发灰。
+    // 这里把换算系数交给 QML 主题（见 theme/MpcTheme.js 的 lin()）。
+    const bool linearUi = !forceSdr
+                          && qEnvironmentVariable("QSG_RHI_HDR") == QLatin1String("scrgb");
+    if (auto* app = QCoreApplication::instance()) {
+        const double whiteNits = displaySdrWhiteNits();
+        app->setProperty("cpapHdrWhiteScale", linearUi ? whiteNits / 80.0 : 1.0);
+        qInfo() << "[cpap] UI 色彩空间：线性（scRGB）=" << linearUi
+                << "SDR 白点=" << whiteNits << "nits";
+    }
 
     // 圆角需要窗口表面本身支持 alpha（圆角外侧是真透明），
     // 必须在窗口创建之前打开。窗口形状由 QML 的圆角背景绘制，
@@ -213,9 +253,18 @@ bool WinPlatform::displayHdrActive() const {
 }
 
 double WinPlatform::displaySdrWhiteNits() const {
-    // Windows 默认 SDR 白点为 80 nits 的映射；桌面滑块通常落在 180~240。
-    // 这里给出 Qt scRGB 合成常用的默认值，后续可按 DXGI 元数据细化。
-    return 203.0;
+    // Windows 的「SDR 内容亮度」滑块，Qt scRGB 交换链按它把 SDR 白映射到 nits。
+    const double queried = querySdrWhiteLevelNits();
+    if (queried > 1.0)
+        return queried;
+    return 203.0;   // 读不到时用 Qt 文档里的常见默认值
+}
+
+double WinPlatform::displayPeakNits() const {
+    HdrDesc desc;
+    if (queryHdrDesc(&desc) && desc.maxLum > 0.0)
+        return desc.maxLum;
+    return 0.0;
 }
 
 QString WinPlatform::normalizeNetworkPath(const QString& path) const {

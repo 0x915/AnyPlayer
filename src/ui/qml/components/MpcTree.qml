@@ -101,7 +101,7 @@ ListView {
         radius: app.ui.radius
         color: {
             if (!modelData.group && modelData.page === root.currentPage) return Mpc.highlight
-            if (hover.hovered) return "#262626"
+            if (hover.hovered) return Mpc.lin("#262626")
             return "transparent"
         }
 

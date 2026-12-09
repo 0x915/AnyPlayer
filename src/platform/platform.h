@@ -78,6 +78,9 @@ public:
     // ---------- 显示能力 ----------
     virtual bool displayHdrActive() const { return false; }
     virtual double displaySdrWhiteNits() const { return 203.0; }
+    /// 显示器峰值亮度（nits）；0 = 未知。HDR 直通时作为 libplacebo 的目标峰值，
+    /// 否则会被当成 SDR 目标，把所有高光压到 SDR 白点以内。
+    virtual double displayPeakNits() const { return 0.0; }
     /// 首选硬件解码器的短名（"d3d11va" / "mediacodec" / "vaapi"；空 = 不支持）。
     virtual QString hardwareDecoderName() const { return {}; }
     /// 首选硬件解码器的显示名（"D3D11VA" / "MediaCodec" / "VA-API"）。
@@ -94,6 +97,9 @@ public:
     virtual QVariantMap standardLocations() const;
     /// 存储根（磁盘/卷）。
     virtual QStringList storageRoots() const;
+    /// 存储卷详情：每项 { path, label, total, free }（total/free 为字节数）。
+    /// 默认实现基于 QStorageInfo；不提供卷信息的平台可只返回 path。
+    virtual QVariantList storageVolumes() const;
     /// 应用配置目录（设置文件所在目录，不存在时创建）。
     virtual QString configDirectory() const;
     /// 日志目录（不存在时创建）。
