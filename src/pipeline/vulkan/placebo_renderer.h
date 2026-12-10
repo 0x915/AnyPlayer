@@ -67,8 +67,10 @@ private:
     bool uploadOverlays(const std::vector<OverlayLayer>& overlays, std::string* err);
     /// 最后一趟：把叠加层混到已经渲染好的目标纹理上（不经过任何视频滤镜）。
     bool blendOverlays(pl_frame& dst, std::string* err);
-    pl_render_params buildParams() const;
+    pl_render_params buildParams();
     void releasePlanes();
+    /// 锐化用户着色器（mpv 语法）：强度变化时重建，0 时释放。
+    void updateSharpenHook();
 
     GpuContext* vk_ = nullptr;
     pl_renderer renderer_ = nullptr;
@@ -95,6 +97,11 @@ private:
     mutable pl_dither_params ditherParams_{};
     mutable pl_color_adjustment adjustParams_{};
     mutable pl_color_map_params colorMapParams_{};
+
+    // 锐化：pl_hook 由 pl_mpv_user_shader_parse 创建，需手工销毁。
+    const pl_hook* sharpenHook_ = nullptr;
+    double sharpenHookStrength_ = -1.0;
+    const pl_hook* hooks_[1] = {nullptr};
 
     std::string err_;
 };

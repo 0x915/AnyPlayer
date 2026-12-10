@@ -13,6 +13,7 @@
 #include <libplacebo/filters.h>
 #include <libplacebo/options.h>
 #include <libplacebo/shaders/colorspace.h>
+#include <libplacebo/shaders/custom.h>
 #include <libplacebo/shaders/dithering.h>
 #include <libplacebo/shaders/sampling.h>
 #include <libplacebo/tone_mapping.h>
@@ -197,6 +198,10 @@ PlaceboRenderer::PlaceboRenderer() = default;
 PlaceboRenderer::~PlaceboRenderer()
 {
     releasePlanes();
+    if (sharpenHook_) {
+        pl_mpv_user_shader_destroy(&sharpenHook_);
+        sharpenHook_ = nullptr;
+    }
     if (target_) {
         pl_tex_destroy(vk_ ? vk_->gpu() : nullptr, &target_);
         target_ = nullptr;
@@ -470,9 +475,16 @@ bool PlaceboRenderer::uploadOverlays(const std::vector<OverlayLayer>& overlays,
     return true;
 }
 
-pl_render_params PlaceboRenderer::buildParams() const
+pl_render_params PlaceboRenderer::buildParams()
 {
     pl_render_params params = pl_render_default_params;
+
+    updateSharpenHook();
+    if (sharpenHook_) {
+        hooks_[0] = sharpenHook_;
+        params.hooks = hooks_;
+        params.num_hooks = 1;
+    }
 
 
     params.upscaler = pickFilter(settings_.scale.upscaler, PL_FILTER_UPSCALING,
@@ -707,6 +719,42 @@ void PlaceboRenderer::clear(const RenderTarget& target)
     fillTargetFrame(&dst, target_, actualSpace_, target.peakNits);
     const float black[3] = {0.0f, 0.0f, 0.0f};
     pl_frame_clear(vk_->gpu(), &dst, black);
+}
+
+void PlaceboRenderer::updateSharpenHook()
+{
+    const double strength = std::clamp(settings_.detail.sharpen, 0.0, 3.0);
+    if (std::abs(strength - sharpenHookStrength_) < 0.001)
+        return;
+    sharpenHookStrength_ = strength;
+    if (sharpenHook_) {
+        pl_mpv_user_shader_destroy(&sharpenHook_);
+        sharpenHook_ = nullptr;
+    }
+    if (strength <= 0.01 || !vk_)
+        return;
+
+    // mpv 用户着色器语法：在 OUTPUT 阶段（缩放 + 色彩管理之后）就地做 4 邻域反锐化掩模。
+    // 放在 MAIN（源分辨率）会被后续缩小抹平，窗口小于视频时几乎看不出效果。
+    // 注意：OUTPUT/PRE_OUTPUT 等阶段不可缩放，不能带 //!SAVE + //!WIDTH/HEIGHT，
+    // 否则 libplacebo 会静默跳过这个钩子（实测过）。
+    const std::string shader =
+        "//!DESC cpap sharpen\n"
+        "//!HOOK OUTPUT\n"
+        "//!BIND HOOKED\n"
+        "vec4 hook() {\n"
+        "    vec4 c = HOOKED_texOff(vec2(0.0, 0.0));\n"
+        "    vec4 blur = 0.25 * (HOOKED_texOff(vec2(1.0, 0.0)) + HOOKED_texOff(vec2(-1.0, 0.0)) +\n"
+        "                        HOOKED_texOff(vec2(0.0, 1.0)) + HOOKED_texOff(vec2(0.0, -1.0)));\n"
+        "    vec3 rgb = c.rgb + (c.rgb - blur.rgb) * float(" + std::to_string(strength) + ");\n"
+        "    return vec4(max(rgb, vec3(0.0)), c.a);\n"
+        "}\n";
+
+    sharpenHook_ = pl_mpv_user_shader_parse(vk_->gpu(), shader.c_str(), shader.size());    if (!sharpenHook_)
+        qWarning("[cpap] 锐化着色器解析失败，已跳过（sharpen=%.2f）", strength);
+    else
+        qInfo("[cpap] 锐化着色器已启用 sharpen=%.2f hook=%p", strength,
+              static_cast<const void*>(sharpenHook_));
 }
 
 void PlaceboRenderer::flushCache()

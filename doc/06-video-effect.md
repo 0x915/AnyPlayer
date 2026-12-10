@@ -228,6 +228,11 @@ outHdr hdr10
 | 源的色彩信息必须到渲染器 | `FfmpegDecoder::decodeToOutput()` 里硬解帧也要填 `DecodedFrame::color`，帧上没有 VUI 时用 `codecpar`（`streamColor_`）兜底，再没标注才按 BT.709 猜 | 源被当 SDR：PQ 数据当 gamma 处理，输出峰值卡在 1.0（≈80nits），画面灰暗 |
 | 目标要有峰值亮度 | `RenderTarget::peakNits`（DXGI `MaxLuminance`，930）→ `fillTargetFrame()` 写 `dst.color.hdr.max_luma` | `max_luma=0` 时 libplacebo 把 scRGB 目标当 SDR，全部高光压到 1.0 |
 | UI 颜色要线性化 | 见 `doc/09` §7.1（`Mpc.lin()`） | QML 的 sRGB 值被当线性光，深色亮约 9 倍，UI 发白发灰 |
+| 改设置要推给渲染器 | `NativePlayer::setVideoOption()` 末尾 `renderer_->updateSettings(settings_)`（渲染器只持有 `init()` 时的副本） | 播放中调滤镜/调色/色调映射只改本地副本，画面完全不变（重开文件才生效） |
+| 用户着色器别用不可缩放阶段 + `//!SAVE` | 锐化走 `pl_mpv_user_shader_parse`，`//!HOOK OUTPUT` + `//!BIND HOOKED` 就地修改 | `OUTPUT/PRE_OUTPUT/SCALED` 阶段带 `//!SAVE`/`//!WIDTH` 会被 libplacebo 静默跳过，钩子建了却毫无效果 |
+
+`DetailParams::sharpen` 用 mpv 用户着色器实现（4 邻域反锐化掩模，强度即参数）；
+`DetailParams::glslShaders`（用户自定义 hook）尚未接入。
 
 验证手段：`cpap_app.exe <媒体> --grab out.png --grab-exit` 会打印回读格式、SDR 白点、
 显示器峰值与采样点线性值，并另存 `out.pfm`（线性 scRGB 浮点）。拿

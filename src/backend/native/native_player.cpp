@@ -909,6 +909,15 @@ void NativePlayer::setVideoOption(std::string_view name, std::string_view value)
         settings_.adjust.saturation = num;
     else if (key == "hue")
         settings_.adjust.hue = num;
+    else if (key == "sharpen")
+        settings_.detail.sharpen = num;
+    else
+        return;
+
+    // 渲染器持有 settings_ 的副本（只在 init() 时拷贝），必须把改动推过去，
+    // 否则播放中调滤镜/调色只改了本地副本，画面（含 HDR 输出）完全不变。
+    if (renderer_)
+        renderer_->updateSettings(settings_);
 }
 
 FrameImage NativePlayer::grabFrame()
