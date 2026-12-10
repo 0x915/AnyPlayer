@@ -537,6 +537,10 @@ pl_render_params PlaceboRenderer::buildParams()
     }
     params.color_map_params = &colorMapParams_;
 
+    // 动态峰值检测必须开着：源往往没有 HDR10 静态元数据（src max_luma=0），
+    // 不检测就只能假设源峰值 = SDR 白点，整幅 HDR 会被压暗（实测 553nits → 209nits）。
+    // 代价是它会按场景峰值自动归一化，亮度/对比度滑块的响应因此是跳变的
+    // （实测 0.02 无变化、0.05 直接顶到显示器峰值），这是自动峰值跟踪的固有行为。
     params.peak_detect_params = &pl_peak_detect_default_params;
     params.background = PL_CLEAR_COLOR;
     params.border = PL_CLEAR_COLOR;
