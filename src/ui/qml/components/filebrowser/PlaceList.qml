@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "../../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 位置导航列表：收藏 / 常用位置 / 磁盘 / 网络位置（分组由 C++ 模型的 section 角色给出）。
 // 宽屏时作为左侧导航栏，竖屏时放进「位置」抽屉。

@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 深色主题按钮：tool=true 时是工具栏扁平按钮
 Button {

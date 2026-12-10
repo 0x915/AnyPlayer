@@ -52,11 +52,18 @@ class AppController : public QObject {
     /// 远程控制锁生效时，窗口标题显示“远程控制中”。
     Q_PROPERTY(bool remoteControlled READ remoteControlled NOTIFY remoteControlledChanged)
     Q_PROPERTY(bool nativeVideo READ nativeVideo CONSTANT)
-    /// SDR 内容在 HDR(scRGB) 交换链上要乘的白点系数（SDR 白点 / 80nits）。
-    Q_PROPERTY(double hdrWhiteScale READ hdrWhiteScale CONSTANT)
     /// 当前交换链是否为线性 scRGB（决定 QML 颜色是否需要 sRGB→线性解码）。
-    /// 与 hdrWhiteScale 分开：白点恰好 80nits 时系数是 1.0，但仍需解码。
     Q_PROPERTY(bool linearUi READ linearUi CONSTANT)
+    /// UI 的 HDR 映射能力（只有 Windows 的 scRGB 交换链才有；Android/SDR 为 false）。
+    Q_PROPERTY(bool hdrUiSupported READ hdrUiSupported CONSTANT)
+    /// UI 白点模式：auto（跟随系统 SDR 白点）/ manual（用户指定绝对值）/ off（按 80nits 输出）。
+    Q_PROPERTY(QString hdrUiMode READ hdrUiMode WRITE setHdrUiMode NOTIFY hdrUiChanged)
+    /// 手动模式的绝对值（nits）。
+    Q_PROPERTY(int hdrUiNits READ hdrUiNits WRITE setHdrUiNits NOTIFY hdrUiChanged)
+    /// 自动模式下的系统 SDR 白点（nits），用于界面显示。
+    Q_PROPERTY(int hdrUiAutoNits READ hdrUiAutoNits CONSTANT)
+    /// 实际生效的 UI 白点（nits）。
+    Q_PROPERTY(int hdrUiWhiteNits READ hdrUiWhiteNits NOTIFY hdrUiChanged)
     /// 使用 NativePipeline（FFmpeg + libplacebo）：视频层由场景纹理承载。
     Q_PROPERTY(bool nativePipeline READ nativePipeline CONSTANT)
     /// 视频纹理零拷贝（D3D11 直通场景图，不经过 CPU）。
@@ -113,8 +120,19 @@ public:
         emit gpuZeroCopyChanged();
     }
     bool windowChromeAvailable() const;
-    double hdrWhiteScale() const;
     bool linearUi() const;
+    /// UI 是否需要做 HDR 映射（只有线性 scRGB 交换链才需要；Android 恒为 false）。
+    bool hdrUiSupported() const { return linearUi(); }
+    /// 系统 SDR 白点（nits），"自动"模式用的值。
+    int hdrUiAutoNits() const;
+    /// UI 白点模式："auto" | "manual" | "off"。
+    QString hdrUiMode() const;
+    void setHdrUiMode(const QString& mode);
+    /// 手动模式的绝对值（nits）。
+    int hdrUiNits() const;
+    void setHdrUiNits(int nits);
+    /// 实际生效的 UI 白点（nits）：off 固定 80（scRGB 基准），其余按模式取值。
+    int hdrUiWhiteNits() const;
     QString uiMode() const;
     void setUiMode(const QString& mode);
     bool embeddedUi() const;
@@ -221,7 +239,8 @@ public slots:
 
 signals:
     void screenChanged();
-    void fullscreenChanged();
+    /// UI 白点模式 / 手动值变更（主题单例据此重算所有颜色）。
+    void hdrUiChanged();    void fullscreenChanged();
     void controlsVisibleChanged();
     void focusVisibleChanged();
     void contextMenuOpenChanged();

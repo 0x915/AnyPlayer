@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import "../../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 与草稿对象双向绑定的复选框。
 // model 为草稿 QtObject，key 为属性名；修改后调用 model.touch() 标记脏。

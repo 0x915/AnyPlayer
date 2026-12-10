@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import "../../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 选项行：左标签 + 右侧控件（放在 RowLayout 中，控件可用 Layout.fillWidth）。
 Item {

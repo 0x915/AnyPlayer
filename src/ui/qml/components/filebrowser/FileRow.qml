@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import "../../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 文件列表的一行：目录 / 独立文件 / 「视频组」组头（可折叠）/ 组内子项。
 //

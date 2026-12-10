@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 MenuSeparator {
     implicitHeight: 9

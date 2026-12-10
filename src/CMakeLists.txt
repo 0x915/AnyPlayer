@@ -401,6 +401,7 @@ qt_add_resources(cpap_app "qml"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/ui"
     FILES
         ui/qml/Main.qml
+        ui/qml/theme/Mpc.qml
         ui/qml/theme/MpcTheme.js
         ui/qml/theme/UiGeometry.js
         ui/qml/components/ToolbarCatalog.js

@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import "../../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 文件列表的列标题：与 FileRow 的固定宽度列对齐，点击「名称/类型/大小/修改时间」切换排序。
 //

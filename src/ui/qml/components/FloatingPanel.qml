@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 内嵌 UI 模式的选项宿主：
 //   mode = "floating"   桌面尺寸：可拖动/缩放/关闭的浮动面板

@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 工具栏图标按钮（SVG 单色图标）
 Button {

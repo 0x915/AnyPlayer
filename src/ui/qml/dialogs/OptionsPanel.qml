@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import "../components"
 import "../components/options"
 import "../components/ToolbarCatalog.js" as Toolbar
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // MPC-HC 1:1 风格的选项面板。
 // 可被 OptionsDialog（独立窗口）或 Main.qml（内嵌浮动面板）复用。
@@ -1576,6 +1576,60 @@ Item {
                                             width: parent.width
                                             wrapMode: Text.WordWrap
                                             text: qsTr("视频始终由 libplacebo（Vulkan）渲染，再交给 Qt 场景图合成 UI 浮层。")
+                                            color: Mpc.textDim
+                                            font.pixelSize: Mpc.fontSmallPx
+                                        }
+                                    }
+
+                                    // UI 的 HDR 白点：只在线性 scRGB 交换链上才有意义（Windows + 显示器 HDR）。
+                                    // 这里直接用 app 的属性（不走草稿），拖动即生效，方便边调边看。
+                                    MpcGroupBox {
+                                        width: parent.width
+                                        visible: app.hdrUiSupported
+                                        title: qsTr("界面亮度（HDR）")
+
+                                        OptRow {
+                                            label: qsTr("白点模式")
+                                            ComboBox {
+                                                Layout.fillWidth: true
+                                                implicitHeight: app.hasTouch ? 34 : 24
+                                                model: [qsTr("自动（跟随系统 SDR 白点 %1 nits）").arg(app.hdrUiAutoNits),
+                                                        qsTr("手动（指定绝对值）"),
+                                                        qsTr("关闭（按 SDR 基准 80 nits）")]
+                                                currentIndex: app.hdrUiMode === "manual" ? 1
+                                                              : (app.hdrUiMode === "off" ? 2 : 0)
+                                                onActivated: function (index) {
+                                                    app.hdrUiMode = index === 1 ? "manual"
+                                                                   : (index === 2 ? "off" : "auto")
+                                                }
+                                            }
+                                        }
+
+                                        OptRow {
+                                            visible: app.hdrUiMode === "manual"
+                                            label: qsTr("UI 白点")
+                                            Slider {
+                                                Layout.fillWidth: true
+                                                implicitHeight: app.hasTouch ? 32 : 22
+                                                from: 80
+                                                to: 600
+                                                stepSize: 10
+                                                value: app.hdrUiNits
+                                                onMoved: app.hdrUiNits = value
+                                            }
+                                            Text {
+                                                Layout.preferredWidth: 62
+                                                text: app.hdrUiNits + " nits"
+                                                color: Mpc.textDim
+                                                font.pixelSize: Mpc.fontSmallPx
+                                            }
+                                        }
+
+                                        Text {
+                                            width: parent.width
+                                            wrapMode: Text.WordWrap
+                                            text: qsTr("当前生效：%1 nits。调大 = UI 更亮；关闭时 UI 按 80 nits（scRGB 基准）输出，颜色最接近 sRGB 参考但观感偏暗。视频亮度不受影响。")
+                                                      .arg(app.hdrUiWhiteNits)
                                             color: Mpc.textDim
                                             font.pixelSize: Mpc.fontSmallPx
                                         }

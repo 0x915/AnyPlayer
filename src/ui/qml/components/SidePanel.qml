@@ -1,7 +1,7 @@
 import QtQuick
 import Cpap 1.0
 import "../components"
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 侧板栏：纯容器（无自己的标题栏、无独立关闭按钮）。
 // 标题与窗口边框归主窗体；开关走工具栏两端的按钮（悬浮模式另可按 Esc / 点面板外收起）。

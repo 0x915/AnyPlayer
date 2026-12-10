@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 与草稿对象双向绑定的下拉框。
 // draft 为草稿 QtObject，key 为属性名，values 为取值列表（显示文本与取值相同）。

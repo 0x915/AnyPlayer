@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import "../components"
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 传统窗口模式下的选项窗口：只负责承载 OptionsPanel。
 // 内嵌 UI 模式下由 Main.qml 直接把 OptionsPanel 放进 FloatingPanel。

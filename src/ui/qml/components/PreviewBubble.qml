@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 import QtQuick
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 进度条帧预览气泡（场景内叠加项）。
 Rectangle {

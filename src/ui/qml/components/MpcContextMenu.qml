@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 视频区域右键菜单（无菜单栏时的完整命令入口）
 MpcMenu {

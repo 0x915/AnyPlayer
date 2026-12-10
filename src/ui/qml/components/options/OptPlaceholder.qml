@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
-import "../../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 未实现功能的占位块：保留 MPC-HC 的界面位置并明确标记。
 Rectangle {

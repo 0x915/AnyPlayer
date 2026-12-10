@@ -31,6 +31,7 @@
 #include <QIcon>
 #include <QImage>
 #include <QQmlApplicationEngine>
+#include <QUrl>
 #include <QQmlContext>
 #include <QQuickImageProvider>
 #include <QQuickGraphicsDevice>
@@ -282,11 +283,10 @@ int main(int argc, char** argv) {
     cpap::platform().registerQmlTypes();
 
     QQmlApplicationEngine engine;
-    // QML 主题（.pragma library）读不到上下文属性，把 SDR→scRGB 的换算参数
-    // 放进引擎全局对象，见 theme/MpcTheme.js 的 lin()。
-    engine.globalObject().setProperty(QStringLiteral("cpapHdrWhiteScale"),
-                                      controller.hdrWhiteScale());
-    engine.globalObject().setProperty(QStringLiteral("cpapLinearUi"), controller.linearUi());
+    // 主题单例（theme/Mpc.qml）注册成 Mpc：QML 里仍是 `Mpc.bg` / `Mpc.lin(...)`，
+    // 但颜色变成响应式属性——改 UI 白点设置能实时生效。
+    qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/qml/theme/Mpc.qml")),
+                             "Cpap.Theme", 1, 0, "Mpc");
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
     // 零拷贝：把窗口交给播放器，让它在首个渲染拍里用 Qt 的 D3D11 设备建 GPU 上下文。
     if (nativePlayer) {

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import ".."
-import "../../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 路径栏：上级按钮 + 面包屑；点「✎」或双击面包屑切换成可编辑文本框（回车跳转）。
 Item {

@@ -14,6 +14,9 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QFontDatabase>
+
+#include <algorithm>
+#include <cmath>
 #include <QGuiApplication>
 #include <QHash>
 #include <QQuickWindow>
@@ -200,21 +203,58 @@ bool AppController::windowChromeAvailable() const {
     return cpap::platform().hasDesktopWindowChrome();
 }
 
-double AppController::hdrWhiteScale() const {
-    // 平台层在创建窗口之前算好（见 WinPlatform::configureGraphics），
-    // QML 主题用它把 sRGB 颜色换算到 scRGB 线性空间。
-    const QVariant v = QCoreApplication::instance()
-                           ? QCoreApplication::instance()->property("cpapHdrWhiteScale")
-                           : QVariant();
-    const double scale = v.isValid() ? v.toDouble() : 1.0;
-    return scale > 0.0 ? scale : 1.0;
-}
-
 bool AppController::linearUi() const {
     const QVariant v = QCoreApplication::instance()
                            ? QCoreApplication::instance()->property("cpapLinearUi")
                            : QVariant();
     return v.isValid() && v.toBool();
+}
+
+int AppController::hdrUiAutoNits() const {
+    // 平台层在创建窗口之前算好（见 WinPlatform::configureGraphics）。
+    const QVariant v = QCoreApplication::instance()
+                           ? QCoreApplication::instance()->property("cpapSdrWhiteNits")
+                           : QVariant();
+    const double nits = v.isValid() ? v.toDouble() : 0.0;
+    return nits > 1.0 ? int(std::lround(nits)) : 203;
+}
+
+QString AppController::hdrUiMode() const {
+    const QString mode = settings_->get(QStringLiteral("ui/hdrUiMode"),
+                                        QStringLiteral("auto")).toString();
+    if (mode == QLatin1String("manual") || mode == QLatin1String("off"))
+        return mode;
+    return QStringLiteral("auto");
+}
+
+void AppController::setHdrUiMode(const QString& mode) {
+    const QString normalized = (mode == QLatin1String("manual") || mode == QLatin1String("off"))
+                                   ? mode : QStringLiteral("auto");
+    if (hdrUiMode() == normalized) return;
+    settings_->set(QStringLiteral("ui/hdrUiMode"), normalized);
+    emit hdrUiChanged();
+}
+
+int AppController::hdrUiNits() const {
+    // 手动模式的绝对值：默认取 200nits（比系统 SDR 白点亮，适合 HDR 桌面）。
+    const int nits = settings_->get(QStringLiteral("ui/hdrUiNits"), 200).toInt();
+    return std::clamp(nits, 80, 600);
+}
+
+void AppController::setHdrUiNits(int nits) {
+    const int clamped = std::clamp(nits, 80, 600);
+    if (hdrUiNits() == clamped && settings_->contains(QStringLiteral("ui/hdrUiNits"))) return;
+    settings_->set(QStringLiteral("ui/hdrUiNits"), clamped);
+    emit hdrUiChanged();
+}
+
+int AppController::hdrUiWhiteNits() const {
+    const QString mode = hdrUiMode();
+    if (mode == QLatin1String("off"))
+        return 80;          // scRGB 基准：sRGB 1.0 = 80nits，等于"不做 HDR 映射"
+    if (mode == QLatin1String("manual"))
+        return hdrUiNits();
+    return hdrUiAutoNits();
 }
 
 QString AppController::uiMode() const {

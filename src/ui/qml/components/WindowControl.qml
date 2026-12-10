@@ -1,5 +1,5 @@
 import QtQuick
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 自绘标题栏按钮（最小化 / 最大化 / 关闭）
 // 用 MouseArea 而不是 TapHandler：标题栏上还有拖动逻辑，

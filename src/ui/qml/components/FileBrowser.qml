@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import Cpap.Files 1.0
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 import "filebrowser"
 
 // 可复用的文件浏览器（doc/20 §5）。

@@ -641,17 +641,35 @@ Qt 6.8 的 `QSG_RHI_HDR=scrgb` 只提供 FP16 线性交换链，**不做 SDR 内
 QML 里的颜色会被当作线性光直接写进缓冲，`#1E1E1E` 这类深色会比设计值亮约 9 倍，
 整块 UI 发白发灰。因此：
 
-- 主题里的所有颜色、QML 里的颜色字面量都过一遍 `Mpc.lin()`，即
-  `linear = sRGB_to_linear(c) * (SDR 白点 / 80)`，SDR 白点取 Windows 的
-  `DISPLAYCONFIG_SDR_WHITE_LEVEL`（`WinPlatform::displaySdrWhiteNits()`）；
-- 系数经引擎全局 `cpapHdrWhiteScale` 传给 `.pragma library` 主题
-  （`QSG_RHI_HDR` 未开线性或 `CPAP_FORCE_SDR` 时是 1.0，颜色原样透传）；
-- QColor 上限是 1.0，所以**接近白的颜色最多到 80nits**（比系统 SDR 白点暗约 1.75 倍），
-  深色/中间调则是精确值；要做到完全一致需要给 UI 层加一次 shader 后处理
-  （当前 Qt 安装没有 Qt Shader Tools，`ShaderEffect` 不可用）；
+- 主题的原始 sRGB 常量在 [MpcTheme.js](../src/ui/qml/theme/MpcTheme.js)，换算由
+  **响应式单例** [Mpc.qml](../src/ui/qml/theme/Mpc.qml) 完成：`linear = sRGB_to_linear(c) × (UI 白点 / 80)`；
+- QML 里统一写 `Mpc.bg` / `Mpc.lin("#…")`（`import Cpap.Theme 1.0`）。单例把换算结果
+  暴露成带通知的颜色属性，所以改设置能**实时生效**，不需要重启；
+- **UI 白点可调**（设置 → 输出 → 界面亮度（HDR））：
+  | 模式 | 含义 |
+  |---|---|
+  | 自动（默认） | 跟随 Windows 的 SDR 内容亮度（`DISPLAYCONFIG_SDR_WHITE_LEVEL`），与系统 SDR 应用一致 |
+  | 手动 | 绝对值滑块 80–600 nits，按"自己觉得 UI 够亮"来定 |
+  | 关闭 | 按 scRGB 基准 80 nits 输出（仍做 sRGB→线性解码），颜色最接近 sRGB 参考，观感偏暗 |
+- 只有线性交换链才需要换算；SDR 交换链、以及 **Android**（`configureGraphics()` 不设
+  `QSG_RHI_HDR`，也没有 scRGB 等价物）下 `Mpc.lin()` 原样返回，选项按
+  `app.hdrUiSupported` 自动隐藏；
+- QColor 上限是 1.0，所以**接近白的颜色最多到 80nits**；深色/中间调是精确值。要突破
+  这个上限需要给 UI 层加一次 shader 后处理（当前 Qt 安装没有 Qt Shader Tools）；
 - 视频层（libplacebo 的 FP16 线性纹理）不参与换算，保持 HDR 直通；
 - 诊断用 `--grab <png>`：经交换链回读得到正确的 SDR 视图 PNG，另存同名 `.pfm`
   线性原始数据，日志里给出回读格式、SDR 白点与采样点线性/显示值。
+
+#### Android 可操作性
+
+| 项 | 现状 |
+|---|---|
+| scRGB 交换链 | ❌ Qt 6.8 的 `QSG_RHI_HDR` 只实现 Windows（D3D11）；Android 无 scRGB 等价物（系统走 HLG/PQ + `SurfaceControl`） |
+| 视频 HDR | ❌ `AndroidPlatform` 未重写 `displayHdrActive()`，恒为 false → 视频固定 tone map 到 SDR |
+| UI 白点选项 | ✅ 代码已就绪，但 `hdrUiSupported=false` → 设置页自动隐藏，`Mpc.lin()` 直通 |
+| 若要支持 | 需 Qt 升级到提供 Android HDR 表面的版本，或自己做 `AHardwareBuffer` + `SurfaceControl` 的 JNI 管线（工作量大、需真机验证） |
+
+因此这套 UI 白点功能**对 Android 无副作用**，等平台具备线性交换链后自动出现。
 
 ## 8. 组件
 

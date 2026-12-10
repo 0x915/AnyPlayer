@@ -179,8 +179,9 @@ void WinPlatform::configureGraphics() {
                           && qEnvironmentVariable("QSG_RHI_HDR") == QLatin1String("scrgb");
     if (auto* app = QCoreApplication::instance()) {
         const double whiteNits = displaySdrWhiteNits();
-        app->setProperty("cpapHdrWhiteScale", linearUi ? whiteNits / 80.0 : 1.0);
+        // QML 主题单例（theme/Mpc.qml）据此决定是否线性化、按多少 nits 输出 UI。
         app->setProperty("cpapLinearUi", linearUi);
+        app->setProperty("cpapSdrWhiteNits", whiteNits);
         qInfo() << "[cpap] UI 色彩空间：线性（scRGB）=" << linearUi
                 << "SDR 白点=" << whiteNits << "nits";
     }

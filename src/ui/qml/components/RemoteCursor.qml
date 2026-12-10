@@ -1,5 +1,5 @@
 import QtQuick
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 纯视觉远程光标：不接收任何输入，不改变布局。
 // 鼠标 = 实心圆；触摸/笔 = 空心圆；触摸长按 = 空心进度弧。

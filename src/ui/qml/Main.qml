@@ -6,7 +6,7 @@ import Cpap 1.0
 import "components"
 import "dialogs"
 import "views"
-import "theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 import "theme/UiGeometry.js" as UiGeometry
 
 ApplicationWindow {

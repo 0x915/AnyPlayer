@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // MPC-HC 风格选项树：可展开的分组 + 页面叶子。
 ListView {

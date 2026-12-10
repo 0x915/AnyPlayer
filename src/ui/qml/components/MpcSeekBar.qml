@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 现代 MPC-HC 细进度条：章节刻度 + 悬停/拖动时间与章节预览。
 //

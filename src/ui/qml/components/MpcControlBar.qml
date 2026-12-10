@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
 import Cpap 1.0
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 import "ToolbarCatalog.js" as Toolbar
 
 // 现代 MPC-HC 底部工具栏：布局由 ui/toolbar/layout 驱动，可在选项中调整。

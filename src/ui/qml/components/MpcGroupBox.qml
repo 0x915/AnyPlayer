@@ -1,5 +1,5 @@
 import QtQuick
-import "../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 深色分组框
 Rectangle {

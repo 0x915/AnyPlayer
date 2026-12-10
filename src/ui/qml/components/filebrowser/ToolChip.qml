@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import "../../theme/MpcTheme.js" as Mpc
+import Cpap.Theme 1.0
 
 // 文件浏览器工具栏的小按钮（扁平、可显示「已启用」的强调色）。
 Button {
