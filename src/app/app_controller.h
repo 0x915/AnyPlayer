@@ -53,8 +53,10 @@ class AppController : public QObject {
     Q_PROPERTY(bool remoteControlled READ remoteControlled NOTIFY remoteControlledChanged)
     Q_PROPERTY(bool nativeVideo READ nativeVideo CONSTANT)
     /// SDR 内容在 HDR(scRGB) 交换链上要乘的白点系数（SDR 白点 / 80nits）。
-    /// 1.0 表示当前没有线性（HDR）交换链，QML 颜色不需要换算。
     Q_PROPERTY(double hdrWhiteScale READ hdrWhiteScale CONSTANT)
+    /// 当前交换链是否为线性 scRGB（决定 QML 颜色是否需要 sRGB→线性解码）。
+    /// 与 hdrWhiteScale 分开：白点恰好 80nits 时系数是 1.0，但仍需解码。
+    Q_PROPERTY(bool linearUi READ linearUi CONSTANT)
     /// 使用 NativePipeline（FFmpeg + libplacebo）：视频层由场景纹理承载。
     Q_PROPERTY(bool nativePipeline READ nativePipeline CONSTANT)
     /// 视频纹理零拷贝（D3D11 直通场景图，不经过 CPU）。
@@ -112,6 +114,7 @@ public:
     }
     bool windowChromeAvailable() const;
     double hdrWhiteScale() const;
+    bool linearUi() const;
     QString uiMode() const;
     void setUiMode(const QString& mode);
     bool embeddedUi() const;

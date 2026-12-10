@@ -16,6 +16,10 @@ var _whiteScale = (function () {
     return 1.0
 })()
 
+// 是否走线性（scRGB）交换链。不能用 _whiteScale 判断：Windows 的 SDR 白点
+// 恰好等于 80nits 时系数就是 1.0，但颜色依然必须做 sRGB→线性解码。
+var _linearUi = (typeof cpapLinearUi === "boolean") ? cpapLinearUi : false
+
 function _srgbToLinear(v) {
     return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
 }
@@ -24,7 +28,7 @@ function _srgbToLinear(v) {
 /// HDR 未启用时原样返回。超过 1.0 的分量被钳到 1.0（QColor 上限），
 /// 因此接近白的颜色最多到 80nits，深/中调则是精确值。
 function lin(color) {
-    if (_whiteScale <= 1.0)
+    if (!_linearUi)
         return color
     var hex = String(color)
     var a = 1.0

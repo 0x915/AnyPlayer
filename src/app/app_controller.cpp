@@ -210,6 +210,13 @@ double AppController::hdrWhiteScale() const {
     return scale > 0.0 ? scale : 1.0;
 }
 
+bool AppController::linearUi() const {
+    const QVariant v = QCoreApplication::instance()
+                           ? QCoreApplication::instance()->property("cpapLinearUi")
+                           : QVariant();
+    return v.isValid() && v.toBool();
+}
+
 QString AppController::uiMode() const {
     // 无桌面窗口外壳（Android）时默认使用内嵌面板模式。
     const QString fallback = windowChromeAvailable() ? QStringLiteral("window")

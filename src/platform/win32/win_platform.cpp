@@ -180,6 +180,7 @@ void WinPlatform::configureGraphics() {
     if (auto* app = QCoreApplication::instance()) {
         const double whiteNits = displaySdrWhiteNits();
         app->setProperty("cpapHdrWhiteScale", linearUi ? whiteNits / 80.0 : 1.0);
+        app->setProperty("cpapLinearUi", linearUi);
         qInfo() << "[cpap] UI 色彩空间：线性（scRGB）=" << linearUi
                 << "SDR 白点=" << whiteNits << "nits";
     }

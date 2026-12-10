@@ -282,10 +282,11 @@ int main(int argc, char** argv) {
     cpap::platform().registerQmlTypes();
 
     QQmlApplicationEngine engine;
-    // QML 主题（.pragma library）读不到上下文属性，把 SDR→scRGB 的换算系数
+    // QML 主题（.pragma library）读不到上下文属性，把 SDR→scRGB 的换算参数
     // 放进引擎全局对象，见 theme/MpcTheme.js 的 lin()。
     engine.globalObject().setProperty(QStringLiteral("cpapHdrWhiteScale"),
                                       controller.hdrWhiteScale());
+    engine.globalObject().setProperty(QStringLiteral("cpapLinearUi"), controller.linearUi());
 #if defined(CPAP_WITH_NATIVE_PIPELINE)
     // 零拷贝：把窗口交给播放器，让它在首个渲染拍里用 Qt 的 D3D11 设备建 GPU 上下文。
     if (nativePlayer) {
