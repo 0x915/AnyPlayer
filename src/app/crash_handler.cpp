@@ -6,6 +6,7 @@
 #include <cstring>
 #include <ctime>
 #include <exception>
+#include <iterator>
 
 #if defined(Q_OS_WIN) || defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -25,9 +26,32 @@ namespace cpap {
 namespace {
 
 /// 崩溃时不能依赖 Qt/STL 的堆状态，全部用 FILE* + 固定缓冲。
+/// 注意：这里刻意不复用 log.cpp 的写法——如果崩溃发生在日志持锁期间，
+/// 再走那把互斥量会死锁；所以这里直接自己转 UTF-16 写控制台。
+void writeStderrUtf8(const char* text)
+{
+#if defined(_WIN32)
+    const HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD mode = 0;
+    if (handle && handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode)) {
+        const int wideLen = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
+        if (wideLen > 0) {
+            wchar_t wide[2048];
+            if (wideLen <= int(std::size(wide))) {
+                MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, wideLen);
+                DWORD written = 0;
+                WriteConsoleW(handle, wide, DWORD(wideLen - 1), &written, nullptr);
+                return;
+            }
+        }
+    }
+#endif
+    std::fputs(text, stderr);
+}
+
 void writeBoth(std::FILE* file, const char* text)
 {
-    std::fputs(text, stderr);
+    writeStderrUtf8(text);
     std::fflush(stderr);
     if (file) {
         std::fputs(text, file);
