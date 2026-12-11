@@ -234,9 +234,21 @@ outHdr hdr10
 
 ### 8.1 后端选择：D3D11 还是 Vulkan
 
-`QSG_RHI_BACKEND` 可覆盖默认值（默认 `d3d11`），Qt 6.8.3 的 Vulkan 后端**支持 scRGB
-HDR 交换链**（匹配 `VK_FORMAT_R16G16B16A16_SFLOAT` + `VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT`），
-实测 `QSG_RHI_BACKEND=vulkan` 能正常建出 scRGB 并输出 HDR：
+启动时**不指定就由平台决定**（Windows → D3D11，因为它能共享 D3D11 设备做零拷贝），
+也可以用启动参数强制指定：
+
+```powershell
+cpap_app.exe --rhi=vulkan "影片.mkv"   # 强制 Vulkan（视频回落 CPU 回读）
+cpap_app.exe --rhi=d3d11  "影片.mkv"   # 强制 D3D11
+cpap_app.exe --rhi=auto   "影片.mkv"   # 交回平台默认（同不指定）
+```
+
+取值：`auto` / `d3d11` / `d3d12` / `vulkan` / `opengl` / `metal` / `null`（别名 `vk`、`gl`、`d3d`）；
+未知取值会打一条警告并继续用平台默认。命令行优先于环境变量 `QSG_RHI_BACKEND`。
+
+Qt 6.8.3 的 Vulkan 后端**支持 scRGB HDR 交换链**（匹配
+`VK_FORMAT_R16G16B16A16_SFLOAT` + `VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT`），
+实测 `--rhi=vulkan` 能正常建出 scRGB 并输出 HDR：
 
 | 项 | D3D11（默认） | Vulkan |
 |---|---|---|

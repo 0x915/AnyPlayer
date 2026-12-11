@@ -140,7 +140,7 @@ cpAnyPlayer-0.1.0-win64/
 $env:CPAP_FORCE_READBACK = "1"
 # 强制 SDR（关闭 HDR 交换链，排查色调映射与显示器能力协商）
 $env:CPAP_FORCE_SDR = "1"
-# 换成 Qt 的 Vulkan 场景图后端（默认 d3d11；注意视频会回落 CPU 回读）
+# 换成 Qt 的 Vulkan 场景图后端（等价于启动参数 --rhi=vulkan；视频会回落 CPU 回读）
 $env:QSG_RHI_BACKEND = "vulkan"
 # 恢复「崩溃时弹 Windows 错误报告/调试器」的默认行为
 $env:CPAP_CRASH_DIALOG = "1"
@@ -153,6 +153,16 @@ $env:CPAP_RENDER_DEBUG = "1"
 
 bin\cpap_app.exe "影片.mkv"
 ```
+
+**启动参数**（渲染接口）：默认由平台选最合适的后端（Windows → D3D11，可零拷贝），
+需要时用 `--rhi` 强制覆盖，优先级高于 `QSG_RHI_BACKEND`：
+
+```powershell
+bin\cpap_app.exe --rhi=vulkan "影片.mkv"   # 强制 Vulkan
+bin\cpap_app.exe --rhi=auto   "影片.mkv"   # 平台默认
+```
+
+取值：`auto` / `d3d11` / `d3d12` / `vulkan` / `opengl` / `metal` / `null`。
 
 **崩溃诊断**：默认不弹 Windows「程序已停止工作」对话框，异常直接打印到命令行，
 同时写 `%LOCALAPPDATA%\cpap\cpAnyPlayer\logs\crash-<时间戳>.txt`（双击启动也能查）。

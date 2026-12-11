@@ -142,6 +142,53 @@ int main(int argc, char** argv) {
         cpap::logMessage(level, "qt", utf8.constData());
     });
 
+    // 渲染接口（Qt 场景图 RHI 后端）：不指定时由平台决定（Windows → D3D11），
+    // `--rhi=vulkan` 可强制换后端（注意：Vulkan 下视频零拷贝会回落 CPU 回读）。
+    // 环境变量 QSG_RHI_BACKEND 仍然有效，命令行优先级更高。
+    {
+        const QStringList args = QCoreApplication::arguments();
+        for (int i = 0; i < args.size(); ++i) {
+            const QString& arg = args.at(i);
+            QString value;
+            if (arg == QLatin1String("--rhi") && i + 1 < args.size())
+                value = args.at(++i);
+            else if (arg.startsWith(QLatin1String("--rhi=")))
+                value = arg.mid(6);
+            if (value.isEmpty())
+                continue;
+
+            const QString name = value.trimmed().toLower();
+            QByteArray backend;
+            if (name == QLatin1String("d3d11") || name == QLatin1String("d3d"))
+                backend = "d3d11";
+            else if (name == QLatin1String("d3d12"))
+                backend = "d3d12";
+            else if (name == QLatin1String("vulkan") || name == QLatin1String("vk"))
+                backend = "vulkan";
+            else if (name == QLatin1String("opengl") || name == QLatin1String("gl")
+                     || name == QLatin1String("gles2"))
+                backend = "opengl";
+            else if (name == QLatin1String("metal"))
+                backend = "metal";
+            else if (name == QLatin1String("null"))
+                backend = "null";
+            else if (name == QLatin1String("auto") || name == QLatin1String("default"))
+                backend = QByteArray();   // 交回平台默认
+            else
+                qWarning() << "[cpap] 未知的 --rhi 取值" << value
+                           << "（可用：auto / d3d11 / d3d12 / vulkan / opengl）";
+
+            if (!backend.isEmpty()) {
+                qputenv("QSG_RHI_BACKEND", backend);
+                qInfo() << "[cpap] 渲染接口：" << backend.constData() << "（命令行指定）";
+            } else if (name == QLatin1String("auto") || name == QLatin1String("default")) {
+                qunsetenv("QSG_RHI_BACKEND");
+                qInfo() << "[cpap] 渲染接口：平台默认（auto）";
+            }
+            break;
+        }
+    }
+
     // 渲染后端/HDR 交换链/alpha 缓冲/JVM 注册：全部由平台类负责，
     // 共享代码里不出现任何平台判断。
     cpap::platform().configureGraphics();
