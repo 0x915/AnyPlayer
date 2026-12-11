@@ -165,11 +165,18 @@ bool queryHdrDesc(HdrDesc* out)
 } // namespace
 
 void WinPlatform::configureGraphics() {
-    // HDR 交给 Qt 的 HDR 交换链（Qt 6.8 只在 D3D11 后端实现），
-    // 必须在任何窗口创建之前设置。
-    qputenv("QSG_RHI_BACKEND", "d3d11");
+    // HDR 交给 Qt 的 HDR 交换链，必须在任何窗口创建之前设置。
+    // 默认 D3D11（零拷贝要用 Qt 的 D3D11 设备与 libplacebo 共享）；
+    // 可用 QSG_RHI_BACKEND=vulkan 覆盖做实验（此时零拷贝会回落回读路径）。
+    if (!qEnvironmentVariableIsSet("QSG_RHI_BACKEND"))
+        qputenv("QSG_RHI_BACKEND", "d3d11");
     const bool forceSdr = qEnvironmentVariableIsSet("CPAP_FORCE_SDR");
-    if (!qEnvironmentVariableIsSet("QSG_RHI_HDR") && !forceSdr)
+    // 只有显示器确实处于 HDR 模式才请求 scRGB 交换链：
+    // D3D11 后端会自行拒绝（isFormatSupported 检查 DXGI 色彩空间），
+    // 但 Vulkan 后端只匹配 surface 格式，Windows HDR 关闭时照样会建出
+    // scRGB 交换链，结果是整幅画面按线性输出却由 SDR 合成器解释（发灰发暗）。
+    const bool hdrDisplay = !forceSdr && displayHdrActive();
+    if (!qEnvironmentVariableIsSet("QSG_RHI_HDR") && hdrDisplay)
         qputenv("QSG_RHI_HDR", "scrgb");
 
     // Qt Quick 不做 SDR 内容管理：scRGB 交换链要做 sRGB→线性 + SDR 白点校正，

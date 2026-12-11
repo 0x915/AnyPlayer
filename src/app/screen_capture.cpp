@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "app/screen_capture.h"
+#include "platform/platform.h"
 
 #include <QEventLoop>
 #include <QFile>
@@ -218,11 +219,17 @@ WindowCapture grabWindowHdrAware(QQuickWindow* window, int timeoutMs)
     cap.pixelSize = result.pixelSize;
     cap.hdr = result.format == QRhiTexture::RGBA16F;
     cap.formatName = readbackFormatName(result.format);
-    cap.sdrWhiteNits = 203.0;
-    if (state->haveHdrInfo && state->hdrInfo.limitsType == QRhiSwapChainHdrInfo::LuminanceInNits
-        && state->hdrInfo.sdrWhiteLevel > 1.0f) {
-        cap.sdrWhiteNits = double(state->hdrInfo.sdrWhiteLevel);
-        cap.maxNits = double(state->hdrInfo.limits.luminanceInNits.maxLuminance);
+    // 优先用平台（DXGI）的真实值：Qt 的 hdrInfo 在 Vulkan 后端只是默认值
+    // （SDR 白点 200 / 峰值 1000），拿来映射截图会把颜色算偏。
+    cap.sdrWhiteNits = cpap::platform().displaySdrWhiteNits();
+    cap.maxNits = cpap::platform().displayPeakNits();
+    if (cap.sdrWhiteNits <= 1.0) {
+        cap.sdrWhiteNits = 203.0;
+        if (state->haveHdrInfo && state->hdrInfo.limitsType == QRhiSwapChainHdrInfo::LuminanceInNits
+            && state->hdrInfo.sdrWhiteLevel > 1.0f) {
+            cap.sdrWhiteNits = double(state->hdrInfo.sdrWhiteLevel);
+            cap.maxNits = double(state->hdrInfo.limits.luminanceInNits.maxLuminance);
+        }
     }
 
     const bool yUp = rhi->isYUpInFramebuffer();

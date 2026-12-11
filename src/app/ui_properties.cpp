@@ -29,6 +29,19 @@ UiProperties::UiProperties(SettingsStore* store, QObject* parent)
                                                    8, nullptr);
     roundedSetting_ = std::make_unique<UiValue<bool>>(storage_, QStringLiteral("ui/windowRounded"),
                                                       true, nullptr);
+
+    // UiValue 构造时默认把 Qt 父对象设成 SettingsStore（storage.ownerObject()），
+    // 但这里同时用 unique_ptr 持有它们——两份所有权会在析构时双重释放
+    // （SettingsStore 先删一次，~UiProperties 再删一次 → 退出时 0xC0000005）。
+    // 改挂到本对象：unique_ptr 成员先于 ~QObject 析构，Qt 那边的子对象列表会自动摘除。
+    for (UiValueBase* value : {static_cast<UiValueBase*>(sidePanelWidth_.get()),
+                               static_cast<UiValueBase*>(windowPosition_.get()),
+                               static_cast<UiValueBase*>(windowSize_.get()),
+                               static_cast<UiValueBase*>(cornerRadius_.get()),
+                               static_cast<UiValueBase*>(roundedSetting_.get())}) {
+        value->setParent(this);
+    }
+
     rounded_ = roundedSetting_->typed();
     connect(cornerRadius_.get(), &UiValueBase::valueChanged, this, &UiProperties::radiusChanged);
 }

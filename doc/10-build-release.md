@@ -140,6 +140,10 @@ cpAnyPlayer-0.1.0-win64/
 $env:CPAP_FORCE_READBACK = "1"
 # 强制 SDR（关闭 HDR 交换链，排查色调映射与显示器能力协商）
 $env:CPAP_FORCE_SDR = "1"
+# 换成 Qt 的 Vulkan 场景图后端（默认 d3d11；注意视频会回落 CPU 回读）
+$env:QSG_RHI_BACKEND = "vulkan"
+# 恢复「崩溃时弹 Windows 错误报告/调试器」的默认行为
+$env:CPAP_CRASH_DIALOG = "1"
 # 视频渲染超采样倍数：纹理按 N 倍分辨率渲染
 $env:CPAP_RENDER_SCALE = "1.5"
 # 字幕单独超采样（默认 2.0）
@@ -148,6 +152,20 @@ $env:CPAP_SUBTITLE_SCALE = "2"
 $env:CPAP_RENDER_DEBUG = "1"
 
 bin\cpap_app.exe "影片.mkv"
+```
+
+**崩溃诊断**：默认不弹 Windows「程序已停止工作」对话框，异常直接打印到命令行，
+同时写 `%LOCALAPPDATA%\cpap\cpAnyPlayer\logs\crash-<时间戳>.txt`（双击启动也能查）。
+内容含异常码、访问冲突的读/写与目标地址、DbgHelp 解析的调用栈：
+
+```
+[cpap] ==== 崩溃 ====
+[cpap] 异常 0xC0000005 (EXCEPTION_ACCESS_VIOLATION)
+[cpap] 地址 00007FF7700F5519 线程 21012
+[cpap] 访问冲突：读取 0xffffffffffffffff
+[cpap] 调用栈：
+  #00 0x00007ff7700f5519 cpap_app!cpap::ui::UiProperties::~UiProperties+0x3e
+  ...
 ```
 
 定位 CPU 占用的顺序：

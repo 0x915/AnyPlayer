@@ -230,6 +230,27 @@ outHdr hdr10
 | UI 颜色要线性化 | 见 `doc/09` §7.1（`Mpc.lin()`） | QML 的 sRGB 值被当线性光，深色亮约 9 倍，UI 发白发灰 |
 | 改设置要推给渲染器 | `NativePlayer::setVideoOption()` 末尾 `renderer_->updateSettings(settings_)`（渲染器只持有 `init()` 时的副本） | 播放中调滤镜/调色/色调映射只改本地副本，画面完全不变（重开文件才生效） |
 | 用户着色器别用不可缩放阶段 + `//!SAVE` | 锐化走 `pl_mpv_user_shader_parse`，`//!HOOK OUTPUT` + `//!BIND HOOKED` 就地修改 | `OUTPUT/PRE_OUTPUT/SCALED` 阶段带 `//!SAVE`/`//!WIDTH` 会被 libplacebo 静默跳过，钩子建了却毫无效果 |
+| HDR 请求要跟着显示器状态走 | `WinPlatform::configureGraphics()` 只在 `displayHdrActive()` 为真时才设 `QSG_RHI_HDR=scrgb` | D3D11 后端会自行拒绝（`isFormatSupported` 查 DXGI 色彩空间），但 **Vulkan 后端只匹配 surface 格式**，Windows HDR 关闭时照样建出 scRGB 交换链，画面按线性输出却被 SDR 合成器解释 |
+
+### 8.1 后端选择：D3D11 还是 Vulkan
+
+`QSG_RHI_BACKEND` 可覆盖默认值（默认 `d3d11`），Qt 6.8.3 的 Vulkan 后端**支持 scRGB
+HDR 交换链**（匹配 `VK_FORMAT_R16G16B16A16_SFLOAT` + `VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT`），
+实测 `QSG_RHI_BACKEND=vulkan` 能正常建出 scRGB 并输出 HDR：
+
+| 项 | D3D11（默认） | Vulkan |
+|---|---|---|
+| Qt UI + HDR 交换链 | ✅ | ✅ |
+| 视频零拷贝 | ✅ 共享 Qt 的 D3D11 设备 | ❌ 回落 CPU 回读（4K FP16 每帧 ~33MB） |
+| HDR 元数据来源 | DXGI（真实 SDR 白点/峰值） | Qt 给的是默认值（200 / 1000nits），需用平台 DXGI 值覆盖 |
+| 硬件解码直通 | ✅ D3D11VA 纹理直接 wrap | ❌ 需跨 API 互操作，或改软解 |
+| HDR 关闭时的回退 | ✅ Qt 自动拒绝 scRGB | ⚠️ 需自己按 `displayHdrActive()` 把关（已修） |
+
+要拿到 Vulkan 下的零拷贝，路线是：用 `QRhiVulkanNativeHandles` 拿 Qt 的 VkDevice →
+`pl_vulkan_import()` 让 libplacebo 复用同一设备 → 把 Qt 纹理的 VkImage 用
+`pl_vulkan_wrap()` 包成渲染目标，并在每帧用 `pl_vulkan_hold/release` 处理布局与队列
+归属（Qt 采样需要 `SHADER_READ_ONLY_OPTIMAL`）。硬件帧还需 D3D11↔Vulkan 互操作，
+否则要关掉 hwdec 直通。
 
 `DetailParams::sharpen` 用 mpv 用户着色器实现（4 邻域反锐化掩模，强度即参数）；
 `DetailParams::glslShaders`（用户自定义 hook）尚未接入。
