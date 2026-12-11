@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
-#include "app/crash_handler.h"
+//
+// Windows 平台的崩溃诊断 + 控制台编码适配。
+//
+// 放在平台层（src/platform/win32）而不是共享代码里：doc/00 C2 / doc/10 §9 要求
+// 上层不得出现平台判断与原生系统头文件，所有平台能力都通过 cpap::Platform 暴露。
+#include "win_platform.h"
 
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <ctime>
-#include <exception>
-#include <iterator>
+#include "cpap/core/log.h"
 
-#if defined(Q_OS_WIN) || defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -19,50 +18,73 @@
 
 #include <dbghelp.h>
 
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <exception>
+#include <iterator>
+#include <string>
+
 #pragma comment(lib, "dbghelp.lib")
-#endif
 
 namespace cpap {
 namespace {
 
-/// 崩溃时不能依赖 Qt/STL 的堆状态，全部用 FILE* + 固定缓冲。
-/// 注意：这里刻意不复用 log.cpp 的写法——如果崩溃发生在日志持锁期间，
-/// 再走那把互斥量会死锁；所以这里直接自己转 UTF-16 写控制台。
-void writeStderrUtf8(const char* text)
+// ---------------------------------------------------------------- 控制台编码
+
+/// stderr 是不是真正的控制台（被重定向到文件/管道时为 false）。
+bool stderrIsConsole()
 {
-#if defined(_WIN32)
-    const HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
-    DWORD mode = 0;
-    if (handle && handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode)) {
-        const int wideLen = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
-        if (wideLen > 0) {
-            wchar_t wide[2048];
-            if (wideLen <= int(std::size(wide))) {
-                MultiByteToWideChar(CP_UTF8, 0, text, -1, wide, wideLen);
-                DWORD written = 0;
-                WriteConsoleW(handle, wide, DWORD(wideLen - 1), &written, nullptr);
+    static const bool isConsole = [] {
+        const HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
+        DWORD mode = 0;
+        return handle && handle != INVALID_HANDLE_VALUE && GetConsoleMode(handle, &mode) != 0;
+    }();
+    return isConsole;
+}
+
+/// UTF-8 → UTF-16 后按 Unicode 写控制台，绕开控制台代码页
+/// （中文 Windows 是 936/GBK，直接写 UTF-8 会显示成「鑹插僵绌洪棿」这种乱码）。
+/// 失败时退回「转成当前代码页再写」，最后才原样写 UTF-8。
+void writeStderrUtf8(const char* utf8)
+{
+    const int wideLen = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
+    if (wideLen > 0) {
+        std::wstring wide(size_t(wideLen), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, utf8, -1, &wide[0], wideLen);
+        const HANDLE handle = GetStdHandle(STD_ERROR_HANDLE);
+        DWORD written = 0;
+        if (WriteConsoleW(handle, wide.c_str(), DWORD(wideLen - 1), &written, nullptr)
+            && written == DWORD(wideLen - 1))
+            return;
+
+        const UINT cp = GetConsoleOutputCP();
+        if (cp != 0 && cp != CP_UTF8) {
+            const int ansiLen = WideCharToMultiByte(cp, 0, wide.c_str(), -1, nullptr, 0,
+                                                    nullptr, nullptr);
+            if (ansiLen > 1) {
+                std::string ansi(size_t(ansiLen), '\0');
+                WideCharToMultiByte(cp, 0, wide.c_str(), -1, &ansi[0], ansiLen, nullptr, nullptr);
+                std::fwrite(ansi.data(), 1, ansi.size() - 1, stderr);
                 return;
             }
         }
     }
-#endif
-    std::fputs(text, stderr);
+    std::fputs(utf8, stderr);
 }
 
-void writeBoth(std::FILE* file, const char* text)
+/// 注入给核心日志的写 stderr 实现：控制台按 Unicode，重定向按 UTF-8。
+void logConsoleWriter(const char* utf8)
 {
-    writeStderrUtf8(text);
-    std::fflush(stderr);
-    if (file) {
-        std::fputs(text, file);
-        std::fflush(file);
+    if (stderrIsConsole()) {
+        writeStderrUtf8(utf8);
+        return;
     }
-#if defined(_WIN32)
-    OutputDebugStringA(text);
-#endif
+    std::fwrite(utf8, 1, std::strlen(utf8), stderr);
 }
 
-#if defined(_WIN32)
+// ---------------------------------------------------------------- 崩溃诊断
 
 const char* exceptionName(DWORD code)
 {
@@ -93,12 +115,25 @@ std::FILE* openCrashLog(char* pathOut, size_t pathSize)
     CreateDirectoryA(dir, nullptr);
 
     const std::time_t now = std::time(nullptr);
-    std::tm local_tm {};
-    localtime_s(&local_tm, &now);
+    std::tm localTm {};
+    localtime_s(&localTm, &now);
     char stamp[32] = {};
-    std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &local_tm);
+    std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &localTm);
     std::snprintf(pathOut, pathSize, "%s\\crash-%s.txt", dir, stamp);
     return std::fopen(pathOut, "w");
+}
+
+/// 崩溃时不能依赖 Qt/STL 的堆状态，全部用 FILE* + 固定缓冲。
+/// 也刻意不走 log.cpp 的写入口：崩溃若发生在日志持锁期间会死锁。
+void writeBoth(std::FILE* file, const char* text)
+{
+    writeStderrUtf8(text);
+    std::fflush(stderr);
+    if (file) {
+        std::fputs(text, file);
+        std::fflush(file);
+    }
+    OutputDebugStringA(text);
 }
 
 /// 用 DbgHelp 把调用栈解析成「模块!符号 + 偏移」。
@@ -224,13 +259,13 @@ void onTerminate()
     std::abort();
 }
 
-#endif // _WIN32
-
 } // namespace
 
-void installCrashHandler()
+void WinPlatform::installCrashHandler()
 {
-#if defined(_WIN32)
+    // 控制台中文显示：核心日志层保持平台无关，这里注入 Windows 的写法。
+    logSetConsoleWriter(&logConsoleWriter);
+
     if (const char* dialog = std::getenv("CPAP_CRASH_DIALOG"); dialog && *dialog && *dialog != '0')
         return;   // 需要弹窗/调试器接管时保留系统默认行为
 
@@ -247,7 +282,6 @@ void installCrashHandler()
     // 2) 未处理异常 → 打印到命令行 + 日志文件。
     SetUnhandledExceptionFilter(crashFilter);
     std::set_terminate(onTerminate);
-#endif
 }
 
 } // namespace cpap

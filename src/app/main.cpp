@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "app_controller.h"
-#include "crash_handler.h"
 #include "file_list_model.h"
 #include "file_places_model.h"
 #include "screen_capture.h"
@@ -53,7 +52,7 @@
 
 int main(int argc, char** argv) {
     // 崩溃一律打到命令行（并写日志），不弹 Windows 错误报告/调试器对话框。
-    cpap::installCrashHandler();
+    cpap::platform().installCrashHandler();
 
     // 高分屏：允许 125% / 150% / 175% 等分数缩放，窗口与原生视频子窗口按 DPR 换算
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(

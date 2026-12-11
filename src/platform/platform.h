@@ -62,6 +62,10 @@ public:
     /// 注册进程级运行时依赖（Android: 把 JavaVM 交给 FFmpeg）。
     virtual void registerRuntime() {}
 
+    /// 安装崩溃诊断（不弹系统错误报告、异常打到终端与日志）。
+    /// 平台相关：Windows 关闭 WER/JIT 对话框并装未处理异常过滤器；其他平台为空。
+    virtual void installCrashHandler() {}
+
     // ---------- 窗口外壳 ----------
     /// 是否存在桌面式窗口外壳（自绘标题栏、可拖动/缩放的窗口）。Android 返回 false。
     virtual bool hasDesktopWindowChrome() const = 0;

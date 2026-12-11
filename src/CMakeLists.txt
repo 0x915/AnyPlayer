@@ -264,8 +264,6 @@ endif()
 # ---- 应用 ----
 qt_add_executable(cpap_app
     app/main.cpp
-    app/crash_handler.cpp
-    app/crash_handler.h
     app/app_controller.cpp
     app/app_controller.h
     app/settings_store.cpp
@@ -307,6 +305,7 @@ if (WIN32)
     target_sources(cpap_app PRIVATE
         platform/win32/win_platform.cpp
         platform/win32/win_platform.h
+        platform/win32/win_crash_handler.cpp
         platform/win32/win_video_output.cpp
         platform/win32/win_video_output.h
     )

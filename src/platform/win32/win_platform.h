@@ -15,6 +15,7 @@ public:
     const char* name() const override { return "windows"; }
 
     void configureGraphics() override;
+    void installCrashHandler() override;
     void registerQmlTypes() override;
 
     bool hasDesktopWindowChrome() const override { return true; }
